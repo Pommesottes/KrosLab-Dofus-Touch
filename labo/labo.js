@@ -1,0 +1,933 @@
+// Labo de combat — interface
+'use strict'
+const $ = s => document.querySelector(s)
+const $$ = s => [...document.querySelectorAll(s)]
+
+// ------------------------------------------------------------------ géométrie (identique au client Dofus Touch)
+const CW = 86, CH = 43
+const SCENE = { x: -53, y: -15, w: CW * 14.5 + 20, h: CH * 20.5 - 16 } // zone couverte par l'image de fond
+const center = c => { const row = Math.floor(c / 14), col = c % 14; return { x: (col + (row % 2) * 0.5) * CW + CW / 2, y: row * CH / 2 + CH / 2 } }
+const CENTERS = Array.from({ length: 560 }, (_, c) => center(c))
+// distance en nombre de pas (axes de la grille isométrique)
+const dist = (a, b) => { const p = CENTERS[a], q = CENTERS[b], dx = (p.x - q.x) / CW, dy = (p.y - q.y) / CH; return Math.round(Math.abs(dx + dy) + Math.abs(dy - dx)) }
+
+// ------------------------------------------------------------------ état
+const blank = () => ({ name: 'Nouveau scénario', mapId: 0, terrain: {}, playerCells: [], allies: [], monsters: [], turnTime: 30, self: {}, challenges: [] })
+let sc = blank()
+let map = null // détail de la carte (cases, fond)
+let armed = null // { kind: 'player' } | { kind: 'monster', i }
+let brush = 'wall'
+let tab = 'map'
+let hover = -1, drag = null, painting = false
+let view = { k: 1, ox: 0, oy: 0 }
+const portraits = {}
+
+const api = async (route, opts = {}) => {
+  const r = await fetch('/labo/api/' + route, { method: opts.method || 'GET', headers: { 'Content-Type': 'application/json' }, body: opts.body ? JSON.stringify(opts.body) : undefined })
+  const j = await r.json().catch(() => ({ error: 'Réponse illisible du serveur.' }))
+  if (!r.ok || j.error) throw new Error(j.error || `Erreur ${r.status}`)
+  return j
+}
+const debounce = (f, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => f(...a), ms) } }
+const store = { get(k) { try { return JSON.parse(localStorage.getItem(k)) } catch { return null } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)) } catch {} } }
+const saveDraft = () => store.set('labo:brouillon', { sc, monstersMeta: sc.monsters.map(m => ({ name: m.name, image: m.image, grades: m.grades })) })
+
+let toastTimer
+function toast(text, error = false) {
+  const t = $('#toast')
+  t.textContent = text
+  t.classList.toggle('error', error)
+  t.hidden = false
+  clearTimeout(toastTimer)
+  toastTimer = setTimeout(() => { t.hidden = true }, error ? 6000 : 3500)
+}
+
+// ------------------------------------------------------------------ cases
+const baseWalk = c => map && map.cells[c] && map.cells[c].m === 1
+const walk = c => { const t = sc.terrain[c]; return t === 'free' ? true : (t === 'wall' || t === 'hole') ? false : baseWalk(c) }
+const occupant = c => {
+  if (sc.playerCells.includes(c)) return { kind: 'player' }
+  const a = sc.allies.findIndex(x => x.cell === c)
+  if (a >= 0) return { kind: 'ally', i: a }
+  const i = sc.monsters.findIndex(m => m.cell === c)
+  return i >= 0 ? { kind: 'monster', i } : null
+}
+function cellAt(px, py) {
+  const sx = px / view.k + SCENE.x - view.ox / view.k, sy = py / view.k + SCENE.y - view.oy / view.k
+  let best = -1, bd = 1.0001
+  for (let c = 0; c < 560; c++) {
+    const p = CENTERS[c], d = Math.abs(sx - p.x) / (CW / 2) + Math.abs(sy - p.y) / (CH / 2)
+    if (d < bd) { bd = d; best = c }
+  }
+  return best
+}
+
+// ------------------------------------------------------------------ rendu du plateau
+const canvas = $('#grid'), ctx = canvas.getContext('2d'), bg = $('#bg')
+function layout() {
+  const box = $('#board').getBoundingClientRect()
+  if (box.width < 10 || box.height < 10) return // plateau caché (mode Combat)
+  const k = Math.min(box.width / SCENE.w, box.height / SCENE.h)
+  const w = SCENE.w * k, h = SCENE.h * k
+  const left = (box.width - w) / 2, top = (box.height - h) / 2
+  for (const el of [bg, canvas]) Object.assign(el.style, { left: left + 'px', top: top + 'px', width: w + 'px', height: h + 'px' })
+  const dpr = window.devicePixelRatio || 1
+  canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr)
+  view = { k, ox: 0, oy: 0, dpr }
+  draw()
+}
+function diamond(c, inset = 0) {
+  const p = CENTERS[c], hw = CW / 2 - inset, hh = CH / 2 - inset / 2
+  const X = x => (x - SCENE.x) * view.k, Y = y => (y - SCENE.y) * view.k
+  ctx.beginPath()
+  ctx.moveTo(X(p.x), Y(p.y - hh)); ctx.lineTo(X(p.x + hw), Y(p.y)); ctx.lineTo(X(p.x), Y(p.y + hh)); ctx.lineTo(X(p.x - hw), Y(p.y)); ctx.closePath()
+}
+const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim()
+function draw() {
+  ctx.setTransform(view.dpr || 1, 0, 0, view.dpr || 1, 0, 0)
+  ctx.clearRect(0, 0, canvas.width, canvas.height)
+  if (!map) return
+  const terrainTab = tab === 'terrain'
+  // grille des cases jouables
+  ctx.lineWidth = 1
+  for (let c = 0; c < 560; c++) {
+    const t = sc.terrain[c]
+    if (t === 'wall') {
+      diamond(c, 1); ctx.fillStyle = css('--wall'); ctx.fill()
+      diamond(c, 9); ctx.fillStyle = 'rgba(255,255,255,.18)'; ctx.fill()
+    } else if (t === 'hole') {
+      diamond(c, 1); ctx.fillStyle = 'rgba(4,5,3,.88)'; ctx.fill()
+    } else if (walk(c)) {
+      diamond(c, 1)
+      if (t === 'free') { ctx.fillStyle = 'rgba(140,138,106,.45)'; ctx.fill() }
+      ctx.strokeStyle = terrainTab ? 'rgba(236,232,214,.35)' : 'rgba(236,232,214,.16)'; ctx.stroke()
+    } else if (terrainTab) {
+      diamond(c, 1); ctx.fillStyle = 'rgba(0,0,0,.22)'; ctx.fill()
+    }
+  }
+  // case survolée
+  if (hover >= 0) {
+    const ok = terrainTab || (walk(hover) && (!occupant(hover) || drag))
+    diamond(hover, 1)
+    ctx.fillStyle = ok ? 'rgba(157,191,46,.38)' : 'rgba(210,75,62,.35)'
+    ctx.fill()
+  }
+  // combattants
+  const drawToken = (c, color, label, img, ghost) => {
+    const p = CENTERS[c], x = (p.x - SCENE.x) * view.k, y = (p.y - SCENE.y - 14) * view.k, r = 17 * view.k
+    ctx.save()
+    ctx.globalAlpha = ghost ? 0.55 : 1
+    ctx.beginPath(); ctx.ellipse(x, (p.y - SCENE.y) * view.k, r * 1.05, r * 0.5, 0, 0, Math.PI * 2); ctx.fillStyle = 'rgba(0,0,0,.35)'; ctx.fill()
+    ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fillStyle = color; ctx.fill()
+    if (img && img.complete && img.naturalWidth) {
+      ctx.save(); ctx.beginPath(); ctx.arc(x, y, r - 2.5 * view.k, 0, Math.PI * 2); ctx.clip()
+      ctx.fillStyle = '#ECE8D6'; ctx.fill()
+      const s = (r - 2.5 * view.k) * 2.2; ctx.drawImage(img, x - s / 2, y - s / 2, s, s); ctx.restore()
+    } else {
+      ctx.fillStyle = '#fff'; ctx.font = `700 ${Math.max(9, 12 * view.k)}px "Barlow Semi Condensed", sans-serif`
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(label, x, y + 0.5)
+    }
+    ctx.lineWidth = Math.max(1.5, 2.5 * view.k); ctx.strokeStyle = color; ctx.beginPath(); ctx.arc(x, y, r - 1, 0, Math.PI * 2); ctx.stroke()
+    ctx.restore()
+  }
+  sc.playerCells.forEach(c => drawToken(c, css('--red'), 'Toi', null, drag && drag.kind === 'player'))
+  sc.allies.forEach((a, i) => { if (a.cell != null) drawToken(a.cell, css('--red'), initials(a.name), null, drag && drag.kind === 'ally' && drag.i === i) })
+  sc.monsters.forEach((m, i) => { if (m.cell != null) drawToken(m.cell, css('--blue'), initials(m.name), portraits[m.id], drag && drag.kind === 'monster' && drag.i === i) })
+  // aperçu de placement
+  if (hover >= 0 && !terrainTab && walk(hover) && !occupant(hover)) {
+    const who = drag || armed
+    if (who && who.kind === 'player') drawToken(hover, css('--red'), 'Toi', null, true)
+    if (who && who.kind === 'ally') { const a = sc.allies[who.i]; if (a) drawToken(hover, css('--red'), initials(a.name), null, true) }
+    if (who && who.kind === 'monster') { const m = sc.monsters[who.i]; if (m) drawToken(hover, css('--blue'), initials(m.name), portraits[m.id], true) }
+  }
+}
+const initials = n => String(n || '?').split(/[\s'-]+/).filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join('')
+function portrait(m) {
+  if (portraits[m.id] || !m.image) return
+  const img = new Image(); img.onload = () => { draw(); renderRoster() }; img.src = m.image; portraits[m.id] = img
+}
+
+// ------------------------------------------------------------------ interactions sur le plateau
+function pointerPos(e) { const r = canvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top] }
+function paint(c) {
+  if (c < 0) return
+  if (brush !== 'erase' && brush !== 'free' && occupant(c)) return
+  const before = sc.terrain[c]
+  if (brush === 'erase') delete sc.terrain[c]
+  else if (brush === 'free' && baseWalk(c)) delete sc.terrain[c]
+  else if ((brush === 'wall' || brush === 'hole') && !baseWalk(c) && !sc.terrain[c]) sc.terrain[c] = brush // décor déjà bloquant : on accepte quand même
+  else sc.terrain[c] = brush
+  if (before !== sc.terrain[c]) { draw(); changed() }
+}
+function place(who, c) {
+  if (!walk(c)) return toast('Cette case n\'est pas jouable : choisis une case de la grille.', true)
+  const o = occupant(c)
+  if (o && !(o.kind === who.kind && o.i === who.i)) return toast('Cette case est déjà occupée.', true)
+  if (who.kind === 'player') sc.playerCells = [c]
+  else if (who.kind === 'ally') sc.allies[who.i].cell = c
+  else sc.monsters[who.i].cell = c
+  changed()
+}
+canvas.addEventListener('pointerdown', e => {
+  if (!map) return
+  const c = cellAt(...pointerPos(e))
+  if (c < 0) return
+  canvas.setPointerCapture(e.pointerId)
+  if (tab === 'terrain') { painting = true; paint(c); return }
+  if (e.button === 2) return
+  const o = occupant(c)
+  if (o && !armed) { drag = o; draw(); return }
+  if (armed) {
+    place(armed, c)
+    armed = nextToPlace(armed.kind)
+    renderTeams(); draw(); return
+  }
+  if (!sc.playerCells.length) { place({ kind: 'player' }, c); renderTeams(); draw() }
+})
+canvas.addEventListener('pointermove', e => {
+  if (!map) return
+  const c = cellAt(...pointerPos(e))
+  if (c !== hover) { hover = c; if (painting) paint(c); draw(); updateHint() }
+})
+canvas.addEventListener('pointerup', () => {
+  painting = false
+  if (drag && hover >= 0) { place(drag, hover); renderTeams() }
+  drag = null; draw()
+})
+canvas.addEventListener('pointerleave', () => { hover = -1; if (!drag) draw(); updateHint() })
+canvas.addEventListener('contextmenu', e => {
+  e.preventDefault()
+  const c = cellAt(...pointerPos(e)), o = c >= 0 && occupant(c)
+  if (!o) return
+  if (o.kind === 'player') sc.playerCells = []
+  else if (o.kind === 'ally') sc.allies[o.i].cell = null
+  else sc.monsters[o.i].cell = null
+  changed(); renderTeams(); draw()
+})
+window.addEventListener('resize', layout)
+
+function updateHint() {
+  let h
+  if (!map) h = 'Sélectionne une carte.'
+  else if (tab === 'terrain') h = { wall: 'Mur : clique ou glisse sur les cases à bloquer.', hole: 'Trou : clique ou glisse sur les cases à creuser.', free: 'Sol : rends jouables des cases du décor.', erase: 'Gomme : rends aux cases leur état d\'origine.' }[brush]
+  else if (armed && armed.kind === 'player') h = 'Clique une case pour placer ton personnage.'
+  else if (armed && armed.kind === 'ally') h = `Clique une case pour placer ${sc.allies[armed.i].name} (allié).`
+  else if (armed) h = `Clique une case pour placer ${sc.monsters[armed.i].name} (niv. ${levelOf(sc.monsters[armed.i])}).`
+  else if (!sc.playerCells.length) h = 'Clique une case pour placer ton personnage.'
+  else if (sc.monsters.some(m => m.cell == null)) h = 'Sélectionne un adversaire dans l\'onglet Équipes pour le placer.'
+  else h = 'Glisse un combattant pour le déplacer, clic droit pour le retirer.'
+  if (hover >= 0 && map) h += `  Case ${hover}.`
+  $('#hint').textContent = h
+}
+
+// ------------------------------------------------------------------ onglets
+$$('.tabs button[data-tab]').forEach(b => b.addEventListener('click', () => setTab(b.dataset.tab)))
+function setTab(t) {
+  tab = t; member = null
+  $$('.tabs button[data-tab]').forEach(b => b.setAttribute('aria-selected', String(b.dataset.tab === t)))
+  $$('.panel').forEach(p => { p.hidden = p.dataset.panel !== t })
+  if (t !== 'teams') armed = null
+  renderTeams(); draw(); updateHint()
+}
+
+// ------------------------------------------------------------------ cartes
+const mapList = $('#mapResults')
+async function searchMaps(q) {
+  try {
+    const list = await api('maps?q=' + encodeURIComponent(q || ''))
+    mapList.innerHTML = ''
+    if (!list.length) { mapList.innerHTML = '<li class="empty">Aucune carte trouvée. Essaie des coordonnées comme 5,-18.</li>'; return }
+    for (const m of list) {
+      const li = document.createElement('li')
+      li.innerHTML = `<button aria-current="${m.id === sc.mapId}"><img loading="lazy" alt="" src="${m.background}"><span><strong>${m.x},${m.y}</strong><small>${esc(m.subArea)}</small><small>${esc(m.area)}${m.outdoor ? '' : ' (intérieur)'}</small></span></button>`
+      li.querySelector('button').addEventListener('click', () => selectMap(m.id))
+      mapList.append(li)
+    }
+  } catch (e) { toast(e.message, true) }
+}
+let assetsBase = ''
+const mapThumb = id => assetsBase ? `${assetsBase}/backgrounds/${id}.jpg` : ''
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]))
+$('#mapSearch').addEventListener('input', debounce(e => searchMaps(e.target.value), 250))
+
+async function selectMap(id, keep = false) {
+  try {
+    const d = await api('map/' + id)
+    assetsBase = d.background.replace(/\/backgrounds\/.*$/, '')
+    const changedMap = sc.mapId !== id
+    map = d
+    sc.mapId = id
+    if (changedMap && !keep) { sc.terrain = {}; sc.playerCells = []; sc.allies.forEach(a => { a.cell = null }); sc.monsters.forEach(m => { m.cell = null }) }
+    bg.src = d.background
+    bg.alt = `Carte ${d.x},${d.y}, ${d.subArea}`
+    $('#empty').hidden = true
+    $$('#mapResults button').forEach(b => b.setAttribute('aria-current', 'false'))
+    layout(); renderTeams(); updateHint(); changed()
+    if (!keep) { setTab('teams'); armed = sc.playerCells.length ? null : { kind: 'player' }; renderTeams(); updateHint() }
+  } catch (e) { toast(e.message, true) }
+}
+bg.addEventListener('error', () => { bg.removeAttribute('src') })
+
+// ------------------------------------------------------------------ équipes
+const levelOf = m => { const g = m.grades.find(x => x.grade === m.grade) || m.grades[0]; return g ? g.level : '?' }
+let status = null
+function renderTeams() {
+  const ps = $('#playerSlot')
+  if (!ps.querySelector('.edit')) {
+    const b = document.createElement('span'); b.className = 'ghost edit'; b.setAttribute('role', 'button'); b.tabIndex = 0; b.textContent = 'Stuff & caracs'
+    b.addEventListener('click', e => { e.stopPropagation(); openMember('self') })
+    ps.append(b)
+  }
+  ps.classList.toggle('armed', !!(armed && armed.kind === 'player'))
+  $('#playerName').textContent = status && status.connected ? `${status.character.name}, niv. ${(sc.self && sc.self.level) || status.character.level}` : 'Ton personnage'
+  const pc = $('#playerCell')
+  pc.textContent = sc.playerCells.length ? `Case ${sc.playerCells[0]}` : 'À placer : clique ici puis sur la carte'
+  pc.classList.toggle('todo', !sc.playerCells.length)
+  renderAllies()
+  renderRoster()
+  if (challengeList.length) renderChallenges()
+}
+
+// prochain combattant sans case : d'abord les alliés, puis les adversaires
+function nextToPlace(after) {
+  const a = sc.allies.findIndex(x => x.cell == null)
+  if (a >= 0 && after !== 'monster') return { kind: 'ally', i: a }
+  const m = sc.monsters.findIndex(x => x.cell == null)
+  return m >= 0 ? { kind: 'monster', i: m } : null
+}
+
+// ------------------------------------------------------------------ alliés (joués par toi, chacun à son tour)
+let breeds = []
+const breedName = id => (breeds.find(b => b.id === id) || {}).name || 'Classe ' + id
+function renderAllies() {
+  const ul = $('#allies')
+  ul.innerHTML = ''
+  sc.allies.forEach((a, i) => {
+    const li = document.createElement('li')
+    const isArmed = armed && armed.kind === 'ally' && armed.i === i
+    li.innerHTML = `<div class="slot ${isArmed ? 'armed' : ''}" role="button" tabindex="0">
+        <span class="token red">${esc(initials(a.name))}</span>
+        <span class="who"><strong>${esc(a.name)}</strong>
+          <small>${esc(breedName(a.breed))} ${a.sex ? '♀' : '♂'}, niv. ${a.level} · <span class="${a.cell == null ? 'todo' : ''}">${a.cell == null ? 'À placer' : 'Case ' + a.cell}</span></small>
+          <span class="meta"><input class="nm" value="${esc(a.name)}" aria-label="Nom de l'allié"><input type="number" min="1" max="200" value="${a.level}" aria-label="Niveau"></span>
+        </span></div>
+      <button class="remove" aria-label="Retirer ${esc(a.name)}">×</button>`
+    const slot = li.querySelector('.slot')
+    const ed = document.createElement('button'); ed.className = 'ghost edit'; ed.textContent = 'Stuff & caracs'
+    ed.addEventListener('click', e => { e.stopPropagation(); openMember(i) })
+    slot.append(ed)
+    const arm = () => { armed = isArmed ? null : { kind: 'ally', i }; renderTeams(); updateHint(); draw() }
+    slot.addEventListener('click', e => { if (!e.target.closest('.meta') && !e.target.closest('.edit')) arm() })
+    slot.addEventListener('keydown', e => { if (e.target === slot && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); arm() } })
+    const [nm, lv] = li.querySelectorAll('.meta input')
+    nm.addEventListener('change', () => { a.name = nm.value.trim().slice(0, 30) || a.name; renderTeams(); draw(); changed() })
+    lv.addEventListener('change', () => { a.level = Math.max(1, Math.min(200, Number(lv.value) || 1)); renderTeams(); changed() })
+    lv.addEventListener('click', e => e.stopPropagation()); nm.addEventListener('click', e => e.stopPropagation())
+    li.querySelector('.remove').addEventListener('click', () => {
+      sc.allies.splice(i, 1)
+      if (armed && armed.kind === 'ally') armed = null
+      renderTeams(); draw(); changed(); updateHint()
+    })
+    ul.append(li)
+  })
+  $('#addAlly').disabled = sc.allies.length >= 7
+}
+// ---- défis
+let challengeList = []
+function renderChallenges() {
+  sc.challenges = sc.challenges || []
+  $('#chCount').textContent = sc.challenges.length ? `${sc.challenges.length} choisi${sc.challenges.length > 1 ? 's' : ''}` : ''
+  $('#challenges').innerHTML = challengeList.map(c => `<button aria-pressed="${sc.challenges.includes(c.id)}" data-id="${c.id}" title="${esc(c.desc)}">${esc(c.name)}</button>`).join('')
+  $$('#challenges button').forEach(b => b.addEventListener('click', () => {
+    const id = Number(b.dataset.id)
+    sc.challenges = sc.challenges.includes(id) ? sc.challenges.filter(x => x !== id) : sc.challenges.length >= 6 ? (toast('6 défis au maximum.', true), sc.challenges) : [...sc.challenges, id]
+    changed(); renderChallenges()
+  }))
+}
+api('challenges').then(l => { challengeList = l; renderChallenges() }).catch(() => {})
+
+async function loadBreeds() {
+  try {
+    breeds = await api('breeds')
+    $('#allyBreed').innerHTML = breeds.map(b => `<option value="${b.id}">${esc(b.name)}</option>`).join('')
+    renderTeams()
+  } catch (e) { toast(e.message, true) }
+}
+// ------------------------------------------------------------------ fiche d'un membre : caractéristiques et équipement
+const CARACS = [['vitality', 'Vitalité'], ['wisdom', 'Sagesse'], ['strength', 'Force'], ['intelligence', 'Intelligence'], ['chance', 'Chance'], ['agility', 'Agilité']]
+let slots = [], member = null, pickPos = null
+const itemMeta = {} // gid -> { name, image, bonus }
+let statKeys = [], editPos = null, editDetail = null
+const gidOf = x => x && typeof x === 'object' ? x.gid : x
+const DMG = { 91: 'Vol Eau', 92: 'Vol Terre', 93: 'Vol Air', 94: 'Vol Feu', 95: 'Vol Neutre', 96: 'Dommages Eau', 97: 'Dommages Terre',
+  98: 'Dommages Air', 99: 'Dommages Feu', 100: 'Dommages Neutre', 101: 'PA retirés' }
+
+// ---- éditeur d'un objet porté : lignes de stats (et dégâts pour une arme), pour coller à un objet forgemagé
+function closeEditor() { editPos = null; editDetail = null; $('#itemEditor').hidden = true }
+async function openEditor(pos) {
+  const m = memberDef(member)
+  pickPos = null; $('#itemPicker').hidden = true
+  editPos = pos
+  try { editDetail = await api('item/' + gidOf(m.items[pos])) } catch (e) { return toast(e.message, true) }
+  if (editPos !== pos) return
+  $('#itemEditor').hidden = false
+  renderEditor(); renderSlots()
+}
+// copie modifiable de l'objet : on part des jets max, puis chaque retouche est gardée sur l'objet
+function editable() {
+  const m = memberDef(member)
+  let x = m.items[editPos]
+  if (typeof x !== 'object') {
+    x = { gid: x, fx: editDetail.lines.map(l => ({ k: l.k, v: l.v })) }
+    if (editDetail.dmg) x.dmg = editDetail.dmg.map(d => ({ ...d }))
+    m.items[editPos] = x
+  }
+  if (!x.fx) x.fx = editDetail.lines.map(l => ({ k: l.k, v: l.v }))
+  if (editDetail.dmg && !x.dmg) x.dmg = editDetail.dmg.map(d => ({ ...d }))
+  return x
+}
+function renderEditor() {
+  const m = memberDef(member), d = editDetail
+  const x = m.items[editPos]
+  const fx = typeof x === 'object' && x.fx ? x.fx : d.lines.map(l => ({ k: l.k, v: l.v }))
+  const dmg = typeof x === 'object' && x.dmg ? x.dmg : d.dmg || []
+  const nameOf = k => (statKeys.find(s => s.k === k) || {}).name || k
+  const range = k => { const l = d.lines.find(z => z.k === k); return l ? (l.min === l.max ? `${l.max}` : `${l.min} à ${l.max}`) : 'exo' }
+  $('#ieTitle').textContent = d.name
+  $('#ieSub').textContent = `Niv. ${d.level}` + (d.weapon ? ` · ${d.weapon.ap} PA, portée ${d.weapon.minRange}-${d.weapon.range}, critique 1/${d.weapon.crit ? Math.round(100 / d.weapon.crit) : '–'} (+${d.weapon.critBonus})` : '') + ' · valeurs négatives = malus'
+  $('#ieZoneRow').hidden = !d.dmg
+  if (d.dmg) $('#ieZone').value = (typeof x === 'object' && x.zone) || d.zone || 'P'
+  $('#ieLines').innerHTML = dmg.map((l, i) => `<tr class="dmg"><td class="n">${DMG[l.e] || 'Effet ' + l.e}</td>
+      <td><input type="number" data-d="${i}" data-f="min" value="${l.min}" aria-label="minimum"></td><td><input type="number" data-d="${i}" data-f="max" value="${l.max}" aria-label="maximum"></td><td></td></tr>`).join('') +
+    fx.map((l, i) => {
+      const base = d.lines.find(z => z.k === l.k)
+      return `<tr><td class="n">${esc(nameOf(l.k))}</td><td class="r">${range(l.k)}</td>
+        <td><input type="number" data-i="${i}" value="${l.v}" class="${!base || base.v !== l.v ? 'changed' : ''}" aria-label="${esc(nameOf(l.k))}"></td>
+        <td><button data-del="${i}" aria-label="Supprimer la ligne">×</button></td></tr>`
+    }).join('')
+  $$('#ieLines input[data-i]').forEach(inp => inp.addEventListener('input', () => {
+    const it = editable(); it.fx[Number(inp.dataset.i)].v = Math.round(Number(inp.value) || 0)
+    const base = d.lines.find(z => z.k === it.fx[Number(inp.dataset.i)].k)
+    inp.classList.toggle('changed', !base || base.v !== it.fx[Number(inp.dataset.i)].v)
+    changed(); refreshPreviewSoon(); renderSlots()
+  }))
+  $$('#ieLines input[data-d]').forEach(inp => inp.addEventListener('input', () => {
+    const it = editable(); it.dmg[Number(inp.dataset.d)][inp.dataset.f] = Math.max(0, Math.round(Number(inp.value) || 0))
+    changed(); renderSlots()
+  }))
+  $$('#ieLines button[data-del]').forEach(b => b.addEventListener('click', () => {
+    const it = editable(); it.fx.splice(Number(b.dataset.del), 1); changed(); renderEditor(); renderSlots(); refreshPreview()
+  }))
+}
+$('#ieZone').addEventListener('change', () => { const it = editable(); it.zone = $('#ieZone').value; changed(); renderSlots() })
+$('#ieAdd').addEventListener('click', () => {
+  const it = editable(); it.fx.push({ k: $('#ieKey').value, v: 1 }); changed(); renderEditor(); renderSlots(); refreshPreview()
+})
+$('#ieMax').addEventListener('click', () => { const m = memberDef(member); m.items[editPos] = gidOf(m.items[editPos]); changed(); renderEditor(); renderSlots(); refreshPreview() })
+$('#ieChange').addEventListener('click', () => openPicker(editPos))
+$('#ieRemove').addEventListener('click', () => { const m = memberDef(member); delete m.items[editPos]; closeEditor(); changed(); renderSlots(); refreshPreview() })
+$('#ieClose').addEventListener('click', () => { closeEditor(); renderSlots() })
+const memberDef = w => w === 'self' ? (sc.self = sc.self || {}) : sc.allies[w]
+async function openMember(w) {
+  member = w
+  const m = memberDef(w)
+  m.base = m.base || {}; m.scroll = m.scroll || {}; m.items = m.items || {}
+  if (!slots.length) slots = await api('slots')
+  const missing = Object.values(m.items).map(gidOf).filter(g => !itemMeta[g])
+  if (missing.length) for (const it of await api('items?ids=' + missing.join(','))) itemMeta[it.id] = it
+  $$('.panel').forEach(p => { p.hidden = p.dataset.panel !== 'member' })
+  $('#itemPicker').hidden = true
+  closeEditor()
+  if (!statKeys.length) {
+    statKeys = await api('statkeys')
+    $('#ieKey').innerHTML = statKeys.map(s => `<option value="${s.k}">${esc(s.name)}</option>`).join('')
+  }
+  renderMember(); refreshPreview()
+}
+$('#memberBack').addEventListener('click', () => { member = null; setTab('teams') })
+function renderMember() {
+  const m = memberDef(member)
+  const self = member === 'self'
+  $('#memberName').textContent = self ? (status && status.connected ? status.character.name : 'Ton personnage') : m.name
+  $('#memberSub').textContent = self ? (status && status.connected ? status.character.breed : '') : `${breedName(m.breed)} ${m.sex ? '♀' : '♂'}`
+  $('#memberLevel').value = m.level || (self && status && status.connected ? status.character.level : 1)
+  $('#caracRows').innerHTML = CARACS.map(([k, n]) => `<tr><td>${n}</td>
+    <td><input type="number" min="0" max="5000" data-k="${k}" data-f="base" value="${m.base[k] || 0}" aria-label="${n} : points"></td>
+    <td><input type="number" min="0" max="101" data-k="${k}" data-f="scroll" value="${m.scroll[k] || 0}" aria-label="${n} : parchemins"></td>
+    <td class="tot" id="tot-${k}">–</td></tr>`).join('')
+  $$('#caracRows input').forEach(inp => inp.addEventListener('input', () => {
+    const max = inp.dataset.f === 'scroll' ? 101 : 5000
+    const v = Math.max(0, Math.min(max, Math.floor(Number(inp.value) || 0)))
+    m[inp.dataset.f][inp.dataset.k] = v
+    changed(); refreshPreviewSoon()
+  }))
+  renderSlots()
+}
+function renderSlots() {
+  const m = memberDef(member)
+  $('#slots').innerHTML = slots.map(s => {
+    const gid = gidOf(m.items[s.pos]), it = gid && itemMeta[gid]
+    const custom = gid && typeof m.items[s.pos] === 'object'
+    return `<button class="sl ${pickPos === s.pos || editPos === s.pos ? 'on' : ''} ${custom ? 'custom' : ''}" data-pos="${s.pos}" title="${esc(it ? it.name + ' (niv. ' + it.level + ')' + (custom ? ', retouché' : '') : s.name)}">
+      ${it ? `<img alt="${esc(it.name)}" src="${it.image}">` : esc(s.name)}
+      ${it ? `<span class="x" role="button" aria-label="Retirer ${esc(it.name)}">×</span>` : ''}</button>`
+  }).join('')
+  $$('#slots .sl').forEach(b => b.addEventListener('click', e => {
+    const pos = Number(b.dataset.pos)
+    if (e.target.closest('.x')) { delete m.items[pos]; if (editPos === pos) closeEditor(); changed(); renderSlots(); refreshPreview(); return }
+    if (m.items[pos]) openEditor(pos)
+    else openPicker(pos)
+  }))
+}
+function openPicker(pos) {
+  closeEditor()
+  pickPos = pos
+  const s = slots.find(x => x.pos === pos)
+  $('#pickerTitle').textContent = s.name
+  $('#itemPicker').hidden = false
+  $('#itemSearch').value = ''
+  renderSlots(); searchItems(''); $('#itemSearch').focus()
+}
+$('#pickerClose').addEventListener('click', () => { pickPos = null; $('#itemPicker').hidden = true; renderSlots() })
+$('#itemSearch').addEventListener('input', debounce(e => searchItems(e.target.value.trim()), 220))
+async function searchItems(q) {
+  const pos = pickPos
+  try {
+    const list = await api(`items?pos=${pos}&q=${encodeURIComponent(q)}`)
+    if (pos !== pickPos) return
+    const ul = $('#itemResults')
+    ul.innerHTML = list.length ? '' : '<li class="empty">Aucun objet trouvé.</li>'
+    for (const it of list) {
+      itemMeta[it.id] = it
+      const li = document.createElement('li')
+      li.innerHTML = `<button><img alt="" loading="lazy" src="${it.image}" onerror="this.style.visibility='hidden'"><span><strong>${esc(it.name)}</strong>
+        <small>Niv. ${it.level} · ${esc(it.type)}${it.set ? ' · ' + esc(it.set) : ''}</small><small class="bn">${esc(it.bonus.slice(0, 6).join(', '))}${it.bonus.length > 6 ? '…' : ''}</small></span></button>`
+      li.querySelector('button').addEventListener('click', () => {
+        const m = memberDef(member)
+        m.items[pos] = it.id
+        // anneaux et dofus : on passe tout seul à l'emplacement libre suivant du même genre
+        const s = slots.find(x => x.pos === pos)
+        const next = slots.find(x => x.key === s.key && x.pos !== pos && !m.items[x.pos])
+        changed(); refreshPreview()
+        if (next && (s.key === 'ring' || s.key === 'dofus')) openPicker(next.pos)
+        else { pickPos = null; $('#itemPicker').hidden = true; renderSlots() }
+      })
+      ul.append(li)
+    }
+  } catch (e) { toast(e.message, true) }
+}
+$('#memberLevel').addEventListener('change', () => {
+  const m = memberDef(member)
+  m.level = Math.max(1, Math.min(200, Number($('#memberLevel').value) || 1))
+  changed(); renderTeams(); refreshPreview()
+})
+$('#scrollAll').addEventListener('click', () => { const m = memberDef(member); for (const [k] of CARACS) m.scroll[k] = 101; changed(); renderMember(); refreshPreview() })
+$('#resetCaracs').addEventListener('click', () => { const m = memberDef(member); m.base = {}; m.scroll = {}; changed(); renderMember(); refreshPreview() })
+async function refreshPreview() {
+  if (member == null) return
+  const m = memberDef(member)
+  try {
+    const p = await api('preview', { method: 'POST', body: { ...m, who: member === 'self' ? 'self' : 'ally' } })
+    for (const [k] of CARACS) {
+      const c = p.caracs[k]
+      $('#tot-' + k).innerHTML = `${c.total}${c.items ? ` <small>(+${c.items})</small>` : ''}`
+    }
+    const pts = $('#memberPoints')
+    pts.textContent = `${p.points.used} / ${p.points.total} points`
+    pts.classList.toggle('over', p.points.used > p.points.total)
+    const el = [['neutral', 'Neutre'], ['earth', 'Terre'], ['fire', 'Feu'], ['water', 'Eau'], ['air', 'Air']]
+    $('#summary').innerHTML = [['PV', p.life], ['PA', p.ap], ['PM', p.mp], ['Portée', p.range], ['Invocations', p.summons], ['Initiative', p.initiative],
+      ['Puissance', p.power], ['Dommages', p.damages], ['Critique', p.crit], ['Soins', p.heal], ['Tacle', p.tackle], ['Fuite', p.evade]]
+      .map(([n, v]) => `<div><b>${v}</b><span>${n}</span></div>`).join('') +
+      `<div class="wide"><table class="res"><tr><td></td>${el.map(([, n]) => `<td>${n}</td>`).join('')}</tr>
+        <tr><td>Rés. %</td>${el.map(([k]) => `<td>${p.res[k].pct}</td>`).join('')}</tr>
+        <tr><td>Rés. fixes</td>${el.map(([k]) => `<td>${p.res[k].fixed}</td>`).join('')}</tr></table></div>`
+  } catch (e) { $('#summary').innerHTML = `<p class="note">${esc(e.message)}</p>` }
+}
+const refreshPreviewSoon = debounce(refreshPreview, 250)
+
+$('#addAlly').addEventListener('click', () => {
+  const breed = Number($('#allyBreed').value) || 1
+  const level = Math.max(1, Math.min(200, Number($('#allyLevel').value) || 1))
+  const sex = $('#allySex').value === '1'
+  const n = sc.allies.filter(a => a.breed === breed).length
+  sc.allies.push({ name: breedName(breed) + (n ? ' ' + (n + 1) : ''), breed, sex, level, cell: null })
+  armed = map ? { kind: 'ally', i: sc.allies.length - 1 } : null
+  renderTeams(); draw(); changed(); updateHint()
+  toast(map ? 'Allié ajouté : clique une case de la carte pour le placer.' : 'Allié ajouté.')
+})
+const AI_NAMES = [['', 'IA : auto (d\'après ses sorts)'], ['aggressive', 'IA : agressif'], ['tactical', 'IA : tactique (garde ses distances)'],
+  ['support', 'IA : soutien'], ['runaway', 'IA : frappe puis fuit'], ['blocking', 'IA : bloqueur'], ['fixed', 'IA : immobile']]
+function renderRoster() {
+  const ul = $('#roster')
+  ul.innerHTML = ''
+  $('#rosterEmpty').hidden = sc.monsters.length > 0
+  $('#autoPlace').hidden = !sc.monsters.some(m => m.cell == null) && !sc.allies.some(a => a.cell == null)
+  sc.monsters.forEach((m, i) => {
+    const li = document.createElement('li')
+    const isArmed = armed && armed.kind === 'monster' && armed.i === i
+    const img = portraits[m.id] && portraits[m.id].naturalWidth ? `<img alt="" src="${m.image}">` : initials(m.name)
+    li.innerHTML = `<div class="slot ${isArmed ? 'armed' : ''}" role="button" tabindex="0">
+        <span class="token blue">${img}</span>
+        <span class="who"><strong>${esc(m.name)}</strong>
+          <small class="${m.cell == null ? 'todo' : ''}">${m.cell == null ? 'À placer' : 'Case ' + m.cell}</small>
+          <span class="grades">${m.grades.map(g => `<button aria-pressed="${g.grade === m.grade}" data-g="${g.grade}" title="${g.life} PV, ${g.ap} PA, ${g.mp} PM">Niv. ${g.level}</button>`).join('')}</span>
+          <select class="ai" aria-label="Comportement de ${esc(m.name)}">${AI_NAMES.map(([k, n]) => `<option value="${k}" ${k === (m.ai || '') ? 'selected' : ''}>${n}</option>`).join('')}</select>
+        </span></div>
+      <button class="remove" aria-label="Retirer ${esc(m.name)}">×</button>`
+    const slot = li.querySelector('.slot')
+    const arm = () => { armed = isArmed ? null : { kind: 'monster', i }; renderRoster(); updateHint() }
+    slot.addEventListener('click', e => { if (!e.target.closest('.grades') && !e.target.closest('.ai')) arm() })
+    slot.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); arm() } })
+    const aiSel = li.querySelector('.ai')
+    aiSel.addEventListener('click', e => e.stopPropagation())
+    aiSel.addEventListener('change', () => { m.ai = aiSel.value || null; changed() })
+    li.querySelectorAll('.grades button').forEach(b => b.addEventListener('click', () => { m.grade = Number(b.dataset.g); renderRoster(); changed(); updateHint() }))
+    li.querySelector('.remove').addEventListener('click', () => {
+      sc.monsters.splice(i, 1)
+      if (armed && armed.kind === 'monster') armed = null
+      renderRoster(); draw(); changed(); updateHint()
+    })
+    ul.append(li)
+  })
+}
+$('#playerSlot').addEventListener('click', () => { armed = armed && armed.kind === 'player' ? null : { kind: 'player' }; renderTeams(); updateHint() })
+
+const monsterResults = $('#monsterResults')
+async function searchMonsters(q) {
+  if (!q || q.length < 2) { monsterResults.hidden = true; return }
+  try {
+    const list = await api('monsters?q=' + encodeURIComponent(q))
+    monsterResults.innerHTML = ''
+    monsterResults.hidden = false
+    if (!list.length) { monsterResults.innerHTML = '<li class="empty">Aucun monstre ne porte ce nom.</li>'; return }
+    for (const m of list) {
+      const lv = m.grades.map(g => g.level)
+      const li = document.createElement('li')
+      li.innerHTML = `<button><img alt="" loading="lazy" src="${m.image}" onerror="this.style.visibility='hidden'"><span><strong>${esc(m.name)}</strong><small>Niv. ${Math.min(...lv)}${lv.length > 1 ? ' à ' + Math.max(...lv) : ''}${m.race ? ', ' + esc(m.race) : ''}</small></span></button>`
+      li.querySelector('button').addEventListener('click', () => addMonster(m))
+      monsterResults.append(li)
+    }
+  } catch (e) { toast(e.message, true) }
+}
+$('#monsterSearch').addEventListener('input', debounce(e => searchMonsters(e.target.value.trim()), 220))
+$('#monsterSearch').addEventListener('keydown', e => { if (e.key === 'Escape') { e.target.value = ''; monsterResults.hidden = true } })
+function addMonster(m) {
+  sc.monsters.push({ id: m.id, name: m.name, image: m.image, grades: m.grades, grade: m.grades[m.grades.length - 1].grade, cell: null })
+  portrait(m)
+  armed = map ? { kind: 'monster', i: sc.monsters.length - 1 } : null
+  renderRoster(); changed(); updateHint()
+  toast(map ? `${m.name} ajouté : clique une case de la carte pour le placer.` : `${m.name} ajouté.`)
+}
+$('#autoPlace').addEventListener('click', () => {
+  if (!map) return toast('Choisis d\'abord une carte.', true)
+  const from = sc.playerCells[0]
+  if (from != null) for (const a of sc.allies.filter(a => a.cell == null)) {
+    const near = []
+    for (let c = 0; c < 560; c++) if (walk(c) && !occupant(c)) near.push(c)
+    near.sort((x, y) => dist(x, from) - dist(y, from))
+    if (near[0] != null) a.cell = near[0]
+  }
+  const free = []
+  for (let c = 0; c < 560; c++) if (walk(c) && !occupant(c)) free.push(c)
+  // les adversaires se placent face à toi, à distance de combat (6 à 9 cases), groupés
+  free.sort((a, b) => from == null ? 0 : Math.abs(dist(a, from) - 7) - Math.abs(dist(b, from) - 7))
+  let anchor = null
+  for (const m of sc.monsters.filter(m => m.cell == null)) {
+    const pick = anchor == null ? free[0] : free.filter(c => !occupant(c)).sort((a, b) => dist(a, anchor) - dist(b, anchor))[0]
+    if (pick == null) break
+    m.cell = pick; anchor = anchor ?? pick
+    free.splice(free.indexOf(pick), 1)
+  }
+  armed = null
+  renderTeams(); draw(); changed(); updateHint()
+})
+
+// ------------------------------------------------------------------ terrain
+$$('.brush').forEach(b => b.addEventListener('click', () => {
+  brush = b.dataset.brush
+  $$('.brush').forEach(x => x.setAttribute('aria-checked', String(x === b)))
+  updateHint()
+}))
+$('#clearTerrain').addEventListener('click', () => { sc.terrain = {}; draw(); changed(); toast('Retouches effacées : la carte est revenue à son état d\'origine.') })
+
+// ------------------------------------------------------------------ scénarios
+const nameInput = $('#scenarioName')
+nameInput.addEventListener('input', () => { sc.name = nameInput.value; changed() })
+function changed() { saveDraft() }
+const turnTimeSel = $('#turnTime')
+turnTimeSel.value = '30'
+turnTimeSel.addEventListener('change', () => { sc.turnTime = Number(turnTimeSel.value); changed() })
+const payload = (draft = false) => ({ ...sc, name: nameInput.value.trim() || 'Sans nom', monsters: sc.monsters.map(m => ({ id: m.id, grade: m.grade, cell: m.cell, ai: m.ai || null })), draft })
+
+$('#saveBtn').addEventListener('click', async () => {
+  try { await api('scenarios', { method: 'POST', body: payload(true) }); toast(`Scénario « ${nameInput.value.trim() || 'Sans nom'} » enregistré.`) }
+  catch (e) { toast(e.message, true) }
+})
+$('#newBtn').addEventListener('click', () => {
+  sc = blank(); map = null; armed = null
+  nameInput.value = sc.name; turnTimeSel.value = '30'; bg.removeAttribute('src'); $('#empty').hidden = false
+  renderTeams(); setTab('map'); draw(); changed()
+})
+const openMenu = $('#openMenu')
+$('#openBtn').addEventListener('click', async e => {
+  e.stopPropagation()
+  if (!openMenu.hidden) { openMenu.hidden = true; return }
+  try {
+    const list = await api('scenarios')
+    openMenu.innerHTML = list.length ? '' : '<p class="none">Aucun scénario enregistré. Compose un combat puis clique sur Enregistrer.</p>'
+    for (const s of list) {
+      const row = document.createElement('div')
+      row.innerHTML = `<button class="item"><span>${esc(s.name)}</span><small>${s.monsters} adversaire(s)</small></button>`
+      row.style.display = 'flex'
+      const del = document.createElement('button'); del.className = 'del'; del.textContent = '×'; del.setAttribute('aria-label', `Supprimer ${s.name}`)
+      del.addEventListener('click', async ev => { ev.stopPropagation(); await api('scenarios/' + s.id, { method: 'DELETE' }); row.remove(); toast(`Scénario « ${s.name} » supprimé.`) })
+      row.querySelector('.item').addEventListener('click', () => { openMenu.hidden = true; loadScenario(s.id) })
+      row.append(del); openMenu.append(row)
+    }
+    openMenu.hidden = false
+  } catch (err) { toast(err.message, true) }
+})
+document.addEventListener('click', e => { if (!openMenu.contains(e.target)) openMenu.hidden = true })
+
+async function hydrate(raw, meta) {
+  sc = { name: raw.name, mapId: raw.mapId, terrain: raw.terrain || {}, playerCells: raw.playerCells || [], monsters: [],
+    allies: (raw.allies || []).map(a => ({ ...a })), self: raw.self || {}, challenges: raw.challenges || [],
+    turnTime: raw.turnTime === undefined ? 30 : raw.turnTime }
+  nameInput.value = sc.name
+  turnTimeSel.value = String(sc.turnTime)
+  for (const [i, m] of (raw.monsters || []).entries()) {
+    let info = meta && meta[i]
+    if (!info || !info.grades) {
+      const found = (await api('monsters?q=' + encodeURIComponent((info && info.name) || ''))).find(x => x.id === m.id)
+      info = found || info
+    }
+    if (!info) continue
+    sc.monsters.push({ id: m.id, name: info.name, image: info.image, grades: info.grades, grade: m.grade, cell: m.cell, ai: m.ai || null })
+    portrait({ id: m.id, image: info.image })
+  }
+  if (sc.mapId) await selectMap(sc.mapId, true)
+  setTab(sc.mapId ? 'teams' : 'map')
+  renderTeams(); draw()
+}
+async function loadScenario(id) {
+  try {
+    const raw = await api('scenarios/' + id)
+    // noms et grades des monstres : retrouvés par identifiant
+    const meta = []
+    for (const m of raw.monsters) meta.push(await monsterById(m.id))
+    await hydrate(raw, meta)
+    toast(`Scénario « ${raw.name} » chargé.`)
+  } catch (e) { toast(e.message, true) }
+}
+async function monsterById(id) {
+  const r = await fetch('/data/map?lang=fr', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ class: 'Monsters', ids: [id] }) })
+  const m = (await r.json())[id]
+  if (!m) return null
+  const list = await api('monsters?q=' + encodeURIComponent(m.nameId))
+  return list.find(x => x.id === id) || null
+}
+
+// ------------------------------------------------------------------ lancement
+$('#launchBtn').addEventListener('click', async () => {
+  const b = $('#launchBtn')
+  b.disabled = true; b.textContent = 'Lancement…'
+  try {
+    await launch()
+  } catch (e) { toast(e.message, true) }
+  finally { b.disabled = false; b.textContent = 'Lancer le combat' }
+})
+async function launch() {
+  const r = await api('launch', { method: 'POST', body: payload() })
+  lastLaunch = payload()
+  loadedState = null
+  setMode('fight')
+  toast(`Combat lancé pour ${r.character}.`)
+  pollStatus(); pollStates()
+}
+let lastLaunch = null
+
+// ------------------------------------------------------------------ modes Préparer / Combat (une seule page)
+let mode = 'prep', gameReady = false
+const gameWrap = $('#gameWrap'), gameFrame = $('#game')
+function setMode(m) {
+  mode = m
+  $('#modePrep').setAttribute('aria-selected', m === 'prep')
+  $('#modeFight').setAttribute('aria-selected', m === 'fight')
+  $('#prepRail').hidden = m !== 'prep'
+  $('#fightRail').hidden = m !== 'fight'
+  $('#board').hidden = m !== 'prep'
+  $('#prepHint').hidden = m !== 'prep'
+  // le jeu reste chargé en Préparer (caché) : on revient au combat sans reconnexion
+  gameWrap.hidden = false
+  gameWrap.classList.toggle('offstage', m !== 'fight')
+  if (m === 'fight') { fitGame(); gameFrame.focus(); pollStates() } else layout()
+}
+$('#modePrep').addEventListener('click', () => setMode('prep'))
+$('#modeFight').addEventListener('click', () => setMode('fight'))
+window.addEventListener('message', e => {
+  if (e.origin !== location.origin || !e.data || !e.data.labo) return
+  if (e.data.labo === 'ready') { gameReady = true; $('#gameCover').hidden = true; pollStatus() }
+  if (e.data.labo === 'no-character') { $('#gameCover').hidden = true; toast("Aucun personnage : crée-en un dans le jeu (mode Combat), il servira pour les combats.", true) }
+  if (e.data.labo === 'fight') $('#gameCover').hidden = true
+})
+// le client ne voit pas toujours que son cadre a changé de taille (il était caché) : on le lui signale
+function fitGame() { try { gameFrame.contentWindow.dispatchEvent(new Event('resize')) } catch {} }
+new ResizeObserver(() => { if (mode === 'fight') fitGame() }).observe(gameWrap)
+function startGame() { if (!gameFrame.getAttribute('src')) gameFrame.src = '/?labo=1' }
+
+// ------------------------------------------------------------------ sauvegardes d'état
+let states = { list: [] }, stateFilter = 'all', loadedState = null, statesSig = ''
+async function pollStates() {
+  try {
+    states = await api('states')
+    renderStates(); renderLog(); renderFighters()
+  } catch { /* on réessaiera */ }
+}
+setInterval(() => { if (mode === 'fight') pollStates() }, 1500)
+function renderStates() {
+  const f = states
+  $('#fightTitle').textContent = f.inFight ? `Combat en cours, tour ${f.round}` : (status && status.last ? `Combat terminé : ${status.last.state}` : 'Pas de combat')
+  $('#fightSub').textContent = f.inFight ? (f.turnTime ? `Chrono : ${f.turnTime / 1000} s par tour` : 'Sans chrono') : (f.list.length ? 'Reprends depuis un état ci-dessous.' : 'Lance un scénario depuis Préparer.')
+  $('#saveState').disabled = !f.inFight
+  const list = f.list.filter(x => stateFilter === 'all' || x.kind === stateFilter)
+  const sig = stateFilter + '|' + loadedState + '|' + list.map(x => x.id).join(',')
+  $('#statesEmpty').hidden = list.length > 0
+  if (sig === statesSig) return
+  statesSig = sig
+  const ol = $('#states')
+  ol.innerHTML = ''
+  let round = null
+  for (const x of list) {
+    if (x.round !== round) {
+      round = x.round
+      const h = document.createElement('li'); h.className = 'round'; h.textContent = `Tour ${round}${x.scenario ? ' · ' + x.scenario : ''}`; ol.append(h)
+    }
+    const li = document.createElement('li')
+    if (x.id === loadedState) li.className = 'current'
+    const label = x.label.replace(/^Tour \d+ : /, '')
+    const life = (x.life || []).map(l => `${l.name} ${l.life}/${l.maxLife}`).join(' · ')
+    li.innerHTML = `<button title="Reprendre le combat à cet instant"><i class="k ${x.kind}"></i><span class="lbl"><span>${esc(label)}</span><small>${esc(life)}</small></span><span class="load">Charger</span></button>`
+    li.querySelector('button').addEventListener('click', () => loadState(x))
+    ol.append(li)
+  }
+}
+// ---- onglets du panneau combat
+let ftab = 'states'
+$$('[data-ftab]').forEach(b => b.addEventListener('click', () => {
+  ftab = b.dataset.ftab
+  $$('[data-ftab]').forEach(x => x.setAttribute('aria-selected', String(x === b)))
+  $$('[data-fpanel]').forEach(p => { p.hidden = p.dataset.fpanel !== ftab })
+  logSig = ''; fightersSig = ''
+  renderLog(); renderFighters()
+}))
+let logSig = '', fightersSig = ''
+function renderLog() {
+  const log = states.log || []
+  $('#logEmpty').hidden = log.length > 0
+  const sig = log.length + ':' + (log.length ? log[log.length - 1].t : '')
+  if (sig === logSig || ftab !== 'log') return
+  logSig = sig
+  const ol = $('#log')
+  const atBottom = ol.scrollTop + ol.clientHeight >= ol.scrollHeight - 30
+  ol.innerHTML = log.map(l => {
+    const cls = l.t.startsWith('—') ? 'turn' : l.t.startsWith('✎') ? 'edit' : /: −\d+ PV/.test(l.t) ? 'dmg' : /: \+\d+ PV/.test(l.t) ? 'heal' : ''
+    return `<li class="${cls}">${esc(l.t)}</li>`
+  }).join('')
+  if (atBottom) ol.scrollTop = ol.scrollHeight
+}
+function renderFighters() {
+  const list = states.fighters || []
+  const sig = JSON.stringify(list)
+  if (ftab !== 'fighters' || sig === fightersSig) return
+  // ne pas écraser une saisie en cours
+  if (document.activeElement && document.activeElement.closest && document.activeElement.closest('#fighters')) return
+  fightersSig = sig
+  const ul = $('#fighters')
+  ul.innerHTML = list.length ? '' : '<li class="empty">Aucun combat en cours.</li>'
+  for (const f of list) {
+    const li = document.createElement('li')
+    if (f.current) li.className = 'cur'
+    li.innerHTML = `<div class="top"><i class="dot ${f.team === 'allies' ? 'red' : 'blue'}"></i><strong>${esc(f.name)}${f.summon ? ' (invocation)' : ''}</strong><small>${f.current ? 'joue' : 'case ' + f.cell}</small></div>
+      <div class="bar"><i style="width:${Math.round(100 * f.life / Math.max(1, f.maxLife))}%"></i></div>
+      <div class="grid">
+        <label>PV<input type="number" data-k="life" value="${f.life}"></label>
+        <label>PV max<input type="number" data-k="maxLife" value="${f.maxLife}"></label>
+        <label>PA<input type="number" data-k="ap" value="${f.ap}"></label>
+        <label>PM<input type="number" data-k="mp" value="${f.mp}"></label>
+      </div>
+      <div class="grid" style="margin-top:4px"><label>Case<input type="number" data-k="cell" value="${f.cell}"></label></div>
+      ${f.states.length ? `<small class="st">États : ${esc(f.states.join(', '))}</small>` : ''}
+      <div class="acts"><button class="ghost" data-a="apply">Appliquer</button><button class="ghost" data-a="dispel" ${f.buffs ? '' : 'disabled'}>Retirer les effets</button><button class="ghost" data-a="kill">Tuer</button></div>`
+    const send = async extra => {
+      const body = { id: f.id, ...extra }
+      try { await api('states/edit', { method: 'POST', body }); fightersSig = ''; toast(`${f.name} modifié.`); setTimeout(pollStates, 400) } catch (e) { toast(e.message, true) }
+    }
+    li.querySelector('[data-a="apply"]').addEventListener('click', () => {
+      const v = {}
+      li.querySelectorAll('input').forEach(i => { if (Number(i.value) !== f[i.dataset.k]) v[i.dataset.k] = Number(i.value) })
+      if (!Object.keys(v).length) return toast('Rien à changer.')
+      document.activeElement.blur(); send(v)
+    })
+    li.querySelector('[data-a="dispel"]').addEventListener('click', () => send({ dispel: true }))
+    li.querySelector('[data-a="kill"]').addEventListener('click', () => send({ kill: true }))
+    li.querySelectorAll('input').forEach(i => i.addEventListener('keydown', e => { if (e.key === 'Enter') li.querySelector('[data-a="apply"]').click() }))
+    ul.append(li)
+  }
+}
+
+async function loadState(x) {
+  try {
+    await api(`states/${x.id}/load`, { method: 'POST', body: {} })
+    loadedState = x.id; statesSig = ''
+    toast(`Retour à : ${x.label}`)
+    setMode('fight')
+    setTimeout(pollStates, 1500)
+  } catch (e) { toast(e.message, true) }
+}
+$('#saveState').addEventListener('click', async () => {
+  try { await api('states/save', { method: 'POST', body: {} }); toast('État sauvegardé.'); pollStates() } catch (e) { toast(e.message, true) }
+})
+$$('.seg button').forEach(b => b.addEventListener('click', () => {
+  stateFilter = b.dataset.filter
+  $$('.seg button').forEach(x => x.setAttribute('aria-checked', x === b))
+  renderStates()
+}))
+$('#restartBtn').addEventListener('click', async () => {
+  try {
+    if (!lastLaunch) lastLaunch = payload()
+    await api('launch', { method: 'POST', body: lastLaunch })
+    loadedState = null; statesSig = ''
+    toast('Combat relancé depuis le placement.')
+  } catch (e) { toast(e.message, true) }
+})
+
+// ------------------------------------------------------------------ état du jeu
+async function pollStatus() {
+  try {
+    status = await api('status')
+    const el = $('#status')
+    el.classList.toggle('on', !!status.connected)
+    if (!status.connected) el.innerHTML = '<i class="led"></i><span>Connexion du jeu en cours…</span>'
+    else {
+      const c = status.character
+      const last = status.last ? `. Dernier combat « ${esc(status.last.scenario)} » : ${esc(status.last.state)}` : ''
+      el.innerHTML = `<i class="led"></i><span>Jeu ouvert avec <b>${esc(c.name)}</b>, ${esc(c.breed)} niv. ${c.level}${status.inFight ? ', en combat' : ''}${last}</span>`
+    }
+    renderTeams()
+  } catch { /* serveur indisponible : on réessaiera */ }
+}
+setInterval(pollStatus, 4000)
+
+// ------------------------------------------------------------------ démarrage
+;(async () => {
+  pollStatus()
+  loadBreeds()
+  startGame()
+  gameWrap.hidden = false; gameWrap.classList.add('offstage')
+  searchMaps('')
+  const draft = store.get('labo:brouillon')
+  if (draft && draft.sc && (draft.sc.mapId || draft.sc.monsters.length)) await hydrate(draft.sc, draft.monstersMeta)
+  else { renderTeams(); updateHint() }
+  layout()
+})()

@@ -1,0 +1,9 @@
+{
+  "name": "labo-combat-dofus-touch",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Labo de combat Dofus Touch : composer un combat (carte, terrain, monstres, placement) et le jouer dans le client",
+  "main": "server.js",
+  "scripts": { "start": "node server.js", "offline": "node server.js --offline" },
+  "dependencies": { "primus": "^8.0.9", "ws": "^8.18.0" }
+}

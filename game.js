@@ -1,0 +1,1015 @@
+// Labo de combat Dofus Touch — logique de jeu : connexion, personnages, carte du scénario, combat.
+// Chaque message non géré est journalisé : c'est la liste de travail pour la suite.
+'use strict'
+
+const fs = require('fs')
+const path = require('path')
+
+const DB_FILE = path.join(__dirname, 'save', 'personnages.json')
+
+// Redémarrage à distance : si restart.flag est présent au chargement, le serveur se relance lui-même
+// (nouvelle fenêtre lancer_labo.bat après 3 s, puis arrêt de celui-ci).
+;(() => {
+  const flag = path.join(__dirname, 'restart.flag')
+  if (!fs.existsSync(flag)) return
+  try { fs.unlinkSync(flag) } catch {}
+  if (process.platform !== 'win32') return
+  const { spawn } = require('child_process')
+  spawn('cmd.exe', ['/c', 'start "Labo-DT" cmd /c "timeout /t 3 /nobreak >nul & lancer_labo.bat --sans-navigateur"'],
+    { cwd: __dirname, detached: true, stdio: 'ignore', windowsHide: false, windowsVerbatimArguments: true }).unref()
+  setTimeout(() => process.exit(0), 1200)
+})()
+let log = console.log
+exports.setLogger = f => { log = f }
+exports.versions = { build: '1.0.0', app: '1.0.0' }
+
+// Paliers d'XP (niveaux 1..200), table Dofus 2
+const XP = JSON.parse(fs.readFileSync(path.join(__dirname, 'experience.json'), 'utf8'))
+const xpOf = c => (c.xp === undefined ? (c.xp = XP[c.level - 1]) : c.xp)
+const levelFor = xp => { let l = 1; while (l < 200 && xp >= XP[l]) l++; return l }
+
+const SERVER = { id: 405, name: 'Herdegrize' } // id réel -> nom/drapeau issus des données Servers
+const START = { mapId: 148376581, cellId: 300 } // Astrub (5,-18) — modifiable
+
+// ------------------------------------------------------------------ persistance
+function loadDb() {
+  try { return JSON.parse(fs.readFileSync(DB_FILE, 'utf8')) } catch { return { nextId: 1, characters: [] } }
+}
+function saveDb() {
+  fs.mkdirSync(path.dirname(DB_FILE), { recursive: true })
+  fs.writeFileSync(DB_FILE, JSON.stringify(db, null, 2))
+}
+const db = loadDb()
+
+// ------------------------------------------------------------------ géométrie des cartes (grille Dofus 14 x 40)
+const CELL_POS = []
+;(() => {
+  let sx = 0, sy = 0, cell = 0
+  for (let a = 0; a < 20; a++) {
+    for (let b = 0; b < 14; b++) CELL_POS[cell++] = { x: sx + b, y: sy + b }
+    sx++
+    for (let b = 0; b < 14; b++) CELL_POS[cell++] = { x: sx + b, y: sy + b }
+    sy--
+  }
+})()
+const coordToCell = (x, y) => (x - y) * 14 + y + Math.floor((x - y) / 2)
+const DIR = [[1, 1], [1, 0], [1, -1], [0, -1], [-1, -1], [-1, 0], [-1, 1], [0, 1]]
+// Chemin compressé du client ((direction << 12) | case, aux changements de direction) -> liste de cases
+function expandPath(keys) {
+  const path = [keys[0] & 0xFFF]
+  for (let i = 0; i < keys.length - 1; i++) {
+    const dir = (keys[i] >> 12) & 7, target = keys[i + 1] & 0xFFF
+    let { x, y } = CELL_POS[path[path.length - 1]]
+    for (let n = 0; n < 60 && path[path.length - 1] !== target; n++) {
+      x += DIR[dir][0]; y += DIR[dir][1]
+      const c = coordToCell(x, y)
+      if (c < 0 || c >= 560) break
+      path.push(c)
+    }
+    if (path[path.length - 1] !== target) path.push(target) // sécurité
+  }
+  return path
+}
+exports.expandPath = expandPath
+
+// ------------------------------------------------------------------ cartes (fichiers maps/<id>.json du client)
+const mapCache = {}
+async function getMap(mapId) {
+  if (mapCache[mapId]) return mapCache[mapId]
+  try { mapCache[mapId] = await exports.loadMapFile(mapId) } catch (e) { log(`carte ${mapId} illisible : ${e.message}`); return null }
+  return mapCache[mapId]
+}
+const walkable = (map, cell) => map && map.cells[cell] && (map.cells[cell].l & 1) === 1
+const dist = (a, b) => { const p = CELL_POS[a], q = CELL_POS[b]; return Math.abs(p.x - q.x) + Math.abs(p.y - q.y) }
+function nearestCell(map, target, filter = () => true) {
+  let best = null, bestD = Infinity
+  for (let c = 0; c < 560; c++) {
+    if (!walkable(map, c) || !filter(c)) continue
+    const d = dist(c, target)
+    if (d < bestD) { best = c; bestD = d }
+  }
+  return best === null ? target : best
+}
+// Bord d'une carte d'où l'on part vers chaque voisin (pour l'arrivée sur la carte suivante)
+const EDGE = {
+  left: c => c % 14 === 0,
+  right: c => c % 14 === 13,
+  top: c => c < 28,
+  bottom: c => c >= 532,
+}
+
+// ------------------------------------------------------------------ apparences (« {os|skins|couleurs|tailles|sous-entités} »)
+function parseLook(str) {
+  const m = /^\{(\d+)\|([^|]*)\|([^|]*)\|([^|}]*)/.exec(str || '')
+  if (!m) return { bonesId: 1, skins: [], indexedColors: [], scales: [100], subentities: [] }
+  const nums = s => s ? s.split(',').filter(Boolean).map(Number) : []
+  const colors = m[3] ? m[3].split(',').filter(Boolean).map(p => {
+    const [i, v] = p.split('=')
+    const col = v && v.startsWith('#') ? parseInt(v.slice(1), 16) : Number(v)
+    return (Number(i) << 24) | (col & 0xFFFFFF)
+  }) : []
+  return { bonesId: Number(m[1]), skins: nums(m[2]), indexedColors: colors, scales: nums(m[4]).length ? nums(m[4]) : [100], subentities: [] }
+}
+
+// ------------------------------------------------------------------ monstres : groupes générés par sous-zone
+const world = { groups: {} } // mapId -> [groupes]
+let nextGroupId = -1000
+const rnd = n => Math.floor(Math.random() * n)
+
+async function monstersForSubArea(subAreaId) {
+  const all = await exports.getClass('Monsters')
+  // monstres « normaux » : visibles au bestiaire, hors boss/archimonstres (race 78)/quêtes/événements
+  return Object.values(all).filter(m => (m.subareas || []).includes(subAreaId) && m.canPlay !== false &&
+    m.isVisibleInBestiary !== false && m.race !== 78 && !m.isBoss && !m.isMiniBoss && !m.isQuestMonster &&
+    !m.isCompanion && (m.grades || []).length)
+}
+
+async function spawnGroups(mapId, subAreaId, map, avoidCell) {
+  if (world.groups[mapId]) return world.groups[mapId]
+  const pool = await monstersForSubArea(subAreaId)
+  const groups = []
+  if (pool.length && map) {
+    const free = []
+    for (let c = 28; c < 532; c++) if (walkable(map, c) && c % 14 > 0 && c % 14 < 13 && dist(c, avoidCell) > 4) free.push(c)
+    const nGroups = Math.min(free.length, 1 + rnd(3))
+    for (let g = 0; g < nGroups; g++) {
+      const cell = free.splice(rnd(free.length), 1)[0]
+      const members = Array.from({ length: 1 + rnd(4) }, () => {
+        const m = pool[rnd(pool.length)]
+        const grade = 1 + rnd(m.grades.length)
+        return { id: m.id, grade, look: parseLook(m.look), level: m.grades[grade - 1].level, xp: m.grades[grade - 1].gradeXp }
+      })
+      groups.push({ id: nextGroupId--, cell, direction: rnd(8), members })
+    }
+  }
+  for (const g of groups) await enrichGroup(g)
+  world.groups[mapId] = groups
+  return groups
+}
+
+// Le proxy d'Ankama enrichit chaque monstre avec ses données statiques : on fait de même
+async function enrichGroup(g) {
+  const all = await exports.getClass('Monsters')
+  for (const m of g.members) {
+    const data = all[m.id] || {}
+    m.staticInfos = { ...data, grades: undefined, drops: undefined, level: m.level, xp: m.xp }
+  }
+}
+
+function groupActor(g) {
+  const [lead, ...rest] = g.members
+  return T('GameRolePlayGroupMonsterInformations', {
+    contextualId: g.id, look: T('EntityLook', lead.look),
+    disposition: T('EntityDispositionInformations', { cellId: g.cell, direction: g.direction }),
+    staticInfos: T('GroupMonsterStaticInformations', {
+      mainCreatureLightInfos: T('MonsterInGroupLightInformations', { creatureGenericId: lead.id, grade: lead.grade, staticInfos: lead.staticInfos }),
+      underlings: rest.map(m => T('MonsterInGroupInformations', { creatureGenericId: m.id, grade: m.grade, look: T('EntityLook', m.look), staticInfos: m.staticInfos })),
+    }),
+    creationTime: Date.now(), ageBonusRate: 0, lootShare: 0, alignmentSide: -1, keyRingBonus: false,
+    hasHardcoreDrop: false, hasAVARewardToken: false,
+  })
+}
+
+// ------------------------------------------------------------------ fabriques de types
+const T = (type, o) => ({ _type: type, ...o })
+const look = c => T('EntityLook', c.look)
+const baseInfos = c => T('CharacterBaseInformations', {
+  id: c.id, level: c.level, name: c.name, entityLook: look(c), breed: c.breed, sex: c.sex
+})
+const charStat = (base = 0) => T('CharacterBaseCharacteristic', { base, additionnal: 0, objectsAndMountBonus: 0, alignGiftBonus: 0, contextModif: 0 })
+
+// ------------------------------------------------------------------ vie hors combat + régénération (1 PV/s)
+const REGEN_MS = 1000
+function currentLife(c, max) {
+  if (c.life == null) return max
+  return Math.max(1, Math.min(max, c.life + Math.floor((Date.now() - (c.lifeAt || 0)) / REGEN_MS)))
+}
+function setLife(c, v) { c.life = Math.max(1, v); c.lifeAt = Date.now(); saveDb() }
+const startRegen = s => s.send('LifePointsRegenBeginMessage', { characterId: s.character.id, regenRate: REGEN_MS })
+
+async function statsMessage(c) {
+  const bonus = (c.inventory && c.inventory.length) || c.labEquip ? await equipmentBonus(c) : {}
+  const s = {}
+  // Liste exacte attendue par le client (CharacterCharacteristicsInformations, v1.74)
+  for (const k of ['agility', 'chance', 'intelligence', 'strength', 'wisdom', 'experienceBoost', 'actionPoints', 'airDamageBonus',
+    'airElementReduction', 'airElementResistPercent', 'allDamagesBonus', 'criticalDamageBonus', 'criticalDamageReduction',
+    'criticalHit', 'criticalHitWeapon', 'criticalMiss', 'damagesBonusPercent', 'dodgePALostProbability', 'dodgePMLostProbability',
+    'earthDamageBonus', 'earthElementReduction', 'earthElementResistPercent', 'fireDamageBonus', 'fireElementReduction',
+    'fireElementResistPercent', 'healBonus', 'initiative', 'movementPoints', 'neutralDamageBonus', 'neutralElementReduction',
+    'neutralElementResistPercent', 'PAAttack', 'permanentDamagePercent', 'PMAttack', 'probationTime', 'prospecting',
+    'pushDamageBonus', 'pushDamageReduction', 'pvpAirElementReduction', 'pvpAirElementResistPercent', 'pvpEarthElementReduction',
+    'pvpEarthElementResistPercent', 'pvpFireElementReduction', 'pvpFireElementResistPercent', 'pvpNeutralElementReduction',
+    'pvpNeutralElementResistPercent', 'pvpWaterElementReduction', 'pvpWaterElementResistPercent', 'range', 'reflect',
+    'summonableCreaturesBoost', 'summonableMaximumBombs', 'tackleBlock', 'tackleEvade', 'trapBonus', 'trapBonusPercent',
+    'vitality', 'waterDamageBonus', 'waterElementReduction', 'waterElementResistPercent', 'weaponDamagesBonusPercent',
+    'dealtDamageMultiplierMelee', 'receivedDamageMultiplierMelee', 'dealtDamageMultiplierDistance',
+    'receivedDamageMultiplierDistance', 'dealtDamageMultiplierWeapon', 'receivedDamageMultiplierWeapon',
+    'dealtDamageMultiplierSpells', 'dealtDamageMultiplierIndirect', 'receivedDamageMultiplierIndirect',
+    'receivedDamageMultiplierSpells', 'displacementBoostBonus', 'displacementWeaknessBonus']) s[k] = charStat(0)
+  // points de caractéristiques (base) et parchemins (additionnal), réglables dans le labo
+  for (const k of ['vitality', 'wisdom', 'strength', 'intelligence', 'chance', 'agility'])
+    s[k] = { ...s[k], base: (c.base || {})[k] || 0, additionnal: (c.scroll || {})[k] || 0 }
+  s.prospecting = charStat(100)
+  s.actionPoints = charStat(c.level >= 100 ? 7 : 6)
+  s.movementPoints = charStat(3)
+  s.summonableCreaturesBoost = charStat(1)
+  for (const [k, v] of Object.entries(bonus)) if (s[k]) s[k] = { ...s[k], objectsAndMountBonus: v }
+  const total = k => s[k].base + s[k].additionnal + s[k].objectsAndMountBonus
+  const life = 50 + 5 * (c.level - 1) + total('vitality')
+  const current = currentLife(c, life)
+  return {
+    stats: T('CharacterCharacteristicsInformations', {
+      experience: xpOf(c), experienceLevelFloor: XP[c.level - 1], experienceNextLevelFloor: XP[Math.min(199, c.level)], experienceBonusLimit: 0,
+      kamas: c.kamas, statsPoints: 5 * (c.level - 1), additionnalPoints: 0, spellsPoints: c.level - 1,
+      alignmentInfos: T('ActorExtendedAlignmentInformations', { alignmentSide: 0, alignmentValue: 0, alignmentGrade: 0,
+        characterPower: c.id, honor: 0, honorGradeFloor: 0, honorNextGradeFloor: 0, aggressable: 0 }),
+      lifePoints: current, maxLifePoints: life, effectiveMaxLifePoints: life, lifeDebt: 0, accountSpellsPoints: 0,
+      energyPoints: 10000, maxEnergyPoints: 10000,
+      actionPointsCurrent: total('actionPoints'), movementPointsCurrent: total('movementPoints'), spellModifications: [], ...s
+    })
+  }
+}
+
+// ------------------------------------------------------------------ session
+// Le serveur garde les sessions ; ce module peut être rechargé à chaud (fichier modifié).
+exports.newSession = function (spark) {
+  return {
+    spark, mode: null, character: null,
+    send(type, data = {}) {
+      spark.write({ _messageType: type, ...data })
+      if (type !== 'BasicPongMessage') log(`  -> ${type}`)
+    }
+  }
+}
+
+exports.handle = async function (session, msg) {
+  try {
+    if (!msg || typeof msg !== 'object') return
+    // après rechargement : on retrouve l'objet personnage à jour
+    if (session.character) session.character = db.characters.find(c => c.id === session.character.id) || session.character
+    const { call, data } = msg
+    if (call === 'sendMessage') {
+      const type = data && data.type
+      if (type !== 'BasicPingMessage') log(`<- ${type}`, data.data && Object.keys(data.data).length ? data.data : '')
+      const h = HANDLERS[type]
+      if (h) await h(session, data.data || {})
+      else log(`!! message non géré : ${type}`)
+    } else {
+      log(`<- call:${call}`, data || '')
+      const h = CALLS[call]
+      if (h) await h(session, data || {})
+    }
+  } catch (e) {
+    log(`ERREUR traitement : ${e.stack}`)
+  }
+}
+
+// ------------------------------------------------------------------ appels Primus (hors messages)
+const CALLS = {
+  connecting(s, data) {
+    s.mode = data.server === 'login' ? 'login' : 'game'
+    s.send('ProtocolRequired', { requiredVersion: 1, currentVersion: 1 })
+    if (s.mode === 'login') s.send('HelloConnectMessage', { salt: 'local-salt', key: [] })
+    else s.send('HelloGameMessage')
+  },
+  login(s) {
+    const a = exports.ACCOUNT
+    s.send('CredentialsAcknowledgementMessage')
+    s.send('IdentificationSuccessMessage', {
+      login: a.login, nickname: a.nickname, uniqueNickname: a.nickname, accountId: a.id, communityId: 0, hasRights: true,
+      secretQuestion: 'DELETE?', subscriptionEndDate: 0, wasAlreadyConnected: false, accountCreation: 1577836800000,
+      hasConsoleRight: true, _groupFlags: '', _applicationName: ''
+    })
+    s.send('ServersListMessage', { servers: [serverInfo()], alreadyConnectedToServerId: 0, canCreateNewCharacter: true })
+  },
+  reconnecting() {},
+  disconnecting(s) { s.spark.end() },
+}
+
+function serverInfo() {
+  return T('GameServerInformations', {
+    id: SERVER.id, status: 3, completion: 0, isSelectable: true, isLocked: false, isNewPlayersAllowed: true,
+    isMonoAccount: false, charactersCount: db.characters.length, charactersSlots: 5,
+    date: 1577836800000, _name: SERVER.name, _gameTypeId: 0, type: 0
+  })
+}
+
+// ------------------------------------------------------------------ messages
+const HANDLERS = {
+  BasicPingMessage(s, d) { s.send('BasicPongMessage', { quiet: !!d.quiet }) },
+  ClientKeyMessage() {},
+
+  // ---- combat
+  GameRolePlayAttackMonsterRequestMessage(s, d) { return fight.start(s, d.monsterGroupId) },
+  GameFightPlacementPositionRequestMessage(s, d) { fight.placement(s, d.cellId) },
+  GameFightReadyMessage(s, d) { fight.ready(s, !!d.isReady) },
+  GameFightTurnFinishMessage(s) { fight.finishTurn(s) },
+  GameActionFightCastRequestMessage(s, d) { return fight.cast(s, d.spellId, d.cellId) },
+  GameActionFightCastOnTargetRequestMessage(s, d) { return fight.castOnTarget(s, d.spellId, d.targetId) },
+  GameFightTurnReadyMessage(s) { fight.turnReady(s) },
+  GameActionAcknowledgementMessage() {},
+  GameContextQuitMessage(s) { fight.abandon(s) },
+  SequenceNumberMessage() {},
+
+  LeaveDialogRequestMessage(s) { s.send('LeaveDialogMessage', { dialogType: 1 }) },
+  BasicLatencyStatsMessage() {},
+
+  ServerSelectionMessage(s, d) {
+    s.send('SelectedServerDataMessage', {
+      serverId: d.serverId, address: 'localhost', port: 0, canCreateNewCharacter: true,
+      ticket: 'local-ticket', _access: s.spark.request ? `http://${s.spark.request.headers.host}` : 'http://localhost:8090'
+    })
+  },
+
+  AuthenticationTicketMessage(s) {
+    const a = exports.ACCOUNT
+    s.send('AuthenticationTicketAcceptedMessage')
+    s.send('AccountCapabilitiesMessage', { accountId: a.id, tutorialAvailable: false, breedsVisible: 0x3FFFF,
+      breedsAvailable: 0x3FFFF, status: 0, accountRights: [], _accountRightsMap: {} })
+    s.send('TrustStatusMessage', { trusted: true, certified: true })
+  },
+
+  CharactersListRequestMessage(s) { sendCharacterList(s) },
+
+  CharacterNameSuggestionRequestMessage(s) {
+    const pick = a => a[Math.floor(Math.random() * a.length)]
+    const n = pick(['Bouftou', 'Tofu', 'Arakne', 'Piou', 'Larve', 'Moskito', 'Craqueleur', 'Bwork'])
+    const m = pick(['Rieur', 'Agile', 'Sombre', 'Vaillant', 'Fou', 'Sage', 'Rapide', 'Joyeux'])
+    s.send('CharacterNameSuggestionSuccessMessage', { suggestion: `${n}-${m}` })
+  },
+
+  async CharacterCreationRequestMessage(s, d) {
+    if (db.characters.some(c => c.name.toLowerCase() === String(d.name).toLowerCase()))
+      return s.send('CharacterCreationResultMessage', { result: 2 }) // nom déjà pris
+    const heads = await exports.getClass('Heads')
+    const head = heads[d.cosmeticId]
+    const skins = []
+    const breeds = await exports.getClass('Breeds')
+    const breed = breeds[d.breed]
+    // Look de base : squelette 1, skin de la classe/sexe + skin de tête
+    const lookStr = breed && (d.sex ? breed.femaleLook : breed.maleLook)
+    const m = lookStr && lookStr.match(/^\{(\d+)\|([\d,]*)\|/)
+    if (m && m[2]) skins.push(...m[2].split(',').filter(Boolean).map(Number))
+    if (head && head.skins) skins.push(Number(head.skins))
+    const scale = lookStr && lookStr.match(/\|(\d+)\}$/)
+    const c = {
+      id: db.nextId++, name: d.name, breed: d.breed, sex: !!d.sex, level: 1, kamas: 0,
+      mapId: START.mapId, cellId: START.cellId, direction: 3,
+      look: { bonesId: m ? Number(m[1]) : 1, skins, indexedColors: (d.colors || []).map((col, i) => col === -1 ? -1 : ((i + 1) << 24) | (col & 0xFFFFFF)).filter(x => x !== -1),
+        scales: [scale ? Number(scale[1]) : 100], subentities: [] }
+    }
+    db.characters.push(c)
+    saveDb()
+    log(`personnage créé : ${c.name} (classe ${c.breed})`)
+    s.send('CharacterCreationResultMessage', { result: 0 })
+    sendCharacterList(s)
+  },
+
+  CharacterDeletionRequestMessage(s, d) {
+    db.characters = db.characters.filter(c => c.id !== d.characterId)
+    saveDb()
+    sendCharacterList(s)
+  },
+
+  CharacterSelectionMessage: selectCharacter,
+  CharacterFirstSelectionMessage: selectCharacter,
+
+  async GameContextCreateRequestMessage(s) {
+    const c = s.character
+    // carte introuvable (supprimée du jeu, hors cache…) : retour à Astrub plutôt qu'un écran bloqué
+    if (!(await getMap(c.mapId))) { log(`carte ${c.mapId} introuvable : retour à Astrub`); c.mapId = START.mapId; c.cellId = START.cellId; saveDb() }
+    s.send('GameContextDestroyMessage')
+    s.send('GameContextCreateMessage', { context: 1 })
+    s.send('CharacterStatsListMessage', await statsMessage(c))
+    s.send('CurrentMapMessage', { mapId: c.mapId, mapKey: '649ae451ca33ec53bbcbcc33becf15f4' })
+  },
+
+  async MapInformationsRequestMessage(s, d) {
+    const c = s.character
+    const pos = (await exports.getClass('MapPositions'))[d.mapId]
+    const map = await getMap(d.mapId)
+    // Jamais sur une case non marchable (ancienne sauvegarde, case par défaut…)
+    if (map && !walkable(map, c.cellId)) { c.cellId = nearestCell(map, c.cellId); saveDb() }
+    const lab = s.labScenario && s.labScenario.mapId === d.mapId ? s.labScenario : null
+    const quiet = true // labo : les cartes restent vides (pas de monstres errants ni de PNJ)
+    const groups = quiet ? [] : await spawnGroups(d.mapId, pos ? pos.subAreaId : 0, map, c.cellId)
+    const inter = { interactiveElements: [], statedElements: [] }
+    s.send('MapComplementaryInformationsDataMessage', {
+      subAreaId: pos ? pos.subAreaId : 0, mapId: d.mapId, houses: [], obstacles: [], fights: [],
+      ...inter, hasAggressiveMonsters: false, coloredCells: [],
+      heroRestrictions: { heroAllowedOnMap: true, heroLootAllowedOnMap: true },
+      actors: [T('GameRolePlayCharacterInformations', {
+        contextualId: c.id, look: look(c), name: c.name, accountId: exports.ACCOUNT.id,
+        disposition: T('EntityDispositionInformations', { cellId: c.cellId, direction: c.direction }),
+        humanoidInfo: T('HumanInformations', { restrictions: T('ActorRestrictionsInformations', {}), sex: c.sex, options: [] }),
+        alignmentInfos: T('ActorAlignmentInformations', { alignmentSide: 0, alignmentValue: 0, alignmentGrade: 0, characterPower: c.id })
+      }), ...groups.map(groupActor), ]
+    })
+    if (lab) { s.labScenario = null; setTimeout(() => startLabFight(s, lab).catch(e => log(`labo : ${e.stack}`)), 400) }
+    const back = s.labRestore
+    if (back) { s.labRestore = null; setTimeout(() => fight.restore(s, back).catch(e => log(`labo : ${e.stack}`)), 400) }
+  },
+
+  GameMapMovementRequestMessage(s, d) {
+    if (s.fight) return fight.move(s, d.keyMovements || [])
+    const keys = d.keyMovements || []
+    if (keys.length < 2) return s.send('GameMapNoMovementMessage', { cellX: 0, cellY: 0 })
+    const path = expandPath(keys)
+    s.pendingCell = path[path.length - 1]
+    s.pendingDir = (keys[keys.length - 1] >> 12) & 7
+    s.send('GameMapMovementMessage', { keyMovements: path, actorId: s.character.id })
+    s.send('BasicNoOperationMessage')
+  },
+  GameMapMovementConfirmMessage(s) {
+    if (s.pendingCell === undefined) return
+    s.character.cellId = s.pendingCell
+    s.character.direction = s.pendingDir
+    s.pendingCell = undefined
+    saveDb()
+  },
+  GameMapMovementCancelMessage(s, d) {
+    if (d.cellId !== undefined) s.character.cellId = d.cellId
+    s.pendingCell = undefined
+    s.send('BasicNoOperationMessage')
+  },
+
+  async ChangeMapMessage(s, d) {
+    const c = s.character
+    const from = await getMap(c.mapId)
+    const to = await getMap(d.mapId)
+    // Sens du déplacement d'après les voisins déclarés de la carte de départ
+    let side = null
+    if (from) side = { [from.leftNeighbourId]: 'left', [from.rightNeighbourId]: 'right',
+      [from.topNeighbourId]: 'top', [from.bottomNeighbourId]: 'bottom' }[d.mapId] || null
+    const cell = c.cellId
+    // Case miroir sur la carte d'arrivée, puis la case marchable la plus proche sur le bord opposé
+    const mirror = { left: cell + 13, right: cell - 13, top: cell + 532, bottom: cell - 532 }[side]
+    const arrivalEdge = { left: EDGE.right, right: EDGE.left, top: EDGE.bottom, bottom: EDGE.top }[side]
+    let next = mirror !== undefined && mirror >= 0 && mirror < 560 ? mirror : cell
+    if (to) {
+      const edgeCell = arrivalEdge ? nearestCell(to, next, x => arrivalEdge(x) || dist(x, next) <= 2) : null
+      next = edgeCell !== null && walkable(to, edgeCell) ? edgeCell : nearestCell(to, next)
+    }
+    log(`changement de carte ${c.mapId} -> ${d.mapId} (${side || 'direction inconnue'}), case ${cell} -> ${next}`)
+    c.mapId = d.mapId
+    c.cellId = next
+    saveDb()
+    s.send('CurrentMapMessage', { mapId: c.mapId, mapKey: '649ae451ca33ec53bbcbcc33becf15f4' })
+  },
+
+  // ---- inventaire
+  async ObjectSetPositionMessage(s, d) {
+    const c = s.character
+    const o = inv(c).find(x => x.uid === d.objectUID)
+    if (!o) return
+    if (d.position !== NOT_EQUIPPED) {
+      // libère l'emplacement visé
+      const occupant = inv(c).find(x => x.pos === d.position && x.uid !== o.uid)
+      if (occupant) { occupant.pos = NOT_EQUIPPED; s.send('ObjectMovementMessage', { objectUID: occupant.uid, position: NOT_EQUIPPED }) }
+    }
+    o.pos = d.position
+    saveDb()
+    s.send('ObjectMovementMessage', { objectUID: o.uid, position: o.pos })
+    s.send('CharacterStatsListMessage', await statsMessage(c))
+  },
+  async ObjectDeleteMessage(s, d) {
+    const c = s.character
+    const o = inv(c).find(x => x.uid === d.objectUID)
+    if (!o) return
+    const qty = Math.min(o.qty, d.quantity || o.qty)
+    o.qty -= qty
+    if (o.qty <= 0) {
+      c.inventory = inv(c).filter(x => x !== o)
+      s.send('ObjectDeletedMessage', { objectUID: o.uid })
+      if (o.pos !== NOT_EQUIPPED) s.send('CharacterStatsListMessage', await statsMessage(c))
+    } else s.send('ObjectQuantityMessage', { objectUID: o.uid, quantity: o.qty, origin: 0 })
+    saveDb()
+    await sendWeight(s)
+  },
+
+  // Requêtes annexes : réponses neutres
+  InviteCodeRequestMessage() {},
+  OfflineOptionsUpdateRequestMessage() {},
+  ObjectAveragePricesGetMessage(s) { s.send('ObjectAveragePricesMessage', { ids: [], avgPrices: [] }) },
+
+  // Listes vides attendues par l'interface
+  FriendsGetListMessage(s) { s.send('FriendsListMessage', { friendsList: [] }) },
+  IgnoredGetListMessage(s) { s.send('IgnoredListMessage', { ignoredList: [] }) },
+  SpouseGetInformationsMessage() {},
+  QuestListRequestMessage(s) { s.send('QuestListMessage', { finishedQuestsIds: [], finishedQuestsCounts: [], activeQuests: [], reinitDoneQuestsIds: [] }) },
+  async ChatClientMultiMessage(s, d) {
+    if (String(d.content).startsWith('.')) return command(s, String(d.content).slice(1).trim())
+    s.send('ChatServerMessage', { channel: d.channel, content: d.content, timestamp: Math.floor(Date.now() / 1000), fingerprint: '',
+      senderId: s.character.id, senderName: s.character.name, senderAccountId: exports.ACCOUNT.id })
+  },
+}
+
+// ------------------------------------------------------------------ inventaire
+const NOT_EQUIPPED = 63
+const WEAPON_DICE = new Set([91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101])
+// identifiant de caractéristique (Effects.characteristic) -> champ de CharacterCharacteristicsInformations
+const CHARAC = { 1: 'actionPoints', 10: 'strength', 11: 'vitality', 12: 'wisdom', 13: 'chance', 14: 'agility', 15: 'intelligence',
+  16: 'allDamagesBonus', 17: 'damagesBonusPercent', 18: 'criticalHit', 19: 'range', 23: 'movementPoints', 26: 'summonableCreaturesBoost',
+  33: 'earthElementResistPercent', 34: 'fireElementResistPercent', 35: 'waterElementResistPercent', 36: 'airElementResistPercent',
+  37: 'neutralElementResistPercent', 44: 'initiative', 48: 'prospecting', 49: 'healBonus', 54: 'earthElementReduction',
+  55: 'fireElementReduction', 56: 'waterElementReduction', 57: 'airElementReduction', 58: 'neutralElementReduction',
+  78: 'tackleEvade', 79: 'tackleBlock' }
+
+const inv = c => (c.inventory = c.inventory || [])
+const objectItem = o => T('ObjectItem', { position: o.pos, objectGID: o.gid, effects: o.effects, objectUID: o.uid, quantity: o.qty })
+
+async function rollEffects(item) {
+  const out = []
+  for (const e of item.possibleEffects || []) {
+    if (!e || e.effectId === undefined) continue
+    const min = e.diceNum || 0, max = e.diceSide || 0
+    if (item._type === 'Weapon' && WEAPON_DICE.has(e.effectId))
+      out.push({ _type: 'ObjectEffectDice', actionId: e.effectId, diceNum: min, diceSide: max, diceConst: 0 })
+    else
+      out.push({ _type: 'ObjectEffectInteger', actionId: e.effectId, value: max > min ? min + rnd(max - min + 1) : min })
+  }
+  return out
+}
+
+async function weightOf(c) {
+  const items = await exports.getClass('Items')
+  return inv(c).reduce((w, o) => w + ((items[o.gid] || {}).realWeight || 0) * o.qty, 0)
+}
+async function sendWeight(s) { s.send('InventoryWeightMessage', { weight: await weightOf(s.character), weightMax: 1000 + 5 * (s.character.level - 1) }) }
+
+// Bonus des objets équipés -> caractéristiques
+async function equipmentBonus(c) {
+  const effects = await exports.getClass('Effects')
+  const bonus = {}
+  // labo : équipement choisi dans la page (jets max, panoplies comprises) à la place de l'inventaire
+  if (c.labEquip) {
+    for (const { key, value } of await labEquipBonus(c.labEquip)) bonus[key] = (bonus[key] || 0) + value
+    return bonus
+  }
+  for (const o of inv(c)) {
+    if (o.pos === NOT_EQUIPPED) continue
+    for (const e of o.effects) {
+      const def = effects[e.actionId]
+      const key = def && CHARAC[def.characteristic]
+      if (!key || e._type !== 'ObjectEffectInteger') continue
+      const neg = String(def.descriptionId || '').startsWith('-')
+      bonus[key] = (bonus[key] || 0) + (neg ? -e.value : e.value)
+    }
+  }
+  return bonus
+}
+
+// Lignes d'un objet : { key, value, min, max } (jet max par défaut, malus au plus faible)
+async function itemLines(gid) {
+  const [items, effects] = await Promise.all([exports.getClass('Items'), exports.getClass('Effects')])
+  const it = items[gid]
+  const out = []
+  for (const e of (it && it.possibleEffects) || []) {
+    if (!e || (it._type === 'Weapon' && WEAPON_DICE.has(e.effectId))) continue
+    const def = effects[e.effectId]
+    const key = def && CHARAC[def.characteristic]
+    if (!key) continue
+    const sign = String(def.descriptionId || '').startsWith('-') ? -1 : 1
+    const a = sign * (e.diceNum || 0), b = sign * Math.max(e.diceNum || 0, e.diceSide || 0)
+    const min = Math.min(a, b), max = Math.max(a, b)
+    if (!min && !max) continue
+    out.push({ key, value: sign > 0 ? max : max, min, max })
+  }
+  return out
+}
+exports.itemLines = itemLines
+
+// Dégâts d'une arme : lignes { e (effet), min, max } (vol de vie 91-95, dommages 96-100, retrait PA 101)
+async function weaponLines(gid) {
+  const it = (await exports.getClass('Items'))[gid]
+  if (!it || it._type !== 'Weapon') return null
+  return (it.possibleEffects || []).filter(e => e && WEAPON_DICE.has(e.effectId))
+    .map(e => ({ e: e.effectId, min: e.diceNum || 0, max: Math.max(e.diceNum || 0, e.diceSide || 0) }))
+}
+exports.weaponLines = weaponLines
+
+// Arme du labo prête pour le combat : caractéristiques de l'objet + lignes de dégâts (éventuellement retouchées)
+async function labWeapon(entries) {
+  const w = (entries || []).find(x => x.pos === 1)
+  if (!w) return null
+  const it = (await exports.getClass('Items'))[w.gid]
+  if (!it || it._type !== 'Weapon') return null
+  const dmg = Array.isArray(w.dmg) ? w.dmg : await weaponLines(w.gid)
+  // zone : choisie dans l'éditeur, sinon par type (pelle : ligne de 2, bâton : T, marteau : croix), sinon une case
+  const byType = { 8: 'L1', 4: 'T1', 7: 'X1' }
+  const zone = w.zone || byType[it.typeId] || 'P'
+  return { gid: it.id, name: it.nameId, apCost: it.apCost || 4, minRange: it.minRange || 1, range: it.range || 1,
+    castInLine: !!it.castInLine, castInDiagonal: !!it.castInDiagonal, castTestLos: it.castTestLos !== false,
+    criticalHitProbability: it.criticalHitProbability || 0, criticalHitBonus: it.criticalHitBonus || 0, maxCastPerTurn: it.maxCastPerTurn || 0,
+    zone, dmg }
+}
+exports.labWeapon = labWeapon
+
+// Apparence : chapeau, cape et bouclier ajoutent leur skin au look de base
+async function labLook(base, entries) {
+  const [items, types] = await Promise.all([exports.getClass('Items'), exports.getClass('ItemTypes')])
+  const look = JSON.parse(JSON.stringify(base))
+  for (const x of entries || []) {
+    const it = items[x.gid], t = it && types[it.typeId]
+    if (it && t && [7, 10, 11].includes(t.superTypeId) && it.appearanceId > 0) look.skins.push(it.appearanceId)
+  }
+  return look
+}
+
+// entrées d'équipement du labo : { pos, gid, fx? (lignes retouchées [{k, v}]), dmg? (dégâts d'arme retouchés) }
+const labEntries = items => Object.entries(items || {}).map(([pos, x]) => typeof x === 'object' && x
+  ? { pos: Number(pos), gid: Number(x.gid), fx: x.fx, dmg: x.dmg, zone: x.zone } : { pos: Number(pos), gid: Number(x) })
+exports.labEntries = labEntries
+
+// Bonus d'une liste d'objets (lignes retouchées ou jets max) + bonus de panoplie selon le nombre d'objets portés
+async function labEquipBonus(entries) {
+  const [items, effects] = await Promise.all([exports.getClass('Items'), exports.getClass('Effects')])
+  const sets = await exports.getClass('ItemSets').catch(() => ({}))
+  const out = []
+  const add = (effectId, v) => {
+    const def = effects[effectId]
+    const key = def && CHARAC[def.characteristic]
+    if (!key || !v) return
+    out.push({ key, value: String(def.descriptionId || '').startsWith('-') ? -v : v })
+  }
+  const count = {}
+  for (const x of entries) {
+    const gid = typeof x === 'object' ? x.gid : x
+    const it = items[gid]
+    if (!it) continue
+    if (x.fx) for (const l of x.fx) { if (l && l.k && l.v) out.push({ key: l.k, value: Number(l.v) }) }
+    else for (const l of await itemLines(gid)) out.push({ key: l.key, value: l.value })
+    if (it.itemSetId > 0) count[it.itemSetId] = (count[it.itemSetId] || 0) + 1
+  }
+  for (const [id, n] of Object.entries(count)) {
+    const st = sets[id]
+    for (const e of (st && st.effects && st.effects[n - 1]) || []) if (e) add(e.effectId, e.diceNum || e.value || 0)
+  }
+  return out
+}
+exports.labEquipBonus = labEquipBonus
+exports.statsMessage = (...a) => statsMessage(...a)
+
+async function addItem(s, gid, qty, silent = false) {
+  const items = await exports.getClass('Items')
+  const item = items[gid]
+  if (!item) return info(s, `Objet ${gid} inconnu.`)
+  const c = s.character
+  const isEquipment = (item.possibleEffects || []).length > 0 && item.typeId !== 15 // ressources : empilables
+  const stack = !isEquipment && inv(c).find(o => o.gid === gid && o.pos === NOT_EQUIPPED)
+  let last = stack
+  if (stack) {
+    stack.qty += qty
+    s.send('ObjectQuantityMessage', { objectUID: stack.uid, quantity: stack.qty, origin: 0 })
+  } else {
+    const count = isEquipment ? qty : 1
+    for (let i = 0; i < count; i++) {
+      c.nextUid = (c.nextUid || 1)
+      const o = { uid: c.nextUid++, gid, qty: isEquipment ? 1 : qty, pos: NOT_EQUIPPED, effects: await rollEffects(item) }
+      inv(c).push(o)
+      s.send('ObjectAddedMessage', { object: objectItem(o), origin: 0 })
+      last = o
+    }
+  }
+  saveDb()
+  await sendWeight(s)
+  if (!silent) info(s, `+${qty} ${item.nameId}`)
+  return last
+}
+
+// Retire `qty` exemplaires d'un objet de l'inventaire (renvoie la quantité réellement retirée)
+async function takeItem(s, uid, qty) {
+  const c = s.character
+  const o = inv(c).find(x => x.uid === uid && x.pos === NOT_EQUIPPED)
+  if (!o) return 0
+  const n = Math.min(o.qty, qty)
+  o.qty -= n
+  if (o.qty <= 0) { c.inventory = inv(c).filter(x => x !== o); s.send('ObjectDeletedMessage', { objectUID: o.uid }) }
+  else s.send('ObjectQuantityMessage', { objectUID: o.uid, quantity: o.qty, origin: 0 })
+  saveDb()
+  return n
+}
+// Remet des exemplaires sous le même identifiant (retour d'atelier)
+function giveBack(s, obj) {
+  const c = s.character
+  const o = inv(c).find(x => x.uid === obj.uid)
+  if (o) { o.qty += obj.qty; s.send('ObjectQuantityMessage', { objectUID: o.uid, quantity: o.qty, origin: 0 }) }
+  else { const n = { uid: obj.uid, gid: obj.gid, qty: obj.qty, pos: NOT_EQUIPPED, effects: obj.effects || [] }; inv(c).push(n); s.send('ObjectAddedMessage', { object: objectItem(n), origin: 0 }) }
+  saveDb()
+}
+
+// ------------------------------------------------------------------ gains de combat
+function xpPreview(c, gain) {
+  const xp = xpOf(c) + gain, level = Math.max(c.level, levelFor(xp))
+  return { xp, level, floor: XP[level - 1], next: XP[Math.min(199, level)] }
+}
+async function reward(s, xp, loot) {
+  const c = s.character
+  const before = c.level
+  const after = xpPreview(c, xp)
+  c.xp = after.xp
+  c.level = after.level
+  c.kamas = (c.kamas || 0) + loot.kamas
+  saveDb()
+  for (const [gid, q] of Object.entries(loot.items)) await addItem(s, Number(gid), q)
+  if (loot.kamas) s.send('KamasUpdateMessage', { kamasTotal: c.kamas })
+  if (c.level > before) {
+    s.send('CharacterLevelUpMessage', { newLevel: c.level })
+    await sendSpells(s)
+    info(s, `Niveau ${c.level} !`)
+  }
+  s.send('CharacterStatsListMessage', await statsMessage(c))
+  startRegen(s)
+}
+async function sendSpells(s) {
+  const c = s.character
+  const spells = await breedSpells(c)
+  c.spells = Object.fromEntries(spells.map(x => [x.spellId, x.spellLevel]))
+  s.send('SpellListMessage', { spellPrevisualization: true, spells: spells.map(x => T('SpellItem', x)) })
+  // entityType 0 + entityId : barre de TON personnage, même si le client contrôle un allié à ce moment-là
+  s.send('ShortcutBarContentMessage', { barType: 1, entityType: 0, entityId: c.id,
+    shortcuts: spells.slice(0, 20).map((x, i) => T('ShortcutSpell', { slot: i, spellId: x.spellId })) })
+}
+
+// ------------------------------------------------------------------ commandes de chat (« .aide »)
+const info = (s, text) => s.send('TextInformationMessage', { msgType: 0, msgId: 0, parameters: [], text })
+async function teleport(s, mapId, cell = 300) {
+  const map = await getMap(mapId)
+  if (!map) return info(s, `Carte ${mapId} introuvable.`)
+  s.character.mapId = mapId
+  s.character.cellId = nearestCell(map, cell)
+  saveDb()
+  s.send('CurrentMapMessage', { mapId, mapKey: '649ae451ca33ec53bbcbcc33becf15f4' })
+}
+const COMMANDS = {
+  aide: s => info(s, 'Commandes : .tp X,Y | .tp idCarte | .pos | .respawn | .item nom|id [qté] | .kamas N | .niveau N | .gagner (en combat)'),
+  async item(s, arg) {
+    const m = /^(.*?)(?:\s+(\d+))?$/.exec((arg || '').trim())
+    if (!m || !m[1]) return info(s, 'Usage : .item nom ou id [quantité]')
+    const qty = Math.max(1, Math.min(10000, Number(m[2] || 1)))
+    let gid = /^\d+$/.test(m[1]) ? Number(m[1]) : null
+    if (gid === null) {
+      const q = m[1].toLowerCase()
+      const all = Object.values(await exports.getClass('Items'))
+      const hit = all.find(i => String(i.nameId).toLowerCase() === q) || all.find(i => String(i.nameId).toLowerCase().includes(q))
+      if (!hit) return info(s, `Aucun objet ne correspond à « ${m[1]} ».`)
+      gid = hit.id
+    }
+    await addItem(s, gid, qty)
+  },
+  kamas(s, arg) {
+    const n = Number(arg)
+    if (!Number.isFinite(n)) return info(s, 'Usage : .kamas N')
+    s.character.kamas = Math.max(0, Math.floor(n))
+    saveDb()
+    s.send('KamasUpdateMessage', { kamasTotal: s.character.kamas })
+  },
+  async niveau(s, arg) {
+    const n = Math.max(1, Math.min(200, Number(arg) || 1))
+    s.character.level = n
+    s.character.xp = XP[n - 1]
+    saveDb()
+    s.character.life = null // vie pleine
+    saveDb()
+    s.send('CharacterLevelUpMessage', { newLevel: n })
+    await sendSpells(s)
+    s.send('CharacterStatsListMessage', await statsMessage(s.character))
+    info(s, `Niveau ${n}.`)
+  },
+  pos: async s => {
+    const p = (await exports.getClass('MapPositions'))[s.character.mapId]
+    info(s, `Carte ${s.character.mapId} (${p ? p.posX + ',' + p.posY : '?'}) case ${s.character.cellId}`)
+  },
+  async tp(s, arg) {
+    const m = /^(-?\d+)\s*[,; ]\s*(-?\d+)$/.exec(arg || '')
+    if (!m) return /^\d+$/.test(arg || '') ? teleport(s, Number(arg)) : info(s, 'Usage : .tp X,Y ou .tp idCarte')
+    const [x, y] = [Number(m[1]), Number(m[2])]
+    const all = Object.values(await exports.getClass('MapPositions')).filter(p => p.posX === x && p.posY === y && p.worldMap === 1)
+    const target = all.find(p => p.outdoor && p.hasPriorityOnWorldmap) || all.find(p => p.outdoor) || all[0]
+    if (!target) return info(s, `Aucune carte en ${x},${y}.`)
+    teleport(s, target.id)
+  },
+  respawn(s) { delete world.groups[s.character.mapId]; teleport(s, s.character.mapId, s.character.cellId) },
+  gagner(s) { s.fight ? fight.win(s) : info(s, 'Pas de combat en cours.') },
+  invoquer(s, arg) { s.fight ? fight.debugSummon(s, Number(arg) || 115) : info(s, 'Pas de combat en cours.') },
+}
+async function command(s, text) {
+  const [name, ...rest] = text.split(/\s+/)
+  const f = COMMANDS[name.toLowerCase()]
+  log(`commande .${text}`)
+  if (!f) return info(s, `Commande inconnue : .${name} (tape .aide)`)
+  await f(s, rest.join(' '))
+}
+
+// Sorts de la classe, au rang le plus haut permis par le niveau
+async function breedSpells(c) {
+  const breed = (await exports.getClass('Breeds'))[c.breed]
+  const spells = await exports.getClass('Spells'), levels = await exports.getClass('SpellLevels')
+  const out = []
+  for (const [i, id] of (breed ? breed.breedSpellsId : []).entries()) {
+    const sp = spells[id]
+    if (!sp) continue
+    let grade = 0
+    sp.spellLevels.forEach((lv, k) => { const l = levels[lv]; if (l && l.minPlayerLevel <= c.level) grade = k + 1 })
+    if (grade) out.push({ spellId: id, spellLevel: grade, position: i, isDisabled: false })
+  }
+  return out
+}
+
+function sendCharacterList(s) {
+  s.send('CharactersListMessage', { hasStartupActions: false, characters: db.characters.map(baseInfos) })
+}
+
+// Sauvegardes d'état du labo : gardées par personnage dans save/labo/_etats.json (survivent au redémarrage)
+const STATES_FILE = path.join(__dirname, 'save', 'labo', '_etats.json')
+const LAB = global.__laboStates || (global.__laboStates = {
+  byChar: (() => { try { return JSON.parse(fs.readFileSync(STATES_FILE, 'utf8')) } catch { return {} } })(), sig: '' })
+exports.labStatesFor = id => (LAB.byChar[id] = LAB.byChar[id] || [])
+if (!global.__laboStatesTimer) global.__laboStatesTimer = setInterval(() => {
+  const sig = Object.entries(LAB.byChar).map(([k, l]) => `${k}:${l.length}:${(l[l.length - 1] || {}).id}`).join(',')
+  if (sig === LAB.sig) return
+  LAB.sig = sig
+  try {
+    for (const l of Object.values(LAB.byChar)) if (l.length > 200) l.splice(0, l.length - 200)
+    fs.mkdirSync(path.dirname(STATES_FILE), { recursive: true })
+    fs.writeFileSync(STATES_FILE + '.tmp', JSON.stringify(LAB.byChar))
+    fs.renameSync(STATES_FILE + '.tmp', STATES_FILE)
+  } catch (e) { log(`états : écriture impossible (${e.message})`) }
+}, 5000)
+
+async function selectCharacter(s, d) {
+  const c = db.characters.find(x => x.id === d.id)
+  if (!c) return s.send('CharacterSelectedErrorMessage')
+  s.character = c
+  s.labStates = exports.labStatesFor(c.id)
+  s.send('NotificationListMessage', { flags: [] })
+  s.send('CharacterSelectedSuccessMessage', { infos: baseInfos(c), isCollectingStats: false })
+  s.send('InventoryContentMessage', { objects: inv(c).map(objectItem), kamas: c.kamas })
+  await sendWeight(s)
+  s.send('ShortcutBarContentMessage', { barType: 0, shortcuts: [] })
+  s.send('ShortcutBarContentMessage', { barType: 1, shortcuts: (await breedSpells(c)).slice(0, 20)
+    .map((x, i) => T('ShortcutSpell', { slot: i, spellId: x.spellId })) })
+  const spells = await breedSpells(c)
+  c.spells = Object.fromEntries(spells.map(x => [x.spellId, x.spellLevel]))
+  s.send('SpellListMessage', { spellPrevisualization: true, spells: spells.map(x => T('SpellItem', x)) })
+  s.send('EmoteListMessage', { emoteIds: [1] })
+  s.send('AlignmentRankUpdateMessage', { alignmentRank: 0, verbose: false })
+  s.send('TitlesAndOrnamentsListMessage', { titles: [], ornaments: [], activeTitle: 0, activeOrnament: 0 })
+  s.send('CharacterCapabilitiesMessage', { guildEmblemSymbolCategories: 4095 })
+  s.send('CharacterStatsListMessage', await statsMessage(c))
+  startRegen(s)
+  s.send('TextInformationMessage', { msgType: 1, msgId: 89, parameters: [], text: 'Serveur local — hors ligne.' })
+  s.send('StartupActionsListMessage', { actions: [] })
+}
+
+// ------------------------------------------------------------------ module de combat
+delete require.cache[require.resolve('./fight')] // rechargé avec game.js
+const fight = require('./fight')
+fight.init({
+  T, world, getMap, walkable, dist, expandPath, statsMessage, coordToCell,
+  parseLook, cellPos: c => CELL_POS[c], info: (s, t) => info(s, t), xpPreview, reward: (...a) => reward(...a),
+  refreshStats: async s => { s.send('CharacterStatsListMessage', await statsMessage(s.character)); startRegen(s) },
+  setLife: (c, v) => setLife(c, v),
+  applyTerrain: (...a) => exports.applyTerrain(...a),
+  makeAlly: (...a) => exports.makeAlly(...a),
+  labWeapon: (...a) => labWeapon(...a),
+  labEnded: (s, won) => { s.labLast = { ...(s.labLast || {}), state: won ? 'victoire' : 'défaite', at: Date.now() } },
+  getClass: (...a) => exports.getClass(...a),
+  log: (...a) => log(...a),
+})
+
+// ------------------------------------------------------------------ labo de combat
+// Terrain du labo : { case: 'wall' | 'hole' | 'free' } appliqué aux drapeaux des cases (bit 1 marchable, 2 ligne de vue, 4 interdit en combat)
+exports.applyTerrain = function (map, terrain) {
+  const out = { ...map, cells: map.cells.map(c => ({ ...c })) }
+  for (const [k, t] of Object.entries(terrain || {})) {
+    const cell = out.cells[k]
+    if (!cell) continue
+    if (t === 'wall') cell.l = cell.l & ~3
+    else if (t === 'hole') cell.l = (cell.l & ~1) | 2
+    else if (t === 'free') cell.l = (cell.l | 3) & ~4
+  }
+  return out
+}
+
+// Envoie le personnage sur la carte du scénario ; le combat démarre quand le client a chargé la carte
+// Allié du labo : un personnage fabriqué à la volée (classe, sexe, niveau), sorts au rang permis par son niveau
+exports.makeAlly = async function (def, i) {
+  const breeds = await exports.getClass('Breeds')
+  const b = breeds[def.breed] || Object.values(breeds)[0]
+  const sex = !!def.sex
+  const look = parseLook(sex ? b.femaleLook : b.maleLook)
+  const heads = await exports.getClass('Heads').catch(() => ({}))
+  const head = Object.values(heads).find(h => h.breed === b.id && Number(h.gender) === (sex ? 1 : 0))
+  if (head && head.skins) look.skins.push(Number(String(head.skins).split(',')[0]))
+  const colors = (sex ? b.femaleColors : b.maleColors) || []
+  if (!look.indexedColors.length) look.indexedColors = colors.map((col, k) => ((k + 1) << 24) | (col & 0xFFFFFF))
+  const c = { id: 900000000 + i, name: String(def.name || `${b.shortNameId || 'Allié'} ${i + 1}`).slice(0, 30), breed: b.id, sex,
+    level: Math.max(1, Math.min(200, Number(def.level) || 1)), kamas: 0, look, base: def.base || {}, scroll: def.scroll || {}, inventory: [], life: null,
+    labEquip: labEntries(def.items) }
+  c.look = await labLook(c.look, c.labEquip)
+  c.labWeapon = await labWeapon(c.labEquip)
+  c.spells = Object.fromEntries((await breedSpells(c)).map(x => [x.spellId, x.spellLevel]))
+  return c
+}
+
+// Le labo règle ton personnage : niveau, points de caractéristiques, parchemins, équipement (jets max)
+async function applySelf(s, self) {
+  const c = s.character
+  if (!self) return
+  const level = Math.max(1, Math.min(200, Number(self.level) || c.level))
+  if (level !== c.level) {
+    c.level = level
+    c.xp = XP[level - 1] || 0
+    s.send('CharacterLevelUpMessage', { newLevel: level })
+    await sendSpells(s)
+  }
+  c.base = self.base || {}
+  c.scroll = self.scroll || {}
+  c.labEquip = labEntries(self.items)
+  c.labWeapon = await labWeapon(c.labEquip)
+  c.lookNaked = c.lookNaked || JSON.parse(JSON.stringify(c.look))
+  c.look = await labLook(c.lookNaked, c.labEquip)
+  await sendLabItems(s)
+  saveDb()
+}
+
+// Le client reçoit l'équipement du labo comme des objets portés (sans toucher au vrai inventaire) :
+// il affiche ainsi l'arme dans la barre (portée, coût) et l'équipement dans la fiche du personnage
+async function sendLabItems(s) {
+  const c = s.character
+  const items = await exports.getClass('Items')
+  for (const uid of c.labUids || []) s.send('ObjectDeletedMessage', { objectUID: uid })
+  c.labUids = []
+  for (const x of c.labEquip || []) {
+    const it = items[x.gid]
+    if (!it) continue
+    const uid = 800000 + x.pos
+    const effects = []
+    for (const d of (x.dmg || await weaponLines(x.gid) || [])) effects.push(T('ObjectEffectDice', { actionId: d.e, diceNum: d.min, diceSide: d.max, diceConst: 0 }))
+    s.send('ObjectAddedMessage', { object: T('ObjectItem', { position: x.pos, objectGID: x.gid, effects, objectUID: uid, quantity: 1 }), origin: 0 })
+    c.labUids.push(uid)
+  }
+}
+exports.applySelf = applySelf
+
+// Aperçu des caractéristiques d'un membre de l'équipe (sans lancer de combat)
+exports.labPreview = async function (s, def, isSelf) {
+  let c
+  if (isSelf && s && s.character) c = { ...s.character, level: Number(def.level) || s.character.level, life: null }
+  else c = await exports.makeAlly(def, 0)
+  c.base = def.base || {}; c.scroll = def.scroll || {}
+  c.labEquip = labEntries(def.items)
+  return { stats: (await statsMessage(c)).stats, breed: c.breed, level: c.level }
+}
+
+// Recharge un état sauvegardé : on recharge proprement la carte, puis le combat reprend à l'instant choisi
+exports.labRestore = async function (s, snap) {
+  const c = s.character
+  if (s.fight) { s.fight.phase = 'ended'; clearTimeout(s.fight.timer); clearTimeout(s.fight.readyTimer); s.fight = null }
+  s.labScenario = null
+  s.labRestore = snap
+  s.labMode = true
+  s.labLast = { scenario: snap.scenario || 'Sans nom', state: 'en cours', at: Date.now() }
+  const me = snap.state.fighters.find(f => f.charId !== undefined)
+  c.mapId = snap.state.mapId
+  if (me) c.cellId = me.cell
+  s.send('GameContextDestroyMessage')
+  s.send('GameContextCreateMessage', { context: 1 })
+  s.send('CurrentMapMessage', { mapId: c.mapId, mapKey: '649ae451ca33ec53bbcbcc33becf15f4' })
+}
+
+exports.labStart = async function (s, scen) {
+  const c = s.character
+  if (s.fight) { await fight.abandon(s); await new Promise(r => setTimeout(r, 800)) }
+  s.labScenario = scen
+  s.labMode = true
+  s.labLast = { scenario: scen.name || 'Sans nom', state: 'chargement', at: Date.now() }
+  await applySelf(s, scen.self)
+  c.mapId = scen.mapId
+  c.cellId = scen.playerCells[0]
+  c.life = null
+  saveDb()
+  s.send('GameContextDestroyMessage')
+  s.send('GameContextCreateMessage', { context: 1 })
+  s.send('CharacterStatsListMessage', await statsMessage(c))
+  s.send('CurrentMapMessage', { mapId: scen.mapId, mapKey: '649ae451ca33ec53bbcbcc33becf15f4' })
+}
+
+async function startLabFight(s, scen) {
+  const monsters = await exports.getClass('Monsters')
+  const base = await getMap(scen.mapId)
+  if (!base) return info(s, 'Carte introuvable.')
+  const map = exports.applyTerrain(base, scen.terrain)
+  const members = scen.monsters.map(x => {
+    const m = monsters[x.id]
+    const grade = Math.max(1, Math.min(m.grades.length, x.grade || 1))
+    return { id: m.id, grade, look: parseLook(m.look), level: m.grades[grade - 1].level, xp: 0, cell: x.cell, ai: x.ai || null }
+  })
+  const group = { id: nextGroupId--, cell: members[0].cell, direction: 1, members }
+  await enrichGroup(group)
+  s.labLast = { ...s.labLast, state: 'en cours' }
+  await fight.start(s, group.id, { group, map, playerCells: scen.playerCells, allies: scen.allies || [], terrain: scen.terrain || {}, name: scen.name || '',
+    challenges: scen.challenges || [],
+    turnTime: scen.turnTime === undefined ? undefined : scen.turnTime * 1000 })
+}

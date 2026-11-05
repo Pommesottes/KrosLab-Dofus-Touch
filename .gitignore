@@ -1,0 +1,19 @@
+# Dépendances (npm install, ou recopiées par lancer_labo.bat)
+node_modules/
+
+# Client, assets et données Ankama : mis en cache ou recopiés depuis ..\DT Local, jamais versionnés
+cache/
+donnees/
+
+# Fichiers générés à l'exécution
+labo.log
+*.log
+restart.flag
+
+# Réglages locaux de Claude Code
+.claude/settings.local.json
+
+# Système
+Thumbs.db
+Desktop.ini
+.DS_Store

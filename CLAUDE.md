@@ -1,0 +1,149 @@
+# Labo de combat Dofus Touch
+
+Mise à jour : 5 novembre 2026, fin de la session Claude Desktop.
+
+## Préférences de l'utilisateur
+- Réponses en français, directes et concises, sans remplissage ni liste d'options inutile.
+- « continuons », « on continue » ou « poursuis » veut dire : avancer seul sur la suite logique, puis faire un bilan court.
+- Il teste lui-même en jeu et signale ce qui ne va pas. Exemple : « la mécanique du Comte Harebourg avec les π n'est pas opérationnelle ».
+
+## Objectif
+Un outil local pour **préparer et rejouer des combats Dofus Touch**. Tout se fait sur une seule page, http://localhost:8090/labo.
+
+**Préparer**
+- Choisir une carte et retoucher le terrain : murs, trous, sol.
+- Placer les monstres (grade, profil d'IA) et l'équipe : son personnage + jusqu'à 7 alliés joués tour par tour, comme en multi-compte.
+- Régler l'équipement et les caractéristiques de chaque membre. Les objets sont retouchables pour coller à un stuff des serveurs classiques : lignes, exos, malus, dégâts et zone d'arme.
+- Choisir les défis (6 au maximum) et le chrono des tours (ou sans chrono).
+
+**Combattre**
+- Le vrai client Dofus Touch tourne dans la page et se connecte tout seul.
+- Sauvegardes d'état façon TAS, au début de chaque tour et après chaque action, rechargeables à tout moment.
+- Journal du combat et édition des combattants en plein combat.
+
+**Exclu volontairement**
+- L'apparence réelle des équipements : les données n'ont pas de lien objet → skin.
+- Le jeu en ligne et les serveurs Ankama. Tout tourne en local : le serveur émule le protocole et sert le client officiel, mis en cache.
+
+## Architecture
+Les fichiers sont à la racine de `dossier du projet`. Node.js, dépendances `primus` et `ws`.
+
+| Fichier / dossier | Rôle |
+|---|---|
+| `server.js` | Serveur HTTP + Primus (messages JSON du protocole Dofus Touch), port 8090. Proxy et cache des assets, des données et du client Ankama (`cache/`). Faux compte local. Recharge `game.js`/`fight.js` à chaud (fs.watch). Recharge `labo.js` quand sa date de modification change. Journal dans `labo.log`, vidé à chaque démarrage. `--offline` : uniquement le cache. Au premier lancement, recopie `cache`, `data/raw` et `save` depuis `..\DT Local` s'il existe. |
+| `game.js` | Logique hors combat : personnages (`save/personnages.json`), stats (`statsMessage`), objets (`itemLines`, `labWeapon`, `labEquipBonus`), sorts, cartes. Côté labo : `selectCharacter`, `applySelf`, `startLabFight`, `makeAlly`, `labRestore`, `labPreview`. Sauvegardes d'état sur disque dans `save/labo/_etats.json` (écrites toutes les 5 s, 200 par personnage). Gère `restart.flag` (voir plus bas). Recharge `fight.js` en même temps que lui. |
+| `fight.js` | Le moteur de combat (≈ 150 ko, voir le détail plus bas). |
+| `labo.js` | API REST `/labo/api/...` : `status`, `maps`, `map/:id`, `monsters`, `breeds`, `slots`, `items` (q, pos, ids), `item/:gid`, `statkeys`, `preview`, `challenges`, `scenarios`, `launch`, `states` (GET : liste + journal + combattants ; `save`, `clear`, `edit`, `:id/load`). `build()` valide le scénario ; `clean()` le nettoie avant de l'enregistrer (`save/labo/`). |
+| `labo/` | Interface : `index.html`, `labo.css`, `labo.js` (front). Deux modes, Préparer et Combat ; le jeu tourne dans une iframe. Panneau de combat : onglets États / Journal / Combattants. |
+| `client/` | Page du client Dofus Touch (`index.html`) et correctifs (`fixes.js`, `fixes.css`, `keymaster2.js`). `labo-auto.js` est le pilote automatique, chargé avec `?labo=1` : connexion, choix du serveur et du personnage, `postMessage` vers la page. |
+| `donnees/raw/fr/*.json` | Données du jeu en français : Spells, SpellLevels, Monsters, Items, SpellBombs, SpellStates… |
+| `cache/` | Assets, cartes, `client/script.js` (client officiel patché à la volée) et `data/map/*.json` (classes de données téléchargées, dont SpellEffects). |
+| `save/` | Personnages, scénarios et états du labo. |
+| `tests/` | Tests hors jeu du moteur, sans serveur (voir « Lancer et tester »). |
+| `experience.json` | Paliers d'XP. |
+| `lancer_labo.bat` | Installe ou recopie `node_modules`, ouvre le navigateur, lance `node server.js`. |
+| `LISEZMOI.txt` | Mode d'emploi pour l'utilisateur. |
+
+### fight.js : repères
+- **Combattants** : `characterFighter`, statistiques tacle, fuite, esquive et retrait. Alliés jouables via `SlaveSwitchContextMessage` (`slaveSwitch`, `allyStats`, `refreshAlly`, `controlled`).
+- **Tours** : `startTurn` (async), `playTurn`, `endTurn`, `snapshot` (400 états en mémoire), `exports.restore`, `exports.labEdit`.
+- **Sorts** : `castSpell` → `applyEffect` → `addBuff`.
+  - Effets immédiats et effets à durée.
+  - Masques de cible complets dans `targetsFor` : `a`/`A`, `c`/`C`, `E#`, `*E#`, `F#`…
+  - Zones dans `zoneCells`.
+  - Sous-sorts : `castSub` (profondeur ≤ 14).
+  - Déclencheurs : `TB`, `TE`, `D`, `EO#`…
+- **Mécaniques** :
+  - dégâts et soins : `computeDamage`, `loseLife` (érosion, renvoi, interception, bouclier…), `gainLife` ;
+  - poussée : `pushTarget` (dommages de poussée) ;
+  - marques : `addMark` (glyphes, pièges) ;
+  - Roublard : `explodeBomb`, `updateWalls` (murs de bombes) ;
+  - Pandawa : `carry` / `throwCarried` ;
+  - `revive` ; `makeControllable` (effet 2027).
+- **Défis** : `CHALLENGES` (29 défis), fonctions `chStart`…`chKill`.
+- **IA des monstres** (inspirée d'Araknemu) : `simulate`, `AI_RATE`, `bestCast`, `aiGenerators`, `aiPlan`, `monsterTurn`. Profils : agressif, tactique, soutien, frappe-puis-fuit, bloqueur, immobile.
+- **Boss** : bloc `MÉCANIQUES DE BOSS` (`BOSSES`, `bossStart`, `bossTurnStart`, `bossOnPush`, `bossOnHit`, `bossOnKill`) et Harebourg (`hareTurnStart`, `hareMove`, `rotateCell`, `hareRapprochement`).
+- **Exports pour les tests** : `_monsterTurn`, `_aiProfile`, `_zoneCells`, `_updateWalls`, `_glyphsAtTurnStart`, `_moveFighter`, `_boss`.
+
+## Décisions déjà prises (à ne pas remettre en cause sans raison)
+- **Le moteur suit les données du jeu.** Les effets sont lus dans SpellLevels. Les effets `isPreview` servent seulement à l'infobulle et ne sont jamais appliqués. Une durée de -1 veut dire permanent.
+- **Cibles figées au lancement d'un sort.** Les cibles sont calculées au début du sort (`_targets`), sinon les combos partent en cascade. `_targets` est retiré avant d'être stocké dans un buff, sinon les sauvegardes JSON cassent.
+- **Un masque qui ne contient que `C`** s'applique au lanceur, où qu'il soit.
+- **IA façon Araknemu.** Chaque lancer possible est simulé puis noté selon le profil du monstre. « Ramener un allié mort » passe en premier. Les ennemis invisibles sont ignorés.
+- **Rechargement d'un état** : il passe d'abord par le mode hors combat. Ordre : `labRestore` → CurrentMap → MapInformationsRequest → `fight.restore`. Ensuite :
+  - le message de reprise doit contenir `spellCasts: []` et `slavesInfo: []`, sinon le client plante (`_restoreSpellInfos`) ;
+  - `TurnResume` est envoyé 1,5 s plus tard, sinon le joueur ne peut plus agir.
+- **Alliés = invocations contrôlables pour le client** (`SlaveSwitchContextMessage`). La barre de sorts vise le personnage principal (`entityType 0`).
+- **Boss** :
+  - les données ne contiennent pas leurs mécaniques passives : elles sont codées à la main d'après les guides Dofus Touch ;
+  - **exception, le Comte Harebourg** : codé d'après ses sorts passifs présents dans les données (4338 Confusion, 3648 Mi-temps, 3647 Alternance, 3657 Gousset, 3649 Fuseau, 4337 Dérèglement, 4346 Rapprochement) ;
+  - l'invulnérabilité est l'état 56 (déjà géré par les dégâts et l'IA), avec `b.boss = true` pour qu'un désenvoûtement (132) ne la retire pas ;
+  - une vulnérabilité dure jusqu'au début du prochain tour du joueur qui l'a déclenchée (`vulnUntil`).
+- **Murs de bombes.** Le client dessine une marque d'après la zone de son effet. `markType 3` a donc besoin d'un `effectId` dont la zone est une liste de cases (Z ou ;), d'où `wallEffect()`. Avec `effectId 0`, le client plante.
+- **Prise de contrôle (2027).** L'invocation est marquée `controllable` et non `isPlayer`, pour ne pas casser les 19 endroits qui supposent un `character`.
+
+## Lancer et tester
+- **Démarrer** : double-clic sur `lancer_labo.bat`, ou `node server.js` (`npm start`). Hors ligne : `node server.js --offline`. La page est http://localhost:8090/labo.
+- **Appliquer une modification** :
+  - `fight.js` ou `game.js` : rechargé à chaud dès l'enregistrement (ligne « … modifié : logique de jeu rechargée » dans `labo.log`) ;
+  - `labo.js` : rechargé à la requête suivante ;
+  - `labo/*` : recharger la page ;
+  - `server.js` : redémarrage nécessaire. Arrêter puis relancer le .bat, ou créer `restart.flag` puis modifier `game.js` : au rechargement, game.js relance `lancer_labo.bat --sans-navigateur` et le serveur courant s'arrête (Windows seulement).
+- **Logs** : `labo.log`.
+- **Tests hors jeu** (Node seul, sans serveur), depuis la racine :
+  - `node tests/hare.js` : Comte Harebourg ;
+  - `node tests/boss.js` : Klime, Frizz, Nileza, Sylargh ;
+  - `node tests/walls.js` : murs de bombes ;
+  - `node tests/zones.js` : dessin des zones ;
+  - `node tests/run.js "Nom du monstre" ["Monstre 2"]` : tour d'IA d'un monstre.
+
+  `tests/donnees.js` lit `donnees/raw/fr` puis `cache/data/map`. ⚠ Ces tests ont tourné dans un autre environnement (données dans `donnees/raw/fr`). Ils n'ont pas encore été lancés depuis ce dossier Windows.
+- **Tester en jeu par script** : dans la console de la page `/labo`, des globales existent : `sc` (scénario courant), `api(path, {method, body})`, `launch()`, `gameFrame`. Exemples :
+  - `gameFrame.contentWindow.dofus.sendMessage('GameFightReadyMessage', {isReady:true})` ;
+  - `GameFightTurnFinishMessage` `{isAfk:false}` ;
+  - `GameActionFightCastRequestMessage` `{spellId, cellId}` (spellId 0 = coup d'arme) ;
+  - `api('states/edit', {method:'POST', body:{id, cell, life, ap, mp, dispel:true, kill:true}})`.
+
+  Penser à remettre `sc` dans son état d'origine après un test.
+- **Géométrie des cases** : 560 cases, coordonnées `P(cell)` → `{x, y}`. Les cases voisines sont à `|dx|+|dy| = 1`, les diagonales du jeu à `|dx| = |dy|`.
+
+## Ce qui fonctionne (vérifié en jeu sauf mention)
+- Préparation complète, alliés jouables, stuff et caractéristiques, objets retouchables, arme (zones, 75 % hors case visée).
+- Tacle / fuite, esquive PA/PM, érosion, dommages de poussée.
+- États, y compris liés à un sort et les déclencheurs.
+- Effets de classe : Féca, Iop, Osamodas.
+- Invisibilité (Sram), interception et châtiment (Sacrieur), bombes du Roublard, porter et lancer du Pandawa.
+- Effets fréquents de monstres et de boss ; ramener un allié mort (Mamansot).
+- Défis, sauvegardes d'état sur disque, journal, édition des combattants.
+- Murs de bombes : affichage et formation vérifiés en jeu ; dégâts et arrêt du déplacement vérifiés hors jeu seulement.
+- Zones de sort ajoutées (Q, +, #, `*`, V, U, D, W, I, R, -, /, l, rayon minimal) et immunité à un sort (1044) : vérifiées hors jeu seulement.
+- Comte Harebourg : confusion (la case visée tourne) et Fuseau (l'attaquant tourne de π) vérifiés en jeu ; le reste hors jeu.
+- Klime, Missiz Frizz, Nileza, Sylargh : vérifiés hors jeu seulement.
+- IA : profils vérifiés hors jeu (`tests/run.js`).
+
+## Reste à faire (par priorité)
+1. **Comte Harebourg** : faire valider par l'utilisateur en jeu. Points incertains :
+   - sens « horaire » de `rotateCell` à l'écran (choisi au hasard, π n'est pas concerné) ;
+   - règle de parité : le numéro de tour est utilisé (pair = Gousset, le Comte tourne ; impair = Fuseau, l'attaquant tourne). Les données font plutôt alterner à chaque tour du Comte.
+   - Non codé : bonus de dommages et illusions de Multicomte (effet 1097), glyphe en croix « Mi-temps » décrit par les guides Dofus (absent des données Touch, où Mi-temps est le sort d'alternance).
+2. **Autres détails de Frigost 3** :
+   - les congères de Missiz Frizz ;
+   - Nileza : échange de place quand elle est attaquée à distance, et renvoi de dégâts autour de sa case d'arrivée ;
+   - les glyphes et l'état Pacifiste de Klime (décrits pour Dofus, présence dans Touch à confirmer) ;
+   - Sylargh : fréquence de résurrection supposée, un monstre mort par tour.
+3. **Autres boss niveau 200**, à traiter un par un (méthode : arbre de sorts depuis les données, puis guides Dofus Touch) : Glourséleste, Damadrya, Dark Vlad, Belladone Exaltée, Silhouette d'Ombre, Dojo du Vent, Cœur élémentaire. Les ids de monstres sont à retrouver dans `Monsters.json` (`isBoss`).
+4. **Prise de contrôle (2027)** : à tester en jeu.
+5. **Effets au sens inconnu** : 1123 (Putsch, Insolence, Tranchaînement), 2945 (Ataraxie). Zones rares non gérées : `;`, Z, B (traitées comme une seule case). Effets d'apparence ou de couleur ignorés (cosmétiques).
+6. Orientation déduite, non confirmée, des zones cône (V), demi-cercle (U) et damier (D).
+
+## Pièges déjà rencontrés
+- Le client n'accepte pas n'importe quel message. Toujours vérifier dans `cache/client/script.js` ce qu'il lit, par exemple `addMark` lit `SpellEffects[effectId].rawZone`.
+- Dans les tests hors jeu, l'objet combat doit avoir `map`, sinon aucune case n'est praticable. La fin de combat appelle `G.setLife` et `G.xpPreview` : à simuler, ou quitter avec `process.exit`.
+- Liste des états : utiliser le sélecteur `[data-tab]`, il entrait en conflit avec un autre sélecteur.
+- PM négatifs en début de tour : valeur bornée à 0.
+- Identifiants d'état en double : `s.labStateSeq`.
+- L'iframe du jeu s'affiche minuscule : `fitGame` déclenche un redimensionnement.
+- Une bombe sur la ligne bloque la ligne de vue pour poser la suivante.
+- Le Mansot Royal n'a pas le sort de résurrection. Pour tester la résurrection, prendre le Mamansot.
+- Le jet de Karcham doit être lancé en ligne (`castInLine`).
+- `labo.log` peut sembler figé si on le relit sans qu'il ait changé.

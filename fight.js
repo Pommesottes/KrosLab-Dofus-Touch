@@ -1,0 +1,2424 @@
+// Moteur de combat — étape 1 : placement, tours, déplacements, fin de combat.
+// Inspiré de la séquence de Symbioz (émulateur Dofus 2.30), adaptée au client Touch (JSON).
+'use strict'
+
+let G = null // utilitaires fournis par game.js (géométrie, cartes, données…)
+exports.init = g => { G = g }
+
+const FIGHT_TYPE_PVM = 4
+const TEAM_CHALLENGER = 0, TEAM_DEFENDER = 1
+const TURN_TIME = 30000
+const PLACEMENT_TIME = 45000
+const ACTION_MP_USE = 129, ACTION_AP_USE = 102
+const SEQ_MOVE = 5
+const fightWalkable = (map, c) => !!(map && map.cells[c] && (map.cells[c].l & 5) === 1)
+let nextFightId = 1
+
+// ------------------------------------------------------------------ informations envoyées au client
+// Tacle / fuite : agilité / 10 + bonus ; esquive et retrait PA/PM : sagesse / 10 + bonus
+const tackleOf = f => Math.floor((f.carac.agility || 0) / 10) + (f.carac.tackleBlock || 0)
+const evadeOf = f => Math.floor((f.carac.agility || 0) / 10) + (f.carac.tackleEvade || 0)
+const dodgeOf = (f, k) => Math.floor((f.carac.wisdom || 0) / 10) + ((k === 'ap' ? f.dodgeAp : f.dodgeMp) || 0)
+const removalOf = (f, k) => Math.floor((f.carac.wisdom || 0) / 10) + ((k === 'ap' ? f.carac.apAttack : f.carac.mpAttack) || 0)
+
+function minimalStats(f) {
+  return G.T('GameFightMinimalStats', {
+    lifePoints: f.life, maxLifePoints: f.maxLife, baseMaxLifePoints: f.maxLife, effectiveMaxLifePoints: f.maxLife,
+    permanentDamagePercent: 0, shieldPoints: 0,
+    actionPoints: f.ap, maxActionPoints: f.maxAp, movementPoints: f.mp, maxMovementPoints: f.maxMp,
+    summoner: f.summoner || 0, summoned: !!f.summoner,
+    neutralElementResistPercent: f.res.neutral, earthElementResistPercent: f.res.earth, waterElementResistPercent: f.res.water,
+    airElementResistPercent: f.res.air, fireElementResistPercent: f.res.fire,
+    neutralElementReduction: 0, earthElementReduction: 0, waterElementReduction: 0, airElementReduction: 0, fireElementReduction: 0,
+    criticalDamageFixedResist: 0, pushDamageFixedResist: 0, dodgePALostProbability: dodgeOf(f, 'ap'), dodgePMLostProbability: dodgeOf(f, 'mp'),
+    tackleBlock: tackleOf(f), tackleEvade: evadeOf(f), invisibilityState: 3,
+  })
+}
+
+function fighterInfos(f) {
+  const base = {
+    contextualId: f.id, look: G.T('EntityLook', f.look),
+    disposition: G.T('FightEntityDispositionInformations', { cellId: f.alive ? f.cell : -1, direction: f.dir, carryingCharacterId: 0 }),
+    teamId: f.team, wave: 0, alive: f.alive, stats: minimalStats(f), previousPositions: [],
+  }
+  if (f.isPlayer) {
+    const c = f.character
+    return G.T('GameFightCharacterInformations', { ...base, name: c.name, status: G.T('PlayerStatus', { statusId: 1 }),
+      level: c.level, breed: c.breed, sex: c.sex,
+      alignmentInfos: G.T('ActorAlignmentInformations', { alignmentSide: 0, alignmentValue: 0, alignmentGrade: 0, characterPower: c.id }) })
+  }
+  const m = f.monster
+  return G.T('GameFightMonsterInformations', { ...base, creatureGenericId: m.id, creatureGrade: m.grade, creatureLevel: m.level,
+    monsterLevel: m.level, _name: m.name, _isBoss: false, _isBomb: false, _isCreature: !!f.summoner,
+    _canTackle: true, _canBePushed: true, _canBeCarried: true, _canSwitchPos: true, staticInfos: m.staticInfos })
+}
+
+const disposition = f => G.T('IdentifiedEntityDispositionInformations', { cellId: f.cell, direction: f.dir, id: f.id })
+
+// ------------------------------------------------------------------ cases de placement
+function placementCells(map, around, count, exclude) {
+  const out = []
+  const cells = []
+  for (let c = 0; c < 560; c++) if (fightWalkable(map, c) && !exclude.has(c)) cells.push(c)
+  cells.sort((a, b) => G.dist(a, around) - G.dist(b, around))
+  for (const c of cells) { if (out.length >= count) break; out.push(c); exclude.add(c) }
+  return out
+}
+
+// ------------------------------------------------------------------ démarrage
+// lab (facultatif) : scénario du labo de combat { group, map, playerCells } — carte retouchée, cases imposées, sans gains
+exports.start = async function (s, groupId, lab) {
+  const c = s.character
+  const groups = G.world.groups[c.mapId] || []
+  const group = lab ? lab.group : groups.find(g => g.id === groupId)
+  if (!group || s.fight) return
+  const map = lab ? lab.map : await G.getMap(c.mapId)
+  const allMonsters = await G.getClass('Monsters')
+  await loadData()
+
+  // le groupe quitte la carte
+  if (!lab) G.world.groups[c.mapId] = groups.filter(g => g !== group)
+
+  const fight = { id: nextFightId++, mapId: c.mapId, map, group, session: s, phase: 'placement', lab: !!lab,
+    turnTime: lab && lab.turnTime !== undefined ? lab.turnTime : TURN_TIME, labTerrain: lab ? lab.terrain || {} : {}, labName: lab ? lab.name : '',
+    labChallenges: lab ? lab.challenges || [] : [],
+    started: Date.now(), round: 0, timeline: [], turn: -1, timer: null, waitingReady: false }
+
+  const used = new Set()
+  if (lab) fight.cells = [[lab.playerCells[0], ...(lab.allies || []).map(a => a.cell)], group.members.map(m => m.cell)]
+  else fight.cells = [placementCells(map, c.cellId, 8, used), placementCells(map, group.cell, 8, used)]
+
+  const player = await characterFighter(c, fight.cells[0][0])
+  // alliés du labo : des personnages joués par l'utilisateur, chacun à son tour
+  const allies = []
+  for (const [i, def] of (lab && lab.allies || []).entries()) {
+    const ac = await G.makeAlly(def, i)
+    allies.push({ ...(await characterFighter(ac, fight.cells[0][i + 1])), ally: true })
+  }
+
+  const monsters = group.members.map((m, i) => {
+    const data = allMonsters[m.id] || { grades: [] }
+    const g = data.grades[m.grade - 1] || {}
+    return { id: -(fight.id * 100 + i + 1), team: TEAM_DEFENDER, isPlayer: false, look: m.look, ai: m.ai || null,
+      cell: fight.cells[1][i] ?? fight.cells[1][0], dir: 5, alive: true,
+      life: g.lifePoints || 10, maxLife: g.lifePoints || 10, ap: g.actionPoints || 6, maxAp: g.actionPoints || 6,
+      mp: g.movementPoints || 3, maxMp: g.movementPoints || 3, initiative: 0, dodgeAp: g.paDodge, dodgeMp: g.pmDodge,
+      res: { neutral: g.neutralResistance || 0, earth: g.earthResistance || 0, water: g.waterResistance || 0,
+        air: g.airResistance || 0, fire: g.fireResistance || 0 },
+      fixedRes: { neutral: 0, earth: 0, water: 0, air: 0, fire: 0 },
+      carac: { strength: g.strength || 0, intelligence: g.intelligence || 0, chance: g.chance || 0, agility: g.agility || 0, wisdom: g.wisdom || 0,
+        power: 0, damages: 0, heal: 0, crit: 0, range: 0 },
+      monster: { id: m.id, grade: m.grade, level: m.level, xp: g.gradeXp || 0, name: data.nameId, staticInfos: m.staticInfos, spells: data.spells || [] } }
+  })
+
+  fight.fighters = [player, ...allies, ...monsters]
+  fight.log = []
+  s.labLog = fight.log
+  s.fight = fight
+  G.log(`combat #${fight.id} : ${c.name} contre ${monsters.map(m => m.monster.name).join(', ')}`)
+
+  s.send('GameContextDestroyMessage')
+  s.send('GameContextCreateMessage', { context: 2 })
+  s.send('GameFightStartingMessage', { fightType: FIGHT_TYPE_PVM, attackerId: c.id, defenderId: groupId, containsBoss: false })
+  // fightStartTime (horodatage) est ajouté par le proxy d'Ankama : le client s'en sert pour les minuteurs
+  fight.startAt = Date.now() + PLACEMENT_TIME
+  s.send('GameFightJoinMessage', { isTeamPhase: false, canBeCancelled: true, canSayReady: true, isFightStarted: false,
+    timeMaxBeforeFightStart: PLACEMENT_TIME / 100, timeLeftBeforeFight: PLACEMENT_TIME / 100, waitTimeForPlacement: PLACEMENT_TIME / 100,
+    fightStartTime: fight.startAt, fightType: FIGHT_TYPE_PVM, isSpectator: false })
+  fight.timer = setTimeout(() => fight.phase === 'placement' && startFighting(fight), PLACEMENT_TIME)
+  s.send('GameFightPlacementPossiblePositionsMessage', { positionsForChallengers: fight.cells[0], positionsForDefenders: fight.cells[1], teamNumber: TEAM_CHALLENGER })
+  for (const f of fight.fighters) s.send('GameFightShowFighterMessage', { informations: fighterInfos(f) })
+}
+
+// Combattant joué par l'utilisateur, à partir d'un personnage (le sien ou un allié du labo)
+async function characterFighter(c, cell) {
+  const stats = (await G.statsMessage(c)).stats
+  const total = k => stats[k].base + stats[k].additionnal + stats[k].objectsAndMountBonus
+  return { id: c.id, team: TEAM_CHALLENGER, isPlayer: true, character: c, look: c.look,
+    cell, dir: 1, alive: true,
+    life: stats.lifePoints, maxLife: stats.maxLifePoints, ap: total('actionPoints'), maxAp: total('actionPoints'),
+    mp: total('movementPoints'), maxMp: total('movementPoints'), initiative: total('initiative') + total('strength') + total('intelligence') + total('chance') + total('agility') + 1000,
+    res: { neutral: total('neutralElementResistPercent'), earth: total('earthElementResistPercent'), water: total('waterElementResistPercent'),
+      air: total('airElementResistPercent'), fire: total('fireElementResistPercent') },
+    fixedRes: { neutral: total('neutralElementReduction'), earth: total('earthElementReduction'), water: total('waterElementReduction'),
+      air: total('airElementReduction'), fire: total('fireElementReduction') },
+    carac: { strength: total('strength'), intelligence: total('intelligence'), chance: total('chance'), agility: total('agility'),
+      power: total('damagesBonusPercent'), damages: total('allDamagesBonus'), heal: total('healBonus'), crit: total('criticalHit'),
+      range: total('range'), wisdom: total('wisdom'), prospecting: total('prospecting'),
+      tackleBlock: total('tackleBlock'), tackleEvade: total('tackleEvade'), apAttack: total('PAAttack'), mpAttack: total('PMAttack'),
+      pushDamage: total('pushDamageBonus'), pushResist: total('pushDamageReduction') },
+    dodgeAp: total('dodgePALostProbability'), dodgeMp: total('dodgePMLostProbability'),
+    spells: c.spells || {}, weapon: c.labWeapon || null }
+}
+
+// ------------------------------------------------------------------ helpers
+const byId = (fight, id) => fight.fighters.find(f => f.id === id)
+const playerOf = fight => fight.fighters.find(f => f.isPlayer && !f.ally)
+// celui que l'utilisateur joue en ce moment : le combattant dont c'est le tour s'il lui appartient, sinon son personnage
+const controlled = fight => { const cur = fight.timeline[fight.turn]; return cur && (cur.isPlayer || cur.controllable) ? cur : playerOf(fight) }
+
+// Le client prend la main sur un allié (sorts et caractéristiques de cet allié) : il bascule dessus à son tour
+async function allyStats(f, fight) {
+  // invocation contrôlable : pas de fiche de personnage, on part de celle du joueur et on remplace PV/PA/PM
+  const stats = (await G.statsMessage(f.character || playerOf(fight).character)).stats
+  return { ...stats, lifePoints: f.life, maxLifePoints: f.maxLife, effectiveMaxLifePoints: f.maxLife, actionPointsCurrent: f.ap, movementPointsCurrent: f.mp }
+}
+// après une action d'un allié : le client remet à jour les PA/PM/PV affichés du personnage contrôlé
+async function refreshAlly(fight, f) { if (f && (f.ally || f.controllable)) fight.session.send('FighterStatsListMessage', { stats: await allyStats(f, fight) }) }
+async function slaveSwitch(fight, f) {
+  const s = fight.session
+  const spells = Object.entries(f.spells || {}).map(([id, lvl], i) => G.T('SpellItem', { spellId: Number(id), spellLevel: lvl, position: i }))
+  s.send('SlaveSwitchContextMessage', { summonerId: playerOf(fight).id, slaveId: f.id, slaveSpells: spells, slaveStats: await allyStats(f, fight) })
+  // barre de sorts de l'allié (le client la range sur le personnage contrôlé)
+  s.send('ShortcutBarContentMessage', { barType: 1, shortcuts: Object.keys(f.spells || {}).slice(0, 20)
+    .map((id, i) => G.T('ShortcutSpell', { slot: i, spellId: Number(id) })) })
+}
+const occupied = (fight, cell, except) => fight.fighters.some(f => f.alive && f.cell === cell && f !== except && !f.carriedBy)
+function sequence(s, author, type, actionId, fn) {
+  s.send('SequenceStartMessage', { sequenceType: type, authorId: author })
+  s._seqDepth = (s._seqDepth || 0) + 1
+  try { fn() } finally { s._seqDepth-- }
+  // murs de bombes recalculés après chaque action complète (pose, explosion, déplacement, poussée…)
+  if (!s._seqDepth && s.fight && s.fight.phase === 'fighting') { hareRapprochement(s.fight); updateWalls(s.fight) }
+  s.send('SequenceEndMessage', { actionId, authorId: author, sequenceType: type })
+}
+
+// ------------------------------------------------------------------ placement
+exports.placement = function (s, cellId) {
+  const fight = s.fight
+  if (!fight || fight.phase !== 'placement') return
+  const p = playerOf(fight)
+  if (!fight.cells[0].includes(cellId) || occupied(fight, cellId, p)) return
+  p.cell = cellId
+  s.send('GameEntitiesDispositionMessage', { dispositions: [disposition(p)] })
+}
+
+exports.ready = function (s, isReady) {
+  const fight = s.fight
+  if (!fight || fight.phase !== 'placement') return
+  s.send('GameFightHumanReadyStateMessage', { characterId: s.character.id, isReady })
+  if (isReady) startFighting(fight)
+}
+
+function startFighting(fight) {
+  const s = fight.session
+  fight.phase = 'fighting'
+  clearTimeout(fight.timer)
+  fight.timeline = [...fight.fighters].sort((a, b) => b.initiative - a.initiative)
+  s.send('GameEntitiesDispositionMessage', { dispositions: fight.fighters.map(disposition) })
+  s.send('GameFightStartMessage', { idols: [] })
+  s.send('GameFightTurnListMessage', { ids: fight.timeline.map(f => f.id), deadsIds: [] })
+  s.send('GameFightSynchronizeMessage', { fighters: fight.fighters.map(fighterInfos) })
+  chStart(fight, fight.labChallenges)
+  bossStart(fight)
+  nextTurn(fight)
+}
+
+// ------------------------------------------------------------------ tours
+function nextTurn(fight) {
+  if (fight.phase !== 'fighting') return
+  const alive = fight.timeline.filter(f => f.alive)
+  if (!alive.length) return
+  let idx = fight.turn
+  do { idx = (idx + 1) % fight.timeline.length; if (idx === 0) newRound(fight) } while (!fight.timeline[idx].alive)
+  fight.turn = idx
+  startTurn(fight, fight.timeline[idx]).catch(e => G.log(`tour : ${e.stack}`))
+}
+
+function newRound(fight) {
+  fight.round++
+  fight.session.send('GameFightNewRoundMessage', { roundNumber: fight.round })
+}
+
+async function startTurn(fight, f) {
+  const s = fight.session
+  f.ap = Math.max(0, f.maxAp)
+  f.turnStartCell = f.cell
+  f.casts = {}
+  f.mp = Math.max(0, f.maxMp)
+  // buffs : décompte (ceux lancés par ce combattant), puis poisons du combattant qui commence
+  tickBuffs(fight, f)
+  journal(fight, `— Tour ${fight.round} : ${nameOf(f)} (${f.life}/${f.maxLife} PV) —`)
+  bossTurnStart(fight, f)
+  chTurnStart(fight, f)
+  const skip = (f.buffs || []).find(b => b.kind === 'skipTurn')
+  if (skip) { removeBuff(f, skip, fight); journal(fight, `  ${nameOf(f)} passe son tour`); s.send('GameFightTurnStartMessage', { id: f.id, ...turnClock(fight) }); return endTurn(fight, f) }
+  if (f.ally || f.controllable) await slaveSwitch(fight, f)
+  s.send('GameFightTurnStartMessage', { id: f.id, ...turnClock(fight) }) // endTime : ajouté par le proxy d'Ankama
+  triggerTurnStart(fight, f)
+  glyphsAtTurnStart(fight, f)
+  if (!f.alive || fight.phase !== 'fighting') { checkEnd(fight); if (fight.phase === 'fighting') endTurn(fight, f); return }
+  snapshot(fight, `Tour ${fight.round} : début du tour de ${nameOf(f)}`, 'tour')
+  playTurn(fight, f)
+}
+
+// durée du tour (0 = sans limite : le client affiche un chrono à zéro et rien ne coupe le tour)
+const turnClock = fight => fight.turnTime > 0 ? { waitTime: fight.turnTime / 100, endTime: Date.now() + fight.turnTime } : { waitTime: 0, endTime: 0 }
+
+// donne la main : au joueur (chrono éventuel) ou à l'IA
+function playTurn(fight, f) {
+  const s = fight.session
+  clearTimeout(fight.timer)
+  if (f.isPlayer || f.controllable) {
+    s.send('GameFightTurnStartPlayingMessage')
+    if (fight.turnTime > 0) fight.timer = setTimeout(() => endTurn(fight, f), fight.turnTime)
+  } else {
+    monsterTurn(fight, f).catch(e => { G.log(`IA : ${e.stack}`); endTurn(fight, f) })
+  }
+}
+
+function endTurn(fight, f) {
+  if (fight.phase !== 'fighting' || fight.timeline[fight.turn] !== f) return
+  clearTimeout(fight.timer)
+  const s = fight.session
+  triggerPoisons(fight, f, 'end')
+  fireTriggers(fight, f, /TE/)
+  chTurnEnd(fight, f)
+  s.send('GameFightTurnEndMessage', { id: f.id })
+  // le client confirme qu'il a fini d'afficher le tour avant de passer au suivant
+  fight.waitingReady = true
+  s.send('GameFightTurnReadyRequestMessage', { id: f.id })
+  fight.readyTimer = setTimeout(() => turnReady(s), 4000) // filet de sécurité
+  checkEnd(fight)
+}
+
+function turnReady(s) {
+  const fight = s.fight
+  if (!fight || !fight.waitingReady) return
+  fight.waitingReady = false
+  clearTimeout(fight.readyTimer)
+  nextTurn(fight)
+}
+exports.turnReady = turnReady
+
+exports.finishTurn = function (s) {
+  const fight = s.fight
+  if (!fight || fight.phase !== 'fighting') return
+  const p = controlled(fight)
+  if (fight.timeline[fight.turn] === p) endTurn(fight, p)
+}
+
+// ------------------------------------------------------------------ déplacement en combat
+exports.move = function (s, keys) {
+  const fight = s.fight
+  if (!fight) return
+  const p = controlled(fight)
+  if (fight.phase !== 'fighting' || fight.timeline[fight.turn] !== p) return s.send('GameMapNoMovementMessage', { cellX: 0, cellY: 0 })
+  const path = G.expandPath(keys)
+  if (path[0] !== p.cell) path.unshift(p.cell)
+  const cost = path.length - 1
+  const blocked = path.slice(1).some(c => !fightWalkable(fight.map, c) || occupied(fight, c, p))
+  if (cost <= 0 || cost > p.mp || blocked) return s.send('GameMapNoMovementMessage', { cellX: 0, cellY: 0 })
+  walkPath(fight, p, path)
+  refreshAlly(fight, p).catch(() => {})
+  if (fight.phase === 'fighting') snapshot(fight, `Tour ${fight.round} : ${nameOf(p)} se déplace (${p.mp} PM restants)`, 'action')
+}
+
+// ------------------------------------------------------------------ fin de combat
+async function finish(fight, playerWon) {
+  if (fight.phase === 'ended') return
+  fight.phase = 'ended'
+  clearTimeout(fight.timer); clearTimeout(fight.readyTimer)
+  const s = fight.session
+  const p = playerOf(fight)
+  const c = p.character
+  const monsters = fight.fighters.filter(f => f.team === TEAM_DEFENDER && !f.summoner).map(f => f.monster)
+  let xp = 0, loot = { items: {}, kamas: 0 }
+  if (playerWon && !fight.lab) {
+    xp = soloXp(c.level, p.carac.wisdom, monsters)
+    loot = await rollLoot(fight, p.carac.prospecting)
+  }
+  if (fight.lab) { c.life = null; G.labEnded && G.labEnded(s, playerWon) } // labo : on repart toujours en pleine forme
+  else G.setLife(c, playerWon ? p.life : 1) // la vie est conservée après le combat (1 PV en cas de défaite)
+  const after = G.xpPreview(c, xp) // niveau / paliers après gain
+  // format attendu par le client Touch (ajouté par le proxy d'Ankama) : des instances d'objets
+  const lootObjects = Object.entries(loot.items).map(([gid, q], i) => G.T('ObjectItem', { objectGID: Number(gid), quantity: q,
+    objectUID: 900000 + i, position: 63, effects: [] }))
+  const results = fight.fighters.filter(f => !f.summoner).map(f => f.ally
+    ? G.T('FightResultPlayerListEntry', { outcome: playerWon ? 2 : 0, wave: 0, rewards: G.T('FightLoot', { objects: [], kamas: 0 }),
+      id: f.id, alive: f.alive, level: f.character.level, additional: [] })
+    : f.isPlayer
+    ? G.T('FightResultPlayerListEntry', { outcome: playerWon ? 2 : 0, wave: 0,
+      rewards: G.T('FightLoot', { objects: lootObjects, kamas: loot.kamas }),
+      id: f.id, alive: f.alive, level: after.level,
+      additional: [G.T('FightResultExperienceData', { experience: after.xp, showExperience: true,
+        experienceLevelFloor: after.floor, showExperienceLevelFloor: true, experienceNextLevelFloor: after.next,
+        showExperienceNextLevelFloor: true, experienceFightDelta: xp, showExperienceFightDelta: true,
+        experienceForGuild: 0, showExperienceForGuild: false, experienceForMount: 0, showExperienceForMount: false,
+        isIncarnationExperience: false, rerollExperienceMul: 1 })] })
+    : G.T('FightResultFighterListEntry', { outcome: playerWon ? 0 : 2, wave: 0, rewards: G.T('FightLoot', { objects: [], kamas: 0 }),
+      id: f.id, alive: f.alive, level: f.monster.level }))
+  s.send('GameFightEndMessage', { duration: Date.now() - fight.started, rewardRate: 100, lootShareLimitMalus: 0,
+    results, namedPartyTeamsOutcomes: [],
+    entities: fight.fighters.map(f => ({ id: f.id, look: G.T('EntityLook', f.look) })) }) // ajouté par le proxy d'Ankama
+  G.log(`combat #${fight.id} terminé : ${playerWon ? `victoire, +${xp} XP, +${loot.kamas} kamas, ${lootObjects.length} objet(s)` : 'défaite'}`)
+  if (!playerWon && !fight.lab) G.world.groups[fight.mapId] = [...(G.world.groups[fight.mapId] || []), fight.group] // le groupe revient
+  s.fight = null
+  // retour sur la carte, puis application des gains (XP, niveaux, objets, kamas)
+  s.send('GameContextDestroyMessage')
+  s.send('GameContextCreateMessage', { context: 1 })
+  s.send('CurrentMapMessage', { mapId: c.mapId, mapKey: '649ae451ca33ec53bbcbcc33becf15f4' })
+  if (playerWon && !fight.lab) await G.reward(s, xp, loot)
+  else await G.refreshStats(s)
+}
+
+exports.abandon = s => s.fight && finish(s.fight, false)
+
+// Commande de test : tue tous les monstres
+exports.win = function (s) {
+  const fight = s.fight
+  if (!fight || fight.phase !== 'fighting') return
+  for (const f of fight.fighters.filter(f => !f.isPlayer && f.alive)) {
+    f.alive = false
+    sequence(s, playerOf(fight).id, 6, 103, () => s.send('GameActionFightDeathMessage', { actionId: 103, sourceId: playerOf(fight).id, targetId: f.id }))
+  }
+  finish(fight, true)
+}
+
+// =================================================================== SORTS
+// ------------------------------------------------------------------ géométrie
+const P = c => G.cellPos(c)
+const cellAt = (x, y) => { const c = G.coordToCell(x, y); return c >= 0 && c < 560 && P(c).x === x && P(c).y === y ? c : -1 }
+
+// Copie de la fonction getLine du client (même résultat de ligne de vue des deux côtés)
+function getLine(x1, y1, x2, y2) {
+  const r = [], s = { x: x1 + 0.5, y: y1 + 0.5 }, c = { x: x2 + 0.5, y: y2 + 0.5 }, l = { x: 0, y: 0 }
+  let d = 0
+  if (Math.abs(s.x - c.x) === Math.abs(s.y - c.y)) {
+    d = Math.abs(s.x - c.x); l.x = c.x > s.x ? 1 : -1; l.y = c.y > s.y ? 1 : -1
+    for (let u = 0; u < d; u++) { r.push({ x: Math.floor(s.x + l.x), y: Math.floor(s.y + l.y) }); s.x += l.x; s.y += l.y }
+  } else {
+    let p = 'y', h = 'x'
+    if (Math.abs(s.x - c.x) > Math.abs(s.y - c.y)) { p = 'x'; h = 'y' }
+    d = Math.abs(s[p] - c[p]); l[p] = c[p] >= s[p] ? 1 : -1
+    l[h] = c[h] > s[h] ? Math.abs(s[h] - c[h]) / d : -Math.abs(s[h] - c[h]) / d
+    for (let f = 0; f < d; f++) {
+      let m = []
+      const b = Math.round(1e4 * s[h] + 5e3 * l[h]) / 1e4, g = Math.round(1e4 * s[h] + 15e3 * l[h]) / 1e4
+      if (Math.floor(b) === Math.floor(g)) {
+        m = [Math.floor(s[h] + l[h])]
+        if (b === m[0] && g < m[0]) m = [Math.ceil(s[h] + l[h])]
+        if (g === m[0] && b < m[0]) m = [Math.ceil(s[h] + l[h])]
+      } else if (Math.ceil(b) === Math.ceil(g)) {
+        m = [Math.ceil(s[h] + l[h])]
+        if (b === m[0] && g < m[0]) m = [Math.floor(s[h] + l[h])]
+        if (g === m[0] && b < m[0]) m = [Math.floor(s[h] + l[h])]
+      } else m = [Math.floor(b), Math.floor(g)]
+      for (const v of m) p === 'x' ? r.push({ x: Math.floor(s.x + l.x), y: v }) : r.push({ x: v, y: Math.floor(s.y + l.y) })
+      s.x += l.x; s.y += l.y
+    }
+  }
+  return r
+}
+
+function lineOfSight(fight, from, to, caster) {
+  const a = P(from), b = P(to)
+  const line = getLine(a.x, a.y, b.x, b.y)
+  for (let i = 0; i < line.length; i++) {
+    const c = cellAt(line[i].x, line[i].y)
+    if (c < 0) continue
+    const last = i === line.length - 1
+    if ((fight.map.cells[c].l & 2) !== 2) return false
+    if (!last && occupied(fight, c, caster)) return false
+  }
+  return true
+}
+
+// ------------------------------------------------------------------ zones (rawZone : P, C2, X1, L3, T1, O2, G1, a…)
+function zoneCells(fight, caster, target, raw) {
+  const kind = (raw || 'P')[0]
+  const params = String(raw || '').slice(1).split(',').map(n => parseInt(n, 10))
+  const size = params[0] || 0
+  const minSize = ['C', 'X', 'G', '+', '*', 'V', 'U', 'D'].includes(kind) ? params[1] || 0 : 0
+  const t = P(target), cpos = P(caster.cell)
+  const dirX = Math.sign(t.x - cpos.x), dirY = Math.sign(t.y - cpos.y)
+  // axe principal lanceur -> cible (cônes, demi-cercles) ; lanceur sur la cible : son orientation
+  const ax = Math.abs(t.x - cpos.x) >= Math.abs(t.y - cpos.y) && (t.x !== cpos.x || t.y === cpos.y)
+  const sgn = (ax ? dirX : dirY) || 1
+  const out = []
+  for (let c = 0; c < 560; c++) {
+    const p = P(c), dx = p.x - t.x, dy = p.y - t.y, d = Math.abs(dx) + Math.abs(dy)
+    const along = (ax ? dx : dy) * sgn, perp = Math.abs(ax ? dy : dx)
+    const diag = Math.abs(dx) === Math.abs(dy), cheb = Math.max(Math.abs(dx), Math.abs(dy))
+    let ok = false
+    switch (kind) {
+      case 'P': ok = d === 0; break
+      case 'C': ok = d <= size; break
+      case 'O': ok = d === size; break
+      case 'X': ok = (dx === 0 || dy === 0) && d <= size; break
+      case 'Q': ok = (dx === 0 || dy === 0) && d <= size && d > 0; break // croix sans le centre
+      case '+': ok = diag && cheb <= size; break // croix en diagonale
+      case '#': ok = diag && cheb <= size && d > 0; break // croix diagonale sans le centre
+      case '*': ok = ((dx === 0 || dy === 0) && d <= size) || (diag && cheb <= size); break // étoile
+      case 'V': ok = along >= 0 && perp <= along && along <= size; break // cône qui s'ouvre en s'éloignant du lanceur
+      case 'U': ok = d <= size && along >= 0; break // demi-cercle
+      case 'D': ok = d <= size && d % 2 === 0; break // damier
+      case 'W': ok = cheb === size; break // contour de carré
+      case 'I': ok = d > size; break // cercle inversé : tout sauf le rayon
+      case 'R': ok = Math.abs(dx) <= size && Math.abs(dy) <= (params[1] || size); break // rectangle
+      case '-': ok = d <= size && (ax ? dx === 0 : dy === 0); break // ligne perpendiculaire
+      case '/': case 'l': ok = d <= size && perp === 0 && along >= 0; break // ligne
+      case 'G': ok = Math.max(Math.abs(dx), Math.abs(dy)) <= size; break
+      case 'L': // ligne qui part de la cible en s'éloignant du lanceur
+        ok = d <= size && ((dirX !== 0 && dy === 0 && Math.sign(dx) !== -dirX) || (dirY !== 0 && dx === 0 && Math.sign(dy) !== -dirY))
+        break
+      case 'T': // perpendiculaire à l'axe lanceur -> cible
+        ok = d <= size && (dirX !== 0 ? dx === 0 : dy === 0)
+        break
+      case 'a': case 'A': ok = true; break
+      default: ok = d === 0
+    }
+    if (ok && minSize && d < minSize) ok = false
+    if (ok) out.push(c)
+  }
+  return out
+}
+
+function targetsFor(fight, caster, cells, mask) {
+  // masque Dofus : a/A alliés/ennemis, c/C lanceur, h/H personnages, m/M monstres, i/I s/S d/D invocations,
+  // E12/e12 cible avec/sans l'état 12, *E12/*e12 : condition sur le lanceur
+  const m = String(mask || 'a,A').split(',').map(x => x.trim()).filter(Boolean)
+  const st = (re) => m.filter(x => re.test(x)).map(x => Number(x.replace(/\D/g, '')))
+  const need = st(/^E\d+$/), forbid = st(/^e\d+$/), cNeed = st(/^\*E\d+$/), cForbid = st(/^\*e\d+$/)
+  const only = st(/^F\d+$/), not = st(/^f\d+$/)
+  const mid = f => f.monster ? f.monster.id : -1
+  if (cNeed.some(s => !hasState(caster, s)) || cForbid.some(s => hasState(caster, s))) return []
+  const kinds = new Set(m.filter(x => /^[a-zA-Z]$/.test(x)))
+  if (!kinds.size) kinds.add('a').add('A')
+  const kindOf = f => f.isPlayer ? 'h' : f.summoner ? 'i' : 'm'
+  const hit = (f, lower) => {
+    const k = kindOf(f)
+    const t = c => kinds.has(lower ? c : c.toUpperCase())
+    return t('a') || t('g') || t(k) || (k === 'i' && (t('s') || t('d')))
+  }
+  // effet réservé au lanceur (masque « C ») : il le reçoit où qu'il soit
+  const onlyCaster = [...kinds].every(k => k === 'C' || k === 'c')
+  return fight.fighters.filter(f => f.alive && (cells.includes(f.cell) || (onlyCaster && f === caster))).filter(f => {
+    if (need.some(s => !hasState(f, s)) || forbid.some(s => hasState(f, s))) return false
+    if (only.length && !only.includes(mid(f))) return false
+    if (not.includes(mid(f))) return false
+    if (f === caster) return kinds.has('C') || kinds.has('c') || (kinds.has('a') && kinds.size === 1)
+    return hit(f, f.team === caster.team)
+  })
+}
+
+// ------------------------------------------------------------------ effets
+const ELEMENT = { // effectId -> [élément, caractéristique]
+  96: ['water', 'chance'], 97: ['earth', 'strength'], 98: ['air', 'agility'], 99: ['fire', 'intelligence'], 100: ['neutral', 'strength'],
+  91: ['water', 'chance'], 92: ['earth', 'strength'], 93: ['air', 'agility'], 94: ['fire', 'intelligence'], 95: ['neutral', 'strength'],
+}
+const roll = e => { const a = e.diceNum || 0, b = e.diceSide || 0; return b > a ? a + Math.floor(Math.random() * (b - a + 1)) : a }
+
+function computeDamage(caster, target, e, crit) {
+  const [el, stat] = ELEMENT[e.effectId]
+  const maxi = (caster.buffs || []).some(b => b.kind === 'maximize')
+  const mini = (caster.buffs || []).some(b => b.kind === 'minimize')
+  let v = maxi ? Math.max(e.diceNum || 0, e.diceSide || 0) : mini ? (e.diceNum || 0) : roll(e)
+  // « augmente les dégâts de base du sort » (Iop : Épée du Jugement, Colère…)
+  if (e._spell != null) for (const b of (caster.buffs || []).filter(b => b.kind === 'spellBoost' && b.spell === e._spell)) v += b.value
+  v = Math.floor(v * (100 + Math.max(0, caster.carac[stat]) + caster.carac.power) / 100) + caster.carac.damages
+  if (e._center !== undefined && target.cell !== e._center) v = Math.floor(v * 0.75)
+  if (e._center === undefined && caster.carac.spellPct) v = Math.floor(v * (100 + caster.carac.spellPct) / 100) // % dommages aux sorts
+  const melee = G.dist(caster.cell, target.cell) <= 1
+  const pct = (melee ? caster.carac.meleePct || 0 : caster.carac.rangePct || 0) + (e._center !== undefined ? caster.carac.weaponPct || 0 : 0)
+    - (melee ? target.carac.meleeResist || 0 : 0) - (caster.carac.finalMalus || 0)
+  if (pct) v = Math.floor(v * Math.max(0, 100 + pct) / 100)
+  v = Math.floor(v * (100 - Math.min(100, target.res[el])) / 100) - (target.fixedRes[el] || 0)
+  return Math.max(0, v)
+}
+
+function loseLife(fight, source, target, amount, effectId) {
+  const s = fight.session
+  // interception (Sacrifice) : le protecteur encaisse à la place de la cible
+  const icp = !fight._intercepting && (target.buffs || []).find(b => b.kind === 'intercept')
+  const guard = icp && byId(fight, icp.sourceId)
+  if (guard && guard.alive && guard !== target) {
+    fight._intercepting = true
+    try {
+      journal(fight, `  ${nameOf(guard)} intercepte les dommages destinés à ${nameOf(target)}`)
+      return loseLife(fight, source, guard, amount, effectId)
+    } finally { fight._intercepting = false }
+  }
+  const melee = G.dist(source.cell, target.cell) <= 1
+  const wasInvulnerable = hasState(target, 56) // le coup qui déclenche une vulnérabilité (Harebourg) reste absorbé
+  bossOnHit(fight, source, target)
+  if (wasInvulnerable || hasState(target, 56) || hasState(target, 320) || (melee && hasState(target, 192)) || (!melee && (hasState(target, 193) || hasState(target, 1277)))) amount = 0
+  for (const b of (target.buffs || []).filter(b => b.kind === 'mult')) amount = Math.floor(amount * b.value / 100) // dommages subis x%
+  if (source !== target && !fight._reflecting) {
+    const melee0 = G.dist(source.cell, target.cell) <= 1
+    // esquive en reculant (9) : x % de chances d'éviter un coup au corps à corps en reculant
+    const dodge = melee0 && (target.buffs || []).find(b => b.kind === 'dodgeBack')
+    if (dodge && Math.random() * 100 < dodge.pct) {
+      journal(fight, `  ${nameOf(target)} esquive en reculant`)
+      pushTarget(fight, source, target, dodge.cells, false)
+      return 0
+    }
+    // quitte ou double (79) : x % de chances de dommages multipliés, sinon soigné
+    const gamble = (target.buffs || []).find(b => b.kind === 'gamble')
+    if (gamble) {
+      if (Math.random() * 100 < gamble.pct) amount = Math.floor(amount * gamble.mul)
+      else { gainLife(fight, target, target, Math.floor(amount * gamble.heal), 108); return 0 }
+    }
+    // renvoi de dommages (107) : une partie des dommages repart vers l'attaquant
+    const reflect = (target.buffs || []).filter(b => b.kind === 'reflect').reduce((t, b) => t + b.value, 0)
+    if (reflect > 0 && source.alive) {
+      const back = Math.min(amount, reflect)
+      amount -= back
+      fight._reflecting = true
+      try { journal(fight, `  ${nameOf(target)} renvoie ${back} dommages`); loseLife(fight, target, source, back, 107) } finally { fight._reflecting = false }
+    }
+  }
+  amount = armorReduce(fight, source, target, amount)
+  const shieldLoss = Math.min(target.shield || 0, amount)
+  if (shieldLoss) { target.shield -= shieldLoss; amount -= shieldLoss }
+  const loss = Math.min(target.life, amount)
+  target.life -= loss
+  target.lastDamage = loss
+  chDamage(fight, source, target, loss, effectId)
+  // érosion : une part des dégâts réduit les PV max (10 % de base, + les bonus d'érosion de la cible)
+  const erosionPct = Math.min(50, 10 + (target.carac.erosion || 0))
+  const eroded = target.life > 0 ? Math.min(Math.floor(loss * erosionPct / 100), target.maxLife - target.life) : 0
+  if (eroded > 0) { target.maxLife -= eroded; target.eroded = (target.eroded || 0) + eroded }
+  if (loss > 0) fight._pullAfter = bossKind(target) === 'harebourg' && source.team !== target.team ? target : fight._pullAfter
+  if (shieldLoss) s.send('GameActionFightLifeAndShieldPointsLostMessage', { actionId: effectId, effectId, sourceId: source.id, targetId: target.id, loss, permanentDamages: eroded, elementId: 0, shieldLoss })
+  else s.send('GameActionFightLifePointsLostMessage', { actionId: effectId, effectId, sourceId: source.id, targetId: target.id, loss, permanentDamages: eroded, elementId: 0 })
+  journal(fight, `  ${nameOf(target)} : −${loss} PV${shieldLoss ? ` (−${shieldLoss} bouclier)` : ''}${eroded ? ` (−${eroded} PV max)` : ''} → ${target.life}/${target.maxLife}`)
+  if (target.life > 0 && loss > 0) for (const b of (target.buffs || []).filter(b => b.kind === 'punish')) {
+    const gain = b.cap ? Math.min(loss, b.cap - b.gained) : loss
+    if (gain <= 0) continue
+    b.gained += gain
+    addBuff(fight, target, target, { effectId: b.statEffect, diceNum: gain, diceSide: 0, duration: b.gainTurns, triggers: 'I', targetMask: 'C' }, b.spellId)
+  }
+  if (target.life <= 0) kill(fight, source, target)
+  else if (loss > 0) fireTriggers(fight, target, G.dist(source.cell, target.cell) <= 1 ? /D(?!R)/ : /D(?!M)/, source)
+  return loss
+}
+function gainLife(fight, source, target, amount, effectId) {
+  for (const b of (target.buffs || []).filter(b => b.kind === 'healMult')) amount = Math.floor(amount * b.value / 100)
+  const gain = Math.min(target.maxLife - target.life, Math.max(0, amount))
+  if (gain <= 0) return 0
+  target.life += gain
+  chHeal(fight, source, target, gain)
+  journal(fight, `  ${nameOf(target)} : +${gain} PV → ${target.life}/${target.maxLife}`)
+  fight.session.send('GameActionFightLifePointsGainMessage', { actionId: effectId, effectId, sourceId: source.id, targetId: target.id, delta: gain })
+  return gain
+}
+function kill(fight, source, target) {
+  target.alive = false
+  bossOnKill(fight, source, target)
+  ;(fight.deaths = fight.deaths || []).push(target.id)
+  chKill(fight, source, target)
+  journal(fight, `  ✝ ${nameOf(target)} meurt`)
+  fight.session.send('GameActionFightDeathMessage', { actionId: 103, sourceId: source.id, targetId: target.id })
+  for (const m of [...(fight.marks || [])].filter(m => m.author === target.id)) removeMark(fight, m)
+  for (const f of fight.fighters.filter(x => x.alive && x.summoner === target.id)) kill(fight, source, f)
+}
+
+// Retire d'une cible les effets d'un sort donné (« Enlève les effets du sort »)
+function removeSpellEffects(fight, caster, t, spellId) {
+  const list = (t.buffs || []).filter(b => b.spellId === Number(spellId))
+  if (!list.length) return
+  for (const b of list) removeBuff(t, b, fight)
+  fight.session.send('GameActionFightDispellSpellMessage', { actionId: 406, sourceId: caster.id, targetId: t.id, spellId: Number(spellId) })
+  journal(fight, `  ${nameOf(t)} : effets de ${DATA && DATA.spells[spellId] ? DATA.spells[spellId].nameId : 'un sort'} retirés`)
+}
+// ------------------------------------------------------------------ bombes (Roublard)
+// Activer une bombe : elle explose (sort d'explosion, renforcé par son combo), puis déclenche les bombes voisines (réaction en chaîne)
+function explodeBomb(fight, by, bomb) {
+  const sb = bomb.monster && DATA.bombs && DATA.bombs[bomb.monster.id]
+  if (!sb || !bomb.alive || bomb._exploding) return
+  bomb._exploding = true
+  const grade = bomb.monster.grade || 1
+  journal(fight, `  ${nameOf(bomb)} explose${bomb.carac.spellPct ? ` (combo +${bomb.carac.spellPct} %)` : ''}`)
+  castSub(fight, bomb, bomb.cell, sb.explodSpellId, grade)
+  if (bomb.alive) kill(fight, by, bomb)
+  castSub(fight, bomb, bomb.cell, sb.chainReactionSpellId, grade)
+}
+
+// ------------------------------------------------------------------ porter / lancer (Pandawa)
+function carry(fight, carrier, t) {
+  if (carrier === t || carrier.carrying || t.carriedBy || UNMOVABLE.some(st => hasState(t, st))) return
+  if (G.dist(carrier.cell, t.cell) !== 1) return
+  carrier.carrying = t.id; t.carriedBy = carrier.id
+  fight.session.send('GameActionFightCarryCharacterMessage', { actionId: 50, sourceId: carrier.id, targetId: t.id, cellId: carrier.cell })
+  t.prevCell = t.cell; t.cell = carrier.cell
+  addState(fight, carrier, carrier, { value: 3, duration: -1 }, 0)
+  addState(fight, carrier, t, { value: 8, duration: -1 }, 0)
+  journal(fight, `  ${nameOf(carrier)} porte ${nameOf(t)}`)
+}
+function throwCarried(fight, carrier, cell) {
+  const t = carrier.carrying && byId(fight, carrier.carrying)
+  if (!t) return
+  if (occupied(fight, cell, t) || !fightWalkable(fight.map, cell)) return
+  carrier.carrying = null; t.carriedBy = null
+  fight.session.send('GameActionFightThrowCharacterMessage', { actionId: 51, sourceId: carrier.id, targetId: t.id, cellId: cell })
+  t.cell = cell
+  removeState(fight, carrier, carrier, 3); removeState(fight, carrier, t, 8)
+  journal(fight, `  ${nameOf(carrier)} lance ${nameOf(t)} en case ${cell}`)
+}
+
+// Ramène le dernier allié mort (pas une invocation) sur la case visée, avec x % de ses PV
+function revive(fight, caster, cell, pct) {
+  if (occupied(fight, cell) || !fightWalkable(fight.map, cell)) return
+  const id = [...(fight.deaths || [])].reverse().find(id => { const f = byId(fight, id); return f && !f.alive && f.team === caster.team && !f.summoner })
+  const f = id && byId(fight, id)
+  if (!f) return
+  fight.deaths = fight.deaths.filter(x => x !== id)
+  f.alive = true; f.cell = cell; f.buffs = []
+  f.life = Math.max(1, Math.floor(f.maxLife * pct / 100))
+  fight.session.send('GameActionFightSummonMessage', { actionId: 780, sourceId: caster.id, summon: fighterInfos(f) })
+  fight.session.send('GameFightTurnListMessage', { ids: fight.timeline.map(x => x.id), deadsIds: fight.timeline.filter(x => !x.alive).map(x => x.id) })
+  journal(fight, `  ${nameOf(caster)} ramène ${nameOf(f)} (${f.life}/${f.maxLife} PV)`)
+}
+
+// PA/PM utilisés qui font perdre des PV (Abraknyde, Champa…)
+function painFor(fight, f, on, used) {
+  for (const b of (f.buffs || []).filter(b => b.kind === 'pain' && b.on === on)) {
+    const n = Math.floor(used / Math.max(1, b.per))
+    if (n > 0 && f.alive) loseLife(fight, byId(fight, b.sourceId) || f, f, n * b.dmg, b.el)
+  }
+}
+
+// Téléportation d'un combattant sur une case (si elle est libre et qu'il peut être déplacé)
+function teleport(fight, source, f, cell, why) {
+  if (cell == null || cell < 0 || cell === f.cell || occupied(fight, cell) || !fightWalkable(fight.map, cell)) return
+  if (UNMOVABLE.some(st => hasState(f, st))) return
+  fight.session.send('GameActionFightTeleportOnSameMapMessage', { actionId: 4, sourceId: source.id, targetId: f.id, cellId: cell })
+  journal(fight, `  ${nameOf(f)} ${why} : case ${f.cell} → ${cell}`)
+  f.prevCell = f.cell
+  f.cell = cell
+}
+// Durée des effets d'une cible : +/− n tours (les effets qui tombent à 0 disparaissent)
+function modifyDurations(fight, caster, t, n) {
+  for (const b of [...(t.buffs || [])]) {
+    if (b.turns >= 999) continue
+    b.turns += n
+    if (b.turns <= 0) removeBuff(t, b, fight)
+  }
+  fight.session.send('GameActionFightModifyEffectsDurationMessage', { actionId: 1075, sourceId: caster.id, targetId: t.id, delta: n })
+  journal(fight, `  ${nameOf(t)} : durée de ses effets ${n > 0 ? '+' : '−'}${Math.abs(n)} tour${Math.abs(n) > 1 ? 's' : ''}`)
+}
+// Sort modifié par un effet (PO, coût en PA, ligne de vue)
+function effLevel(caster, level, spellId) {
+  const mods = (caster.buffs || []).filter(b => b.kind === 'spellMod' && b.spell === spellId)
+  if (!mods.length) return level
+  const l = { ...level }
+  for (const m of mods) {
+    if (m.mod === 'range') l.range += m.value
+    if (m.mod === 'ap') l.apCost += m.value
+    if (m.mod === 'nolos') l.castTestLos = false
+  }
+  return l
+}
+
+// Échange de positions (Osamodas : Substitution)
+function swapPositions(fight, a, b) {
+  if (a === b || UNMOVABLE.some(st => hasState(a, st) || hasState(b, st))) return
+  const ca = a.cell, cb = b.cell
+  fight.session.send('GameActionFightExchangePositionsMessage', { actionId: 8, sourceId: a.id, targetId: b.id, casterCellId: cb, targetCellId: ca })
+  a.prevCell = ca; b.prevCell = cb
+  a.cell = cb; b.cell = ca
+  journal(fight, `  ${nameOf(a)} et ${nameOf(b)} échangent leurs places`)
+}
+// Avance le lanceur de n cases en ligne droite vers la case visée (Iop : Poursuite, Concentration)
+function advance(fight, f, cell, n) {
+  const a = P(f.cell), b = P(cell)
+  const sx = Math.sign(b.x - a.x), sy = Math.sign(b.y - a.y)
+  if (sx && sy) return
+  let cur = f.cell
+  for (let i = 0; i < n; i++) {
+    const p = P(cur), nxt = cellAt(p.x + sx, p.y + sy)
+    if (nxt < 0 || nxt === cell || !fightWalkable(fight.map, nxt) || occupied(fight, nxt)) break
+    cur = nxt
+  }
+  if (cur === f.cell) return
+  fight.session.send('GameActionFightSlideMessage', { actionId: 1042, sourceId: f.id, targetId: f.id, startCellId: f.cell, endCellId: cur })
+  journal(fight, `  ${nameOf(f)} avance : case ${f.cell} → ${cur}`)
+  f.cell = cur
+}
+
+function pushTarget(fight, source, target, cells, towardSource) {
+  if (UNMOVABLE.some(st => hasState(target, st))) return
+  const from = P(towardSource ? target.cell : source.cell), to = P(towardSource ? source.cell : target.cell)
+  let sx = Math.sign(to.x - from.x), sy = Math.sign(to.y - from.y)
+  if (towardSource) { sx = -sx; sy = -sy } // vers le lanceur
+  if (!towardSource) { sx = Math.sign(P(target.cell).x - P(source.cell).x); sy = Math.sign(P(target.cell).y - P(source.cell).y) }
+  if (sx && sy) return // poussée seulement en ligne droite
+  let cur = target.cell, left = 0, hit = null
+  for (let i = 0; i < cells; i++) {
+    const p = P(cur), nxt = cellAt(p.x + sx, p.y + sy)
+    if (nxt < 0 || !fightWalkable(fight.map, nxt) || occupied(fight, nxt)) {
+      left = cells - i
+      hit = nxt >= 0 ? fight.fighters.find(f => f.alive && f.cell === nxt) : null
+      break
+    }
+    cur = nxt
+  }
+  if (cur !== target.cell) {
+    fight.session.send('GameActionFightSlideMessage', { actionId: towardSource ? 6 : 5, sourceId: source.id, targetId: target.id, startCellId: target.cell, endCellId: cur })
+    target.cell = cur
+  }
+  if (!towardSource) bossOnPush(fight, source, target, hit, left, sx, sy)
+  // poussée bloquée (obstacle ou combattant) : dommages de poussée, seulement quand on repousse (pas quand on attire)
+  if (!towardSource && left > 0) {
+    const base = (levelOf(source) / 2 + (source.carac.pushDamage || 0) + 32) * left / 4
+    const dmg = Math.max(0, Math.floor(base) - (target.carac.pushResist || 0))
+    if (dmg > 0) { journal(fight, `  ${nameOf(target)} est bloqué (${left} case${left > 1 ? 's' : ''} restante${left > 1 ? 's' : ''})`); loseLife(fight, source, target, dmg, 80) }
+    if (hit && hit !== source && hit.alive) {
+      const d2 = Math.max(0, Math.floor(base / 2) - (hit.carac.pushResist || 0))
+      if (d2 > 0) loseLife(fight, source, hit, d2, 80)
+    }
+  }
+}
+
+const unhandled = new Set()
+const note = (id, why = 'pas encore géré') => { if (!unhandled.has(id)) { unhandled.add(id); G.log(`effet ${id} ${why}`) } }
+function applyEffect(fight, caster, cell, e, crit, spellId) {
+  if (e.isPreview) return // effet d'aperçu (infobulle du client), pas un vrai effet
+  // cibles calculées au début du sort (les conditions d'état se lisent avant que le sort ne les change)
+  const targets = e._targets ? e._targets.filter(t => t.alive) : targetsFor(fight, caster, zoneCells(fight, caster, cell, e.rawZone), e.targetMask)
+  if (e._targets) { e = { ...e }; delete e._targets } // pas de références vers les combattants dans les buffs (sauvegardes JSON)
+  // immunité (1044) : la cible ignore les effets de ce sort
+  for (let i = targets.length - 1; i >= 0; i--) if ((targets[i].buffs || []).some(b => b.kind === 'immune' && b.spell === spellId)) targets.splice(i, 1)
+  const id = e.effectId
+  const trig = e.triggers || 'I'
+  if ((id === 950 || id === 951 || id === 952) && trig === 'I') {
+    for (const t of targets) if (t.alive) id === 950 ? addState(fight, caster, t, e, spellId) : removeState(fight, caster, t, e.value)
+    return
+  }
+  if (CAST_EFFECTS.has(id) && trig === 'I') { // lance un autre sort (diceNum, rang diceSide) sur chaque cible
+    // 792 / 1018 / 1019 / 2160 : c'est la cible qui lance le sort (sur sa propre case) ; 1160… : le lanceur le lance sur la cible
+    const byTarget = [792, 1018, 1019, 2160].includes(id)
+    for (const t of targets) if (t.alive) castSub(fight, byTarget ? t : caster, t.cell, e.diceNum, e.diceSide || 1)
+    if (!targets.length && !e.targetMask && !byTarget) castSub(fight, caster, cell, e.diceNum, e.diceSide || 1)
+    return
+  }
+  if (SUMMON_EFFECTS.has(id)) return summon(fight, caster, cell, e)
+  if (id === 401 || id === 1091 || id === 400 || id === 402) return addMark(fight, caster, cell, e, spellId)
+  if (e.delay > 0) return note(id, 'effet différé')
+  if (trig !== 'I' || ((e.duration > 0 || e.duration < 0) && !ELEMENT[id])) { // effet à durée ou déclenché
+    for (const t of targets) if (t.alive) addBuff(fight, caster, t, e, spellId)
+    return
+  }
+  for (const t of targets) {
+    if (!t.alive) continue
+    if (id >= 96 && id <= 100) loseLife(fight, caster, t, computeDamage(caster, t, { ...e, _spell: spellId }, crit), id)
+    else if (id >= 91 && id <= 95) { const l = loseLife(fight, caster, t, computeDamage(caster, t, { ...e, _spell: spellId }, crit), id); gainLife(fight, caster, caster, Math.floor(l / 2), 108) }
+    else if (id === 1200) { // dommages dans le meilleur élément du lanceur
+      const best = [96, 97, 98, 99].map(el => ({ el, v: computeDamage(caster, t, { ...e, effectId: el, diceNum: avg(e), diceSide: 0, _spell: spellId }, crit) })).sort((a, b) => b.v - a.v)[0]
+      loseLife(fight, caster, t, computeDamage(caster, t, { ...e, effectId: best.el, _spell: spellId }, crit), best.el)
+    }
+    else if (id === 1094) { // x % des PV érodés de la cible, en dommages Feu
+      const v = Math.floor((t.eroded || 0) * roll(e) / 100)
+      const dmg = Math.max(0, Math.floor(v * (100 - Math.min(100, t.res.fire || 0)) / 100) - (t.fixedRes.fire || 0))
+      loseLife(fight, caster, t, dmg, 99)
+    }
+    else if (id === 1048 && !(e.duration > 0)) loseLife(fight, caster, t, Math.floor(t.life * roll(e) / 100), 100) // −% PV actuels
+    else if ([85, 86, 87, 88, 89, 672, 275, 276, 277, 278, 279, 1121, 1093].includes(id)) { // dégâts basés sur les PV du lanceur ou l'érosion
+      const missing = id >= 275 && id <= 279
+      const base = missing ? caster.maxLife - caster.life : id === 1121 ? caster.eroded || 0 : id === 1093 ? t.eroded || 0 : caster.life
+      const el = { 85: 'water', 86: 'earth', 87: 'air', 88: 'fire', 89: 'neutral', 672: 'neutral', 275: 'water', 276: 'earth', 277: 'air', 278: 'fire', 279: 'neutral', 1121: 'water', 1093: 'air' }[id]
+      const v = Math.floor(base * roll(e) / 100)
+      loseLife(fight, caster, t, Math.max(0, Math.floor(v * (100 - Math.min(100, t.res[el] || 0)) / 100) - (t.fixedRes[el] || 0)), { neutral: 100, air: 98, water: 96 }[el])
+    }
+    else if (id === 1207) { // vol dans le meilleur élément
+      const best = [91, 92, 93, 94].map(el => ({ el, v: computeDamage(caster, t, { ...e, effectId: el, diceNum: avg(e), diceSide: 0, _spell: spellId }, crit) })).sort((a, b) => b.v - a.v)[0]
+      const l = loseLife(fight, caster, t, computeDamage(caster, t, { ...e, effectId: best.el, _spell: spellId }, crit), best.el)
+      gainLife(fight, caster, caster, Math.floor(l / 2), 108)
+    }
+    else if (id === 90) { const v = Math.floor(caster.life * roll(e) / 100); loseLife(fight, caster, caster, v, 90); gainLife(fight, caster, t, v, 108) } // donne x % de sa vie
+    else if (id === 3007 || id === 3009) gainLife(fight, caster, t, roll(e), 108)
+    else if (id === 1075) modifyDurations(fight, caster, t, e.diceNum || -1)
+    else if (id === 1045 || id === 1035) { // fixe / allonge le temps de relance d'un sort
+      t.cd = t.cd || {}
+      const n = e.value || 1
+      t.cd[e.diceNum] = id === 1045 ? fight.round + n : Math.max(t.cd[e.diceNum] || fight.round, fight.round) + n
+      fight.session.send('GameActionFightSpellCooldownVariationMessage', { actionId: id, sourceId: caster.id, targetId: t.id, spellId: e.diceNum, value: n })
+    }
+    else if (id === 1100 && t.prevCell != null) teleport(fight, caster, t, t.prevCell, 'revient à sa position précédente')
+    else if (id === 1099 && t.turnStartCell != null) teleport(fight, caster, t, t.turnStartCell, 'revient à sa position de début de tour')
+    else if (id === 1105) { const a = P(caster.cell), b = P(t.cell); teleport(fight, caster, t, cellAt(2 * a.x - b.x, 2 * a.y - b.y), 'est téléporté (symétrie)') }
+    else if (id === 1103) pushTarget(fight, caster, t, roll(e) || 1, false)
+    else if (id === 1009) explodeBomb(fight, caster, t)
+    else if (id === 2027) makeControllable(fight, caster, t)
+    else if (id === 405) { const c = t.cell; kill(fight, caster, t); summon(fight, caster, c, e) } // tue et remplace par une invocation
+    else if (id === 132) { for (const b of [...(t.buffs || [])].filter(b => !b.boss)) removeBuff(t, b, fight); fight.session.send('GameActionFightDispellMessage', { actionId: 132, sourceId: caster.id, targetId: t.id }); journal(fight, `  ${nameOf(t)} : envoûtements retirés`) }
+    else if (id === 84) { const l = removePoints(fight, caster, t, 'ap', roll(e), true, e); if (l) { caster.ap += l; fight.session.send('GameActionFightPointsVariationMessage', { actionId: 120, sourceId: caster.id, targetId: caster.id, delta: l }) } } // vol de PA
+    else if (id === 78) { const v = roll(e); t.mp += v; fight.session.send('GameActionFightPointsVariationMessage', { actionId: 78, sourceId: caster.id, targetId: t.id, delta: v }); journal(fight, `  ${nameOf(t)} : +${v} PM`) }
+    else if (id === 143) gainLife(fight, caster, t, roll(e), 108)
+    else if (id === 1031) { if (fight.timeline[fight.turn] === t) setTimeout(() => endTurn(fight, t), 50) } // termine le tour
+    else if (id === 202) { for (const f of fight.fighters) for (const b of (f.buffs || []).filter(b => b.kind === 'invisible')) removeBuff(f, b, fight) } // dévoile les invisibles
+    else if (id >= 1067 && id <= 1071) { // x % des PV de la cible
+      const el = { 1067: 'earth', 1068: 'water', 1069: 'fire', 1070: 'air', 1071: 'neutral' }[id]
+      const v = Math.floor(t.life * roll(e) / 100)
+      loseLife(fight, caster, t, Math.max(0, Math.floor(v * (100 - Math.min(100, t.res[el] || 0)) / 100) - (t.fixedRes[el] || 0)), { earth: 97, water: 96, fire: 99, air: 98, neutral: 100 }[el])
+    }
+    else if (id === 2020) gainLife(fight, caster, t, Math.floor((caster.lastDamage || 0) * roll(e) / 100), 108) // splash de soin : x % des derniers dégâts subis par le lanceur
+    else if (id === 50) carry(fight, caster, t)
+    else if (id === 1109) gainLife(fight, caster, t, Math.floor(t.maxLife * roll(e) / 100), 108) // soin en % des PV max
+    else if (id === 120) { const v = roll(e); t.ap += v; fight.session.send('GameActionFightPointsVariationMessage', { actionId: 120, sourceId: caster.id, targetId: t.id, delta: v }); journal(fight, `  ${nameOf(t)} : +${v} PA`) }
+    else if (id === 406) removeSpellEffects(fight, caster, t, e.value)
+    else if (id === 1036) { // réduit le temps de relance d'un sort
+      const sp = e.diceNum, n = e.value || roll(e) || 1
+      if (t.lastCast && t.lastCast[sp] !== undefined) t.lastCast[sp] -= n
+      fight.session.send('GameActionFightSpellCooldownVariationMessage', { actionId: 1036, sourceId: caster.id, targetId: t.id, spellId: sp, value: -n })
+    }
+    else if (id === 2018) for (const m of [...(fight.marks || [])].filter(m => m.author === t.id)) removeMark(fight, m) // dissipe les glyphes de la cible
+    else if (id === 141) { if (t.summoner === caster.id) kill(fight, caster, t) } // remplace une invocation
+    else if (id === 8) swapPositions(fight, caster, t)
+    else if (id === 108) gainLife(fight, caster, t, Math.floor(roll(e) * (100 + caster.carac.intelligence) / 100) + caster.carac.heal, id)
+    else if (id === 101 || id === 168) removePoints(fight, caster, t, 'ap', roll(e), id === 101, e)
+    else if (id === 127 || id === 169 || id === 77) removePoints(fight, caster, t, 'mp', roll(e), id !== 169, e)
+    else if (id === 5) pushTarget(fight, caster, t, roll(e) || 1, false)
+    else if (id === 6) pushTarget(fight, caster, t, roll(e) || 1, true)
+    else note(id)
+  }
+  if (id === 51) throwCarried(fight, caster, cell) // lance l'entité portée
+  if (id === 780) revive(fight, caster, cell, roll(e) || 10) // ramène le dernier allié mort
+  if (id === 1042 && !hasState(caster, 7) && !hasState(caster, 6)) advance(fight, caster, cell, roll(e) || 1) // avance vers la cible
+  if (id === 1041 && !hasState(caster, 7) && !hasState(caster, 6)) { const a = P(caster.cell), b = P(cell); advance(fight, caster, cellAt(2 * a.x - b.x, 2 * a.y - b.y), roll(e) || 1) } // recule
+  if (id === 1106) { const a = P(caster.cell), b = P(cell); teleport(fight, caster, caster, cellAt(2 * b.x - a.x, 2 * b.y - a.y), 'se téléporte (symétrie)') } // symétrie par rapport à la cible
+  if (id === 1026) { // déclenche les glyphes du lanceur sur les combattants qui s'y trouvent
+    for (const m of [...(fight.marks || [])].filter(m => m.author === caster.id && !m.trap))
+      for (const f of fight.fighters.filter(f => f.alive && m.cells.includes(f.cell) && concerns(m, f))) fireMark(fight, m, f)
+  }
+  if (id === 4 && !occupied(fight, cell) && fightWalkable(fight.map, cell) && !hasState(caster, 7) && !hasState(caster, 6)) { // bond / téléportation
+    fight.session.send('GameActionFightTeleportOnSameMapMessage', { actionId: 4, sourceId: caster.id, targetId: caster.id, cellId: cell })
+    caster.cell = cell
+  }
+}
+
+// ------------------------------------------------------------------ lancer de sort
+// Coup d'arme : le « sort 0 » utilise l'arme portée (portée, PA, critique et dégâts de l'arme)
+async function castWeapon(fight, caster, cell) {
+  const s = fight.session
+  const w = caster.weapon
+  // zone : 100 % sur la case visée, 75 % sur les autres cases touchées
+  const effects = w.dmg.map(d => ({ effectId: d.e, diceNum: d.min, diceSide: d.max, rawZone: w.zone, targetMask: 'A,a', triggers: 'I', duration: 0, _center: cell }))
+  const level = { id: 0, apCost: w.apCost, minRange: w.minRange, range: w.range, castInLine: w.castInLine, castInDiagonal: w.castInDiagonal,
+    castTestLos: w.castTestLos, maxCastPerTurn: w.maxCastPerTurn, criticalHitProbability: w.criticalHitProbability,
+    effects, criticalEffect: effects.map(e => ({ ...e, diceNum: e.diceNum + w.criticalHitBonus, diceSide: e.diceSide + w.criticalHitBonus })) }
+  const refuse = why => { s.send('GameActionFightNoSpellCastMessage', { spellLevelId: 0 }); G.info(s, why); return false }
+  if (fight.timeline[fight.turn] !== caster) return refuse("Ce n'est pas ton tour.")
+  const why = canCast(fight, caster, level, caster.cell, cell, 0)
+  if (why) return refuse(why)
+  caster.casts = caster.casts || {}
+  caster.casts[0] = (caster.casts[0] || 0) + 1
+  const crit = Math.random() * 100 < (level.criticalHitProbability ? level.criticalHitProbability + caster.carac.crit : 0)
+  const list = crit ? level.criticalEffect : level.effects
+  const target = fight.fighters.find(f => f.alive && f.cell === cell)
+  caster.dir = dirTo(caster.cell, cell, caster.dir)
+  sequence(s, caster.id, 1, 0, () => {
+    s.send('GameActionFightCloseCombatMessage', { actionId: 300, sourceId: caster.id, targetId: target ? target.id : 0, destinationCellId: cell,
+      critical: crit ? 2 : 1, silentCast: false, verboseCast: true, weaponGenericId: w.gid })
+    chCast(fight, caster, 0)
+    fight._weaponHit = true
+    journal(fight, `${nameOf(caster)} frappe avec ${w.name}${target ? ' sur ' + nameOf(target) : ''}${crit ? ' (coup critique)' : ''}`)
+    list.forEach(e => applyEffect(fight, caster, cell, e, crit, 0))
+    fight._weaponHit = false
+    caster.ap -= level.apCost
+    s.send('GameActionFightPointsVariationMessage', { actionId: ACTION_AP_USE, sourceId: caster.id, targetId: caster.id, delta: -level.apCost })
+  })
+  checkEnd(fight)
+  return true
+}
+
+async function castSpell(fight, caster, spellId, cell) {
+  const s = fight.session
+  if (spellId === 0 && caster.weapon && caster.weapon.dmg && caster.weapon.dmg.length) return castWeapon(fight, caster, cell)
+  const spells = await G.getClass('Spells'), levels = await G.getClass('SpellLevels')
+  const spell = spells[spellId]
+  const grade = caster.isPlayer || caster.controllable ? (caster.spells[spellId] || 0) : (caster.spellGrades && caster.spellGrades[spellId]) || 1
+  const level = spell && levels[spell.spellLevels[Math.max(0, Math.min(spell.spellLevels.length, grade) - 1)]]
+  const refuse = why => { if (caster.isPlayer || caster.controllable) { s.send('GameActionFightNoSpellCastMessage', { spellLevelId: level ? level.id : 0 }); G.info(s, why) } return false }
+  if (!spell || !level || !grade) return refuse('Sort inconnu.')
+  if (fight.timeline[fight.turn] !== caster) return refuse("Ce n'est pas ton tour.")
+  const why = canCast(fight, caster, level, caster.cell, cell, spellId)
+  if (why) return refuse(why)
+  caster.casts = caster.casts || {}
+  caster.casts[spellId] = (caster.casts[spellId] || 0) + 1
+  caster.lastCast = caster.lastCast || {}
+  caster.lastCast[spellId] = fight.round
+
+  const crit = Math.random() * 100 < (level.criticalHitProbability ? level.criticalHitProbability + caster.carac.crit : 0)
+  const effects = crit && level.criticalEffect && level.criticalEffect.length ? level.criticalEffect : level.effects
+  const target = fight.fighters.find(f => f.alive && f.cell === cell)
+  caster.dir = dirTo(caster.cell, cell, caster.dir)
+  sequence(s, caster.id, 1, 0, () => {
+    s.send('GameActionFightSpellCastMessage', { actionId: 300, sourceId: caster.id, targetId: target ? target.id : 0, destinationCellId: cell,
+      critical: crit ? 2 : 1, silentCast: false, verboseCast: true, spellId, spellLevel: grade, portalsIds: [] })
+    chCast(fight, caster, spellId)
+    journal(fight, `${nameOf(caster)} lance ${spell.nameId}${target && target !== caster ? ' sur ' + nameOf(target) : ''}${crit ? ' (coup critique)' : ''}`)
+    const uids = effectUids(level.id, crit && effects === level.criticalEffect)
+    const pre = effects.map(e => targetsFor(fight, caster, zoneCells(fight, caster, cell, e.rawZone), e.targetMask))
+    effects.forEach((e, i) => applyEffect(fight, caster, cell, { ...e, _uid: uids[i], _grade: grade, _targets: pre[i] }, crit, spellId))
+    const cost = effLevel(caster, level, spellId).apCost
+    caster.ap -= cost
+    painFor(fight, caster, 'ap', cost)
+    s.send('GameActionFightPointsVariationMessage', { actionId: ACTION_AP_USE, sourceId: caster.id, targetId: caster.id, delta: -cost })
+  })
+  checkEnd(fight)
+  return true
+}
+exports.castSpell = castSpell
+
+// Peut-on lancer ce niveau de sort depuis `from` sur `cell` ? (null = oui, sinon la raison)
+function canCast(fight, caster, level, from, cell, spellId) {
+  level = effLevel(caster, level, spellId)
+  if (caster.cd && caster.cd[spellId] > fight.round) return 'Sort en cours de relance.'
+  if (caster.ap < level.apCost) return 'Pas assez de PA.'
+  if ((level.statesRequired || []).some(st => !hasState(caster, st))) return 'Il te manque un état pour lancer ce sort.'
+  if ((level.statesForbidden || []).some(st => hasState(caster, st))) return 'Un état t\'empêche de lancer ce sort.'
+  if ((caster.buffs || []).some(b => b.kind === 'state' && DATA && DATA.states[b.state] && DATA.states[b.state].preventsSpellCast)) return 'Ton état t\'empêche de lancer des sorts.'
+  const a = P(from), b = P(cell), d = Math.abs(a.x - b.x) + Math.abs(a.y - b.y)
+  const maxRange = level.range + (level.rangeCanBeBoosted ? caster.carac.range : 0)
+  if (d < level.minRange || d > Math.max(level.minRange, maxRange)) return 'Hors de portée.'
+  if (level.castInLine && !level.castInDiagonal && a.x !== b.x && a.y !== b.y) return 'Le sort se lance en ligne.'
+  if (level.castInDiagonal && !level.castInLine && Math.abs(a.x - b.x) !== Math.abs(a.y - b.y)) return 'Le sort se lance en diagonale.'
+  if (level.castTestLos && d > 1 && !lineOfSight(fight, from, cell, caster)) return 'Pas de ligne de vue.'
+  if (level.needFreeCell && occupied(fight, cell)) return 'La case doit être libre.'
+  if (level.needTakenCell && !occupied(fight, cell)) return 'Il faut une cible.'
+  if (level.maxCastPerTurn && ((caster.casts || {})[spellId] || 0) >= level.maxCastPerTurn) return 'Plus de lancers possibles ce tour.'
+  const last = (caster.lastCast || {})[spellId]
+  if (level.minCastInterval && last !== undefined && fight.round - last < level.minCastInterval) return 'Sort en cours de relance.'
+  return null
+}
+
+function dirTo(from, to, fallback) {
+  const a = P(from), b = P(to), dx = Math.sign(b.x - a.x), dy = Math.sign(b.y - a.y)
+  const i = DIRS.findIndex(([x, y]) => x === dx && y === dy)
+  return i < 0 ? fallback : i
+}
+const DIRS = [[1, 1], [1, 0], [1, -1], [0, -1], [-1, -1], [-1, 0], [-1, 1], [0, 1]]
+
+function checkEnd(fight) {
+  if (fight.phase !== 'fighting') return
+  const alive = t => fight.fighters.some(f => f.team === t && f.alive && !f.summoner)
+  const won = !alive(TEAM_DEFENDER), lost = !alive(TEAM_CHALLENGER)
+  if (!won && !lost) return
+  fight.phase = 'ending' // plus aucune action ni tour suivant
+  clearTimeout(fight.timer); clearTimeout(fight.readyTimer)
+  if (won) chWin(fight)
+  setTimeout(() => finish(fight, won), 300)
+}
+
+exports.cast = async function (s, spellId, cell) {
+  const fight = s.fight
+  if (!fight || fight.phase !== 'fighting') return
+  const p = controlled(fight)
+  const conf = (p.buffs || []).find(b => b.kind === 'confusion')
+  if (conf && cell !== p.cell && fight.timeline[fight.turn] === p) {
+    const to = rotateCell(p.cell, cell, conf.eighths)
+    if (to < 0 || !fightWalkable(fight.map, to)) return confusedFail(fight, p, spellId)
+    journal(fight, `${nameOf(p)} est confus : case ${cell} → ${to}`)
+    cell = to
+  }
+  const ok = await castSpell(fight, p, spellId, cell)
+  if (ok) await refreshAlly(fight, p)
+  if (ok && fight.phase === 'fighting') {
+    const sp = DATA && DATA.spells[spellId]
+    const what = spellId === 0 && p.weapon ? p.weapon.name : sp ? sp.nameId : 'un sort'
+    snapshot(fight, `Tour ${fight.round} : ${nameOf(p)} ${spellId === 0 && p.weapon ? 'frappe avec' : 'lance'} ${what} (${p.ap} PA restants)`, 'action')
+  }
+}
+exports.castOnTarget = async function (s, spellId, targetId) {
+  const fight = s.fight
+  const t = fight && byId(fight, targetId)
+  if (t) await exports.cast(s, spellId, t.cell)
+}
+
+// =================================================================== IA DES MONSTRES
+// Inspirée de Symbioz : à chaque tour, le monstre frappe s'il le peut, sinon il s'approche
+// d'une case d'où il peut frapper (ou au plus près), puis réessaie.
+const sleep = ms => new Promise(r => setTimeout(r, ms))
+const MOVE_DIRS = [[1, 0], [0, -1], [-1, 0], [0, 1]] // en combat : pas de diagonale
+
+function reachable(fight, f) {
+  const out = new Map([[f.cell, [f.cell]]])
+  let frontier = [f.cell]
+  for (let step = 0; step < f.mp; step++) {
+    const next = []
+    for (const c of frontier) {
+      const p = P(c)
+      for (const [dx, dy] of MOVE_DIRS) {
+        const n = cellAt(p.x + dx, p.y + dy)
+        if (n < 0 || out.has(n) || !fightWalkable(fight.map, n) || occupied(fight, n, f)) continue
+        out.set(n, [...out.get(c), n])
+        next.push(n)
+      }
+    }
+    frontier = next
+  }
+  return out
+}
+
+// sorts de soutien que le monstre peut se lancer (bonus de stats, bouclier, armure), sans dégâts
+async function supportSpells(f) {
+  const spells = await G.getClass('Spells'), levels = await G.getClass('SpellLevels')
+  const out = []
+  for (const id of (f.monster && f.monster.spells) || []) {
+    const sp = spells[id]
+    if (!sp || !sp.spellLevels.length) continue
+    const grade = Math.min(f.monster.grade, sp.spellLevels.length)
+    const lvl = levels[sp.spellLevels[grade - 1]]
+    if (!lvl || lvl.effects.some(e => ELEMENT[e.effectId])) continue
+    const good = lvl.effects.some(e => (e.duration > 0 && STAT[e.effectId] && STAT[e.effectId][1]) || e.effectId === 2849 || e.effectId === 265)
+    if (good && lvl.minRange === 0) out.push({ id, grade, lvl })
+  }
+  return out
+}
+
+async function attackSpells(f) {
+  const spells = await G.getClass('Spells'), levels = await G.getClass('SpellLevels')
+  const out = []
+  for (const id of (f.monster && f.monster.spells) || []) {
+    const sp = spells[id]
+    if (!sp || !sp.spellLevels.length) continue
+    const grade = Math.min(f.monster.grade, sp.spellLevels.length)
+    const lvl = levels[sp.spellLevels[grade - 1]]
+    if (!lvl || !lvl.effects.some(e => ELEMENT[e.effectId] && !(e.duration > 0))) continue
+    out.push({ id, grade, lvl })
+  }
+  return out.sort((a, b) => b.lvl.apCost - a.lvl.apCost) // les plus gros sorts d'abord
+}
+
+function usableFrom(fight, f, spells, from, target) {
+  return spells.find(sp => !canCast(fight, f, sp.lvl, from, target.cell, sp.id))
+}
+
+// Retrait de PA/PM : chaque point peut être esquivé selon retrait du lanceur / esquive de la cible et les points restants
+function removePoints(fight, caster, t, k, n, dodgeable, e) {
+  const s = fight.session
+  const cur = () => (k === 'ap' ? t.ap : t.mp), max = Math.max(1, k === 'ap' ? t.maxAp : t.maxMp)
+  let lost = 0, dodged = 0
+  for (let i = 0; i < n && cur() - lost > 0; i++) {
+    const p = dodgeable ? Math.max(0, Math.min(1, 0.5 * (Math.max(1, removalOf(caster, k)) / Math.max(1, dodgeOf(t, k))) * ((cur() - lost) / max))) : 1
+    if (Math.random() < p) lost++
+    else dodged++
+  }
+  chRemoval(fight, caster, t, k)
+  if (dodged || lost) journal(fight, `  ${nameOf(t)} : −${lost} ${k === 'ap' ? 'PA' : 'PM'}${dodged ? ` (${dodged} esquivé${dodged > 1 ? 's' : ''})` : ''}`)
+  if (dodged) s.send('GameActionFightDodgePointLossMessage', { actionId: k === 'ap' ? 308 : 309, sourceId: caster.id, targetId: t.id, amount: dodged })
+  if (lost) {
+    if (k === 'ap') t.ap -= lost; else t.mp -= lost
+    s.send('GameActionFightPointsVariationMessage', { actionId: k === 'ap' ? 101 : 127, sourceId: caster.id, targetId: t.id, delta: -lost })
+  }
+  return lost
+}
+
+// Tacle : en quittant une case au contact d'ennemis, on perd une part de ses PM et PA
+// (chaque tacleur : fuite + 2 / (2 × (tacle + 2)), les parts se multiplient)
+const enemiesAround = (fight, f, cell) => fight.fighters.filter(x => x.alive && x !== f && x.team !== f.team && G.dist(x.cell, cell) === 1)
+function tackle(fight, f, cell) {
+  if (hasState(f, 96)) return // intaclable
+  const tacklers = enemiesAround(fight, f, cell).filter(x => !hasState(x, 95)) // intacleur : ne tacle pas
+  if (!tacklers.length) return
+  let ratio = 1
+  for (const t of tacklers) ratio *= Math.max(0, Math.min(1, (evadeOf(f) + 2) / (2 * (tackleOf(t) + 2))))
+  const mpLost = Math.floor(f.mp * (1 - ratio) + 0.5), apLost = Math.floor(f.ap * (1 - ratio) + 0.5)
+  if (!mpLost && !apLost) return
+  journal(fight, `  ${nameOf(f)} est taclé : −${apLost} PA, −${mpLost} PM`)
+  const s = fight.session
+  sequence(s, f.id, SEQ_MOVE, 104, () => {
+    s.send('GameActionFightTackledMessage', { actionId: 104, sourceId: f.id, tacklersIds: tacklers.map(t => t.id) })
+    if (apLost) { f.ap -= apLost; s.send('GameActionFightPointsVariationMessage', { actionId: 101, sourceId: f.id, targetId: f.id, delta: -apLost }) }
+    if (mpLost) { f.mp -= mpLost; s.send('GameActionFightPointsVariationMessage', { actionId: 127, sourceId: f.id, targetId: f.id, delta: -mpLost }) }
+  })
+}
+// Parcourt un chemin en appliquant le tacle à chaque case quittée au contact d'un ennemi
+function walkPath(fight, f, path) {
+  let cur = 0
+  while (cur < path.length - 1 && f.mp > 0 && f.alive && fight.phase === 'fighting') {
+    tackle(fight, f, path[cur])
+    if (f.mp <= 0) break
+    let end = cur + 1
+    while (end < path.length - 1 && end - cur < f.mp && !enemiesAround(fight, f, path[end]).length) end++
+    end = Math.min(end, cur + f.mp)
+    moveFighter(fight, f, path.slice(cur, end + 1))
+    if (f.cell !== path[end]) break // piège
+    cur = end
+  }
+}
+
+function moveFighter(fight, f, path) {
+  const s = fight.session
+  // un piège arrête le déplacement sur sa case
+  const trapAt = path.slice(1).findIndex(c => trapOn(fight, c, f))
+  if (trapAt >= 0) path = path.slice(0, trapAt + 2)
+  const cost = path.length - 1
+  if (cost <= 0) return
+  journal(fight, `${nameOf(f)} se déplace : case ${path[0]} → ${path[path.length - 1]} (${cost} PM)`)
+  chMove(fight, f, cost)
+  sequence(s, f.id, SEQ_MOVE, 5, () => {
+    s.send('GameMapMovementMessage', { keyMovements: path, actorId: f.id })
+    f.mp -= cost
+    painFor(fight, f, 'mp', cost)
+    f.dir = dirTo(path[path.length - 2], path[path.length - 1], f.dir)
+    f.prevCell = f.cell
+    f.cell = path[path.length - 1]
+    const held = f.carrying && byId(fight, f.carrying)
+    if (held && held.alive) held.cell = f.cell
+    s.send('GameActionFightPointsVariationMessage', { actionId: ACTION_MP_USE, sourceId: f.id, targetId: f.id, delta: -cost })
+  })
+  if (trapAt >= 0) { triggerTrap(fight, f, trapOn(fight, f.cell, f)); checkEnd(fight) }
+}
+
+// =================================================================== IA DES MONSTRES
+// Inspirée d'Araknemu (émulateur Dofus 1.29) : chaque lancer possible est simulé (dégâts, soins, bonus, morts
+// probables), puis un profil de comportement essaie ses générateurs d'action dans l'ordre, jusqu'à ne plus rien
+// trouver d'utile. Profils : agressif, tactique (garde ses distances), soutien (soigne/boost ses alliés),
+// fuyard (frappe puis s'éloigne), bloqueur (colle l'ennemi le plus proche), immobile.
+const AI_PROFILES = ['aggressive', 'tactical', 'support', 'runaway', 'blocking', 'fixed']
+const BOOST_W = { actionPoints: 200, movementPoints: 120, range: 15, damagesBonusPercent: 2, allDamagesBonus: 8, criticalHit: 8,
+  healBonus: 4, strength: 2, intelligence: 2, chance: 2, agility: 2, wisdom: 1, vitality: 1, lifePoints: 1, shieldPoints: 1,
+  tackleBlock: 3, tackleEvade: 3, dodgePALostProbability: 3, dodgePMLostProbability: 3, initiative: 0.1, prospecting: 0 }
+const boostWeight = stat => BOOST_W[stat] ?? (/ResistPercent|globalResist/.test(stat) ? 6 : /Reduction/.test(stat) ? 3 : 1)
+const avg = e => ((e.diceNum || 0) + Math.max(e.diceNum || 0, e.diceSide || 0)) / 2
+
+async function monsterSpells(f) {
+  if (f._spells) return f._spells
+  await loadData()
+  const out = []
+  for (const id of (f.monster && f.monster.spells) || []) {
+    const sp = DATA.spells[id]
+    if (!sp || !sp.spellLevels.length) continue
+    const grade = Math.min(f.monster.grade || 1, sp.spellLevels.length)
+    const lvl = DATA.levels[sp.spellLevels[grade - 1]]
+    if (lvl && lvl.effects && lvl.effects.length) out.push({ id, grade, lvl })
+  }
+  f.spellGrades = Object.fromEntries(out.map(sp => [sp.id, sp.grade]))
+  return (f._spells = out)
+}
+
+// Profil choisi d'après les sorts (ou imposé dans le scénario)
+function aiProfile(fight, f, spells) {
+  if (AI_PROFILES.includes(f.ai)) return f.ai
+  const dmg = spells.filter(sp => sp.lvl.effects.some(e => ELEMENT[e.effectId] && !(e.duration > 0)))
+  const helps = spells.some(sp => sp.lvl.range > 0 && sp.lvl.effects.some(e => e.effectId === 108 ||
+    (e.duration > 0 && STAT[e.effectId] && STAT[e.effectId][1] && /a/.test(String(e.targetMask || '')))))
+  if (!f.maxMp) return 'fixed'
+  if (helps && fight.fighters.some(x => x.alive && x !== f && x.team === f.team)) return 'support'
+  if (!dmg.length) return 'blocking'
+  if (dmg.every(sp => sp.lvl.range >= 3)) return 'tactical'
+  return 'aggressive'
+}
+
+// Dégâts possibles [min, max] d'un effet sur une cible (mêmes formules que le vrai calcul)
+function damageRange(caster, target, e) {
+  const melee = G.dist(caster.cell, target.cell) <= 1
+  if (hasState(target, 56) || hasState(target, 320) || (melee && hasState(target, 192)) || (!melee && (hasState(target, 193) || hasState(target, 1277)))) return [0, 0]
+  const [el, stat] = ELEMENT[e.effectId]
+  const one = v => {
+    v = Math.floor(v * (100 + Math.max(0, caster.carac[stat] || 0) + (caster.carac.power || 0)) / 100) + (caster.carac.damages || 0)
+    v = Math.floor(v * (100 - Math.min(100, target.res[el] || 0)) / 100) - (target.fixedRes[el] || 0)
+    return Math.max(0, v)
+  }
+  return [one(e.diceNum || 0), one(Math.max(e.diceNum || 0, e.diceSide || 0))]
+}
+
+// Simulation d'un lancer : ce que le sort ferait, en moyenne, à chaque camp
+function simulate(fight, caster, sp, from, cell, main) {
+  const sim = { enemiesLife: 0, alliesLife: 0, selfLife: 0, killedEnemies: 0, killedAllies: 0, suicide: 0,
+    enemiesBoost: 0, alliesBoost: 0, selfBoost: 0, invocation: 0, mainEnemyLife: 0, mainEnemyKill: 0, apGain: 0 }
+  const side = t => t === caster ? 'self' : t.team === caster.team ? 'allies' : 'enemies'
+  const life = (t, v, kill = 0) => {
+    const k = side(t)
+    sim[k + 'Life'] += v
+    if (k === 'self') sim.suicide += kill; else if (k === 'allies') sim.killedAllies += kill; else sim.killedEnemies += kill
+    if (t === main) { sim.mainEnemyLife += v; sim.mainEnemyKill += kill }
+  }
+  const boost = (t, v) => { sim[side(t) + 'Boost'] += v }
+  const damage = (t, [a, b]) => {
+    const hp = t.life + (t.shield || 0)
+    const kill = a >= hp ? 1 : b < hp ? 0 : (b - hp) / Math.max(1, b - a)
+    const value = kill === 1 ? hp : kill === 0 ? (a + b) / 2 : ((a + hp) / 2) * (1 - kill) + hp * kill
+    life(t, -value, kill)
+    return value
+  }
+  const saved = caster.cell
+  caster.cell = from
+  try {
+    for (const e of sp.lvl.effects) {
+      if (e.isPreview) continue
+      const id = e.effectId
+      if (id === 780) { // ramener un allié mort : très intéressant s'il y en a un et que la case est libre
+        const dead = (fight.deaths || []).some(d => { const x = byId(fight, d); return x && !x.alive && x.team === caster.team && !x.summoner })
+        if (dead && !occupied(fight, cell) && fightWalkable(fight.map, cell)) sim.alliesBoost += 400
+        continue
+      }
+      if (SUMMON_EFFECTS.has(id)) {
+        const mine = fight.fighters.filter(x => x.alive && x.summoner === caster.id).length
+        if (!occupied(fight, cell) && fightWalkable(fight.map, cell) && mine < MAX_SUMMONS_MONSTER) sim.invocation += 150
+        continue
+      }
+      // un ennemi invisible n'est pas vu : l'IA ne compte pas sur lui
+      const targets = targetsFor(fight, caster, zoneCells(fight, caster, cell, e.rawZone), e.targetMask)
+        .filter(t => t.team === caster.team || !(t.buffs || []).some(b => b.kind === 'invisible'))
+      const trig = e.triggers || 'I'
+      for (const t of targets) {
+        if (ELEMENT[id] && trig === 'I' && !(e.duration > 0)) {
+          const v = damage(t, damageRange(caster, t, e))
+          if (id <= 95) life(caster, Math.min(caster.maxLife - caster.life, v / 2))
+        } else if (ELEMENT[id] && e.duration > 0) {
+          const [a, b] = damageRange(caster, t, e)
+          life(t, -Math.min(t.life, (a + b) / 2 * e.duration) * 0.75)
+        } else if (id === 108) {
+          life(t, Math.min(t.maxLife - t.life, Math.floor(avg(e) * (100 + (caster.carac.intelligence || 0)) / 100) + (caster.carac.heal || 0)))
+        } else if (id === 101 || id === 168 || id === 127 || id === 169 || id === 77) {
+          boost(t, -avg(e) * boostWeight(id === 101 || id === 168 ? 'actionPoints' : 'movementPoints') * 0.6)
+        } else if (STAT[id] && trig === 'I') {
+          const [stat, up] = STAT[id]
+          const turns = Math.min(3, e.duration > 0 ? e.duration : 1)
+          // déjà sous l'effet de ce sort : pas la peine de le relancer
+          if ((t.buffs || []).some(b => b.spellId === sp.id && b.sourceId === caster.id)) continue
+          boost(t, (up ? 1 : -1) * avg(e) * boostWeight(stat) * turns)
+          if (t === caster && stat === 'actionPoints' && up) sim.apGain += avg(e)
+        } else if (id === 2849 || id === 1040 || id === 265) {
+          if ((t.buffs || []).some(b => b.spellId === sp.id)) continue
+          boost(t, avg(e) * (id === 2849 ? levelOf(caster) / 100 : 1) * 3)
+        }
+      }
+    }
+  } finally { caster.cell = saved }
+  return sim
+}
+
+// Évaluations (reprises du principe d'Araknemu) : null = lancer à écarter
+const AI_RATE = {
+  attack(sim, ctx) {
+    if (sim.enemiesLife >= 0) return null
+    if (sim.killedEnemies < ctx.enemies - 0.01) {
+      if (sim.suicide > sim.killedEnemies) return null
+      if (sim.killedAllies > sim.killedEnemies) return null
+      if (sim.killedEnemies < 0.99 && sim.enemiesLife >= sim.alliesLife + sim.selfLife) return null
+    }
+    const dmg = -sim.enemiesLife - sim.mainEnemyLife + sim.alliesLife + sim.selfLife * 2
+    const boost = Math.min(Math.max(dmg, 0), (sim.alliesBoost + sim.selfBoost - sim.enemiesBoost) / 10)
+    const kill = ctx.avgEnemyLife * (sim.killedEnemies + sim.mainEnemyKill - 1.5 * sim.killedAllies - 2 * sim.suicide)
+    return dmg + boost + kill
+  },
+  boostSelf: sim => sim.selfBoost > 0 && sim.selfLife >= 0 && sim.alliesLife >= 0 && sim.enemiesLife <= 0 ? sim.selfBoost + sim.alliesBoost / 2 : null,
+  boostAllies: sim => sim.alliesBoost > 0 && sim.alliesLife >= 0 && sim.selfLife >= 0 ? sim.alliesBoost + sim.selfBoost / 2 : null,
+  heal: sim => sim.alliesLife + sim.selfLife > 0 && sim.enemiesLife <= 0 && sim.killedAllies === 0 ? (sim.alliesLife + sim.selfLife) * 1.5 : null,
+  debuff: sim => sim.enemiesBoost < 0 && sim.alliesLife >= 0 && sim.selfLife >= 0 ? -sim.enemiesBoost : null,
+  invoke: sim => sim.invocation > 0 && sim.selfLife >= 0 ? sim.invocation : null,
+  revive: sim => sim.alliesBoost >= 400 ? sim.alliesBoost : null,
+}
+
+// Meilleur lancer d'un type depuis une case
+function bestCast(fight, f, spells, from, kind, ctx) {
+  let best = null
+  const alive = fight.fighters.filter(x => x.alive && (x.team === f.team || !(x.buffs || []).some(b => b.kind === 'invisible')))
+  for (const sp of spells) {
+    if (f.ap < sp.lvl.apCost) continue
+    const isSummon = sp.lvl.effects.some(e => SUMMON_EFFECTS.has(e.effectId))
+    if ((kind === 'invoke') !== isSummon) continue
+    if (kind === 'revive' && !sp.lvl.effects.some(e => e.effectId === 780)) continue
+    const maxR = sp.lvl.range + (sp.lvl.rangeCanBeBoosted ? f.carac.range || 0 : 0)
+    for (let cell = 0; cell < 560; cell++) {
+      const d = G.dist(from, cell)
+      if (d < sp.lvl.minRange || d > Math.max(sp.lvl.minRange, maxR)) continue
+      if (!isSummon && !alive.some(x => G.dist(x.cell, cell) <= 3)) continue
+      if (canCast(fight, f, sp.lvl, from, cell, sp.id)) continue
+      const sim = simulate(fight, f, sp, from, cell, ctx.main)
+      const raw = AI_RATE[kind](sim, ctx)
+      if (raw === null || raw <= 0) continue
+      const score = raw / Math.max(0.1, sp.lvl.apCost - sim.apGain)
+      if (!best || score > best.score) best = { sp, cell, score }
+    }
+  }
+  return best
+}
+
+// Générateurs : chacun renvoie une action à faire maintenant, ou rien
+function aiGenerators(fight, f, spells, ctx) {
+  const visible = x => !(x.buffs || []).some(b => b.kind === 'invisible')
+  const enemies = () => fight.fighters.filter(x => x.alive && x.team !== f.team && visible(x))
+  const allies = () => fight.fighters.filter(x => x.alive && x.team === f.team && x !== f)
+  const nearest = (list, cell) => list.slice().sort((a, b) => G.dist(a.cell, cell) - G.dist(b.cell, cell))[0]
+  const cast = kind => () => { const b = bestCast(fight, f, spells, f.cell, kind, ctx); return b && { type: 'cast', ...b } }
+  const moveTo = (rate, once) => () => {
+    if (f.mp <= 0 || ctx.moved[once]) return null
+    let best = null
+    for (const [cell, path] of reachable(fight, f)) {
+      const s = rate(cell, path)
+      if (s === null) continue
+      if (!best || s > best.s || (s === best.s && path.length < best.path.length)) best = { s, path }
+    }
+    if (!best || best.path.length < 2) return null
+    const here = rate(f.cell, [f.cell])
+    if (here !== null && here >= best.s) return null
+    ctx.moved[once] = true
+    return { type: 'move', path: best.path }
+  }
+  const attackScoreFrom = cell => { const b = bestCast(fight, f, spells, cell, 'attack', ctx); return b ? b.score : null }
+  return {
+    revive: cast('revive'), boostSelf: cast('boostSelf'), boostAllies: cast('boostAllies'), heal: cast('heal'), debuff: cast('debuff'), invoke: cast('invoke'), attack: cast('attack'),
+    // se placer là où la meilleure attaque est possible (seulement si on ne peut pas déjà frapper d'ici)
+    moveToAttack: () => attackScoreFrom(f.cell) !== null ? null : moveTo((cell, path) => attackScoreFrom(cell), 'attack')(),
+    // tactique : frapper depuis la case la plus sûre parmi les bonnes
+    attackFromBestCell: () => moveTo((cell, path) => {
+      const s = attackScoreFrom(cell)
+      if (s === null) return null
+      const e = nearest(enemies(), cell)
+      return s + (e ? Math.min(G.dist(e.cell, cell), 6) * 5 : 0) - path.length
+    }, 'attack')(),
+    moveNearEnemy: moveTo(cell => { const e = nearest(enemies(), cell); return e ? -G.dist(e.cell, cell) : null }, 'near'),
+    // attirer : un monstre de mêlée attire vers lui un ennemi éloigné (s'il peut ensuite le frapper)
+    attractEnemy: () => {
+      if (ctx.moved.pull || spells.some(sp => sp.lvl.range > 1 && sp.lvl.effects.some(e => ELEMENT[e.effectId]))) return null
+      const pulls = spells.filter(sp => sp.lvl.effects.some(e => e.effectId === 6 && !e.isPreview) && f.ap >= sp.lvl.apCost)
+      const meleeCost = Math.min(...spells.filter(sp => sp.lvl.effects.some(e => ELEMENT[e.effectId])).map(sp => sp.lvl.apCost), 99)
+      for (const sp of pulls) {
+        if (f.ap - sp.lvl.apCost < meleeCost) continue
+        const t = enemies().filter(e => G.dist(e.cell, f.cell) > 1 && !UNMOVABLE.some(st => hasState(e, st)))
+          .sort((a, b) => G.dist(a.cell, f.cell) - G.dist(b.cell, f.cell)).find(e => !canCast(fight, f, sp.lvl, f.cell, e.cell, sp.id))
+        if (t) { ctx.moved.pull = true; return { type: 'cast', sp, cell: t.cell } }
+      }
+      return null
+    },
+    // bond / téléportation : vers une case d'où il pourra frapper (en gardant les PA pour frapper), sinon au plus près
+    teleportNearEnemy: () => {
+      if (ctx.moved.tp) return null
+      const tps = spells.filter(sp => sp.lvl.effects.some(e => e.effectId === 4 && !e.isPreview) && f.ap >= sp.lvl.apCost)
+      if (!tps.length || hasState(f, 7) || hasState(f, 6)) return null
+      const e0 = nearest(enemies(), f.cell)
+      if (!e0) return null
+      const walkBest = Math.min(...[...reachable(fight, f).keys()].map(c => G.dist(e0.cell, c)))
+      let best = null
+      for (const sp of tps) {
+        for (let cell = 0; cell < 560; cell++) {
+          if (occupied(fight, cell) || !fightWalkable(fight.map, cell)) continue
+          const e = nearest(enemies(), cell)
+          const d = G.dist(e.cell, cell)
+          if (d >= walkBest) continue
+          if (canCast(fight, f, sp.lvl, f.cell, cell, sp.id)) continue
+          const apLeft = f.ap - sp.lvl.apCost
+          const canHit = spells.some(a => a.lvl.apCost <= apLeft && a.lvl.effects.some(x => ELEMENT[x.effectId]) && a.lvl.range >= d && (a.lvl.minRange || 0) <= d)
+          const score = (canHit ? 100 : 0) - d
+          if (!best || score > best.score) best = { sp, cell, score }
+        }
+      }
+      if (!best) return null
+      ctx.moved.tp = true
+      return { type: 'cast', sp: best.sp, cell: best.cell }
+    },
+    moveFarEnemies: moveTo(cell => { const es = enemies(); return es.length ? Math.min(...es.map(e => G.dist(e.cell, cell))) * 10 + es.reduce((t, e) => t + G.dist(e.cell, cell), 0) : null }, 'far'),
+    moveNearAllies: moveTo(cell => { const a = nearest(allies(), cell); return a ? -Math.abs(G.dist(a.cell, cell) - 1) : null }, 'allies'),
+    blockNearestEnemy: moveTo(cell => { const e = nearest(enemies(), cell); return e ? -G.dist(e.cell, cell) : null }, 'near'),
+    // conditions
+    lowLife: () => f.life < f.maxLife / 2,
+    enemyInRange: () => enemies().some(e => G.dist(e.cell, f.cell) <= (e.mp || 0) + 2),
+    hasAllies: () => allies().length > 0,
+    castThisTurn: () => ctx.casts > 0,
+    hasDistanceSpell: () => spells.some(sp => sp.lvl.range > 1),
+  }
+}
+
+// Ordre des générateurs par profil (comme les profils d'Araknemu)
+function aiPlan(profile, g) {
+  return ['revive', ...aiPlanOf(profile, g)] // ramener un allié mort passe avant tout
+}
+function aiPlanOf(profile, g) {
+  switch (profile) {
+    case 'tactical': return ['boostSelf', 'attack', 'attackFromBestCell', g.lowLife() && 'heal', 'invoke', 'debuff', 'boostAllies', 'heal',
+      g.enemyInRange() ? 'moveFarEnemies' : 'moveNearEnemy']
+    case 'support': return g.hasAllies()
+      ? ['heal', 'boostAllies', 'invoke', 'debuff', 'attack', 'moveToAttack', 'moveNearAllies']
+      : aiPlanOf('tactical', g)
+    case 'runaway': return ['boostSelf', 'attack', 'invoke', 'moveToAttack', 'boostAllies', g.castThisTurn() ? 'moveFarEnemies' : 'moveNearEnemy']
+    case 'blocking': return ['teleportNearEnemy', 'blockNearestEnemy', 'debuff', 'boostSelf', 'attack']
+    case 'fixed': return ['boostSelf', 'attack', 'invoke', 'boostAllies', 'heal', 'debuff']
+    default: return ['boostSelf', g.hasDistanceSpell() && 'moveToAttack', 'attack', 'attractEnemy', 'teleportNearEnemy', 'moveNearEnemy', 'invoke', 'boostAllies', 'heal']
+  }
+}
+
+async function monsterTurn(fight, f) {
+  const alive = () => fight.phase === 'fighting' && f.alive && fight.timeline[fight.turn] === f
+  await sleep(500)
+  const spells = await monsterSpells(f)
+  const profile = aiProfile(fight, f, spells)
+  const ctx = { moved: {}, casts: 0 }
+  for (let step = 0; step < 15 && alive(); step++) {
+    const enemies = fight.fighters.filter(x => x.alive && x.team !== f.team && !(x.buffs || []).some(b => b.kind === 'invisible'))
+    if (!enemies.length) break
+    ctx.enemies = enemies.length
+    ctx.avgEnemyLife = enemies.reduce((t, e) => t + e.maxLife, 0) / enemies.length
+    // cible principale : proche et fragile, avec une préférence pour les soigneurs
+    const healer = x => x.isPlayer && Object.keys(x.spells || {}).some(id => DATA.spells[id] && (DATA.levels[DATA.spells[id].spellLevels[0]] || { effects: [] }).effects.some(e => e.effectId === 108))
+    const weight = x => G.dist(x.cell, f.cell) * 10 + 60 * (x.life + (x.shield || 0)) / Math.max(1, x.maxLife) - (healer(x) ? 25 : 0)
+    ctx.main = enemies.slice().sort((a, b) => weight(a) - weight(b))[0]
+    const g = aiGenerators(fight, f, spells, ctx)
+    let action = null
+    for (const name of aiPlan(profile, g)) {
+      if (!name || !g[name]) continue
+      action = g[name]()
+      if (action) break
+    }
+    if (!action) break
+    if (action.type === 'cast') {
+      const ok = await castSpell(fight, f, action.sp.id, action.cell)
+      if (!ok) break
+      ctx.casts++
+      await sleep(1000)
+    } else {
+      walkPath(fight, f, action.path)
+      await sleep(330 * action.path.length + 300)
+    }
+  }
+  if (fight.phase === 'fighting' && fight.timeline[fight.turn] === f) endTurn(fight, f)
+}
+
+// =================================================================== RÉCOMPENSES
+// Formule d'XP solo de Dofus 2 (reprise de Symbioz)
+function soloXp(playerLevel, wisdom, monsters) {
+  const xpBase = monsters.reduce((t, m) => t + (m.xp || 0), 0)
+  const lvlMonsters = monsters.reduce((t, m) => t + m.level, 0)
+  const maxLvl = Math.max(...monsters.map(m => m.level))
+  let coeff = 1
+  if (playerLevel - 5 > lvlMonsters) coeff = lvlMonsters / playerLevel
+  else if (playerLevel + 10 < lvlMonsters) coeff = (playerLevel + 10) / lvlMonsters
+  const v = Math.min(playerLevel, Math.trunc(2.5 * maxLvl))
+  const xpNoWisdom = (v / playerLevel * 100) / 100 * Math.trunc(xpBase * coeff)
+  return Math.trunc(xpNoWisdom * (100 + Math.max(0, wisdom)) / 100)
+}
+
+async function rollLoot(fight, prospecting) {
+  const all = await G.getClass('Monsters')
+  const items = {}
+  let kamas = 0
+  for (const f of fight.fighters.filter(x => x.team === TEAM_DEFENDER && !x.summoner)) {
+    const data = all[f.monster.id] || {}
+    for (const d of data.drops || []) {
+      if (d.hasCriteria) continue // objets de quête, d'événement…
+      const base = d[`percentDropForGrade${f.monster.grade}`] || 0
+      const chance = d.hasProspectionBonus ? base * prospecting / 100 : base
+      if (Math.random() * 100 < chance) items[d.objectId] = (items[d.objectId] || 0) + 1
+    }
+    kamas += Math.floor(f.monster.level * (2 + Math.random() * 3))
+  }
+  return { items, kamas }
+}
+
+// =================================================================== BUFFS (effets à durée)
+// Le client applique lui-même les buffs reçus (stats, boucliers) et les fait expirer au début du tour
+// du lanceur : le serveur fait exactement la même chose de son côté.
+const STAT = {"101":["actionPoints",0],"110":["lifePoints",1],"111":["actionPoints",1],"112":["allDamagesBonus",1],"115":["criticalHit",1],"116":["range",0],"117":["range",1],"118":["strength",1],"119":["agility",1],"121":["allDamagesBonus",1],"123":["chance",1],"124":["wisdom",1],"125":["vitality",1],"126":["intelligence",1],"127":["movementPoints",0],"128":["movementPoints",1],"138":["damagesBonusPercent",1],"145":["allDamagesBonus",0],"152":["chance",0],"153":["vitality",0],"154":["agility",0],"155":["intelligence",0],"156":["wisdom",0],"157":["strength",0],"160":["dodgePALostProbability",1],"161":["dodgePMLostProbability",1],"162":["dodgePALostProbability",0],"163":["dodgePMLostProbability",0],"168":["actionPoints",0],"169":["movementPoints",0],"171":["criticalHit",0],"174":["initiative",1],"175":["initiative",0],"176":["prospecting",1],"177":["prospecting",0],"178":["healBonus",1],"186":["damagesBonusPercent",0],"210":["earthElementResistPercent",1],"211":["waterElementResistPercent",1],"212":["airElementResistPercent",1],"213":["fireElementResistPercent",1],"214":["neutralElementResistPercent",1],"215":["earthElementResistPercent",0],"216":["waterElementResistPercent",0],"217":["airElementResistPercent",0],"218":["fireElementResistPercent",0],"219":["neutralElementResistPercent",0],"240":["earthElementReduction",1],"241":["waterElementReduction",1],"242":["airElementReduction",1],"243":["fireElementReduction",1],"244":["neutralElementReduction",1],"245":["earthElementReduction",0],"246":["waterElementReduction",0],"247":["airElementReduction",0],"248":["fireElementReduction",0],"249":["neutralElementReduction",0],"752":["tackleEvade",1],"753":["tackleBlock",1],"754":["tackleEvade",0],"755":["tackleBlock",0],"1040":["shieldPoints",1],"1076":["globalResistPercentBonus",1],"1077":["globalResistPercentMalus",1]}
+const STEAL = { 320: [116, 117], 266: [152, 123], 267: [153, 125], 268: [154, 119], 269: [155, 126], 270: [156, 124], 271: [157, 118] } // vol -> [malus, bonus]
+const STAT_FIELD = { strength: 'strength', intelligence: 'intelligence', chance: 'chance', agility: 'agility', wisdom: 'wisdom',
+  allDamagesBonus: 'damages', damagesBonusPercent: 'power', healBonus: 'heal', criticalHit: 'crit', range: 'range', prospecting: 'prospecting' }
+const RES_EL = { earth: 'earth', water: 'water', air: 'air', fire: 'fire', neutral: 'neutral' }
+let nextBuffUid = 1
+
+const STAT_LABEL = { actionPoints: 'PA', movementPoints: 'PM', range: 'PO', strength: 'Force', intelligence: 'Intelligence', chance: 'Chance',
+  agility: 'Agilité', wisdom: 'Sagesse', vitality: 'Vitalité', allDamagesBonus: 'Dommages', damagesBonusPercent: 'Puissance', criticalHit: 'Critique',
+  healBonus: 'Soins', shieldPoints: 'bouclier', lifePoints: 'PV', tackleBlock: 'Tacle', tackleEvade: 'Fuite', initiative: 'Initiative',
+  dodgePALostProbability: 'Esquive PA', dodgePMLostProbability: 'Esquive PM', earthElementResistPercent: '% Rés. Terre', fireElementResistPercent: '% Rés. Feu',
+  waterElementResistPercent: '% Rés. Eau', airElementResistPercent: '% Rés. Air', neutralElementResistPercent: '% Rés. Neutre',
+  globalResistPercentBonus: '% Rés. toutes', globalResistPercentMalus: '% Rés. toutes' }
+const levelOf = f => f.isPlayer ? f.character.level : f.monster.level
+
+// applique (sign = +1) ou retire (sign = -1) l'effet d'un buff sur les stats serveur du combattant
+function applyStat(f, stat, delta, sign) {
+  const d = delta * sign
+  if (STAT_FIELD[stat]) f.carac[STAT_FIELD[stat]] = (f.carac[STAT_FIELD[stat]] || 0) + d
+  else if (stat === 'actionPoints') { f.maxAp += d; f.ap = Math.max(0, f.ap + d) }
+  else if (stat === 'movementPoints') { f.maxMp += d; f.mp = Math.max(0, f.mp + d) }
+  else if (stat === 'vitality') { f.maxLife += d; f.life = Math.max(1, Math.min(f.maxLife, f.life + d)) }
+  else if (stat === 'shieldPoints') f.shield = Math.max(0, (f.shield || 0) + d)
+  else if (/ElementResistPercent$/.test(stat)) { const el = stat.replace('ElementResistPercent', ''); f.res[el] = (f.res[el] || 0) + d }
+  else if (/ElementReduction$/.test(stat)) { const el = stat.replace('ElementReduction', ''); f.fixedRes[el] = (f.fixedRes[el] || 0) + d }
+  else if (stat === 'globalResistPercentBonus' || stat === 'globalResistPercentMalus') {
+    const k = stat === 'globalResistPercentBonus' ? 1 : -1
+    for (const el in RES_EL) f.res[el] = (f.res[el] || 0) + d * k
+  }
+  else if (stat === 'dodgePALostProbability') f.dodgeAp = (f.dodgeAp || 0) + d
+  else if (stat === 'dodgePMLostProbability') f.dodgeMp = (f.dodgeMp || 0) + d
+  else if (['tackleBlock', 'tackleEvade', 'spellPct', 'erosion', 'pushResist', 'pushDamage', 'meleePct', 'rangePct', 'weaponPct', 'meleeResist',
+    'finalMalus', 'apAttack', 'mpAttack'].includes(stat)) f.carac[stat] = (f.carac[stat] || 0) + d
+  // autres stats (initiative…) : affichées par le client, sans effet côté serveur pour l'instant
+}
+
+function addBuff(fight, caster, target, e, spellId) {
+  const s = fight.session
+  let id = e.effectId
+  const trig = e.triggers || 'I'
+  const turns = e.duration > 0 ? e.duration : e.duration < 0 ? 999 : 1 // -1 : tout le combat
+  const base = { uid: nextBuffUid++, sourceId: caster.id, targetId: target.id, turns, spellId, effectId: id, e }
+  // le message est gardé sur le buff : il resservira pour remettre le client à jour lors d'un rechargement d'état
+  const boost = (actionId, effectId, delta) => s.send('GameActionFightDispellableEffectMessage', base.msg = { actionId, sourceId: caster.id,
+    effect: G.T('FightTemporaryBoostEffect', { uid: base.uid, targetId: target.id, turnDuration: turns, dispelable: 1, spellId,
+      effectId, parentBoostUid: 0, delta }) })
+  const triggered = (p1, p2, p3) => s.send('GameActionFightDispellableEffectMessage', base.msg = { actionId: id, sourceId: caster.id,
+    effect: G.T('FightTriggeredEffect', { uid: base.uid, targetId: target.id, turnDuration: turns, dispelable: 1, spellId,
+      effectId: id, parentBoostUid: 0, param1: p1, param2: p2, param3: p3, delay: 0 }) })
+  target.buffs = target.buffs || []
+
+  if (id === 150) { // invisibilité
+    base.kind = 'invisible'; target.buffs.push(base)
+    s.send('GameActionFightInvisibilityMessage', { actionId: 150, sourceId: caster.id, targetId: target.id, state: 1 })
+    journal(fight, `  ${nameOf(target)} devient invisible (${turns} tour${turns > 1 ? 's' : ''})`)
+    return
+  }
+  if (id === 765) { // interception : le lanceur subit les dommages à la place de la cible
+    if (target === caster) return
+    base.kind = 'intercept'; target.buffs.push(base)
+    journal(fight, `  ${nameOf(caster)} protège ${nameOf(target)} (${turns} tour${turns > 1 ? 's' : ''})`)
+    return triggered(0, 0, 0)
+  }
+  if (id === 788) { // châtiment : les dommages subis donnent un bonus (effet diceNum), jusqu'à diceSide, pendant value tours
+    base.kind = 'punish'; base.statEffect = e.diceNum; base.cap = e.diceSide || 0; base.gainTurns = e.value || 1; base.gained = 0
+    target.buffs.push(base)
+    journal(fight, `  ${nameOf(target)} : châtiment actif`)
+    return triggered(e.diceNum, e.diceSide, e.value)
+  }
+  if (id === 107) { base.kind = 'reflect'; base.value = Math.floor(roll(e) * (1 + levelOf(caster) / 50)); target.buffs.push(base); journal(fight, `  ${nameOf(target)} : renvoie ${base.value} dommages (${turns} tour${turns > 1 ? 's' : ''})`); return triggered(base.value, 0, base.value) }
+  if (id === 105) { base.kind = 'armor'; base.only = null; base.value = roll(e); target.buffs.push(base); journal(fight, `  ${nameOf(target)} : dommages réduits de ${base.value}`); return triggered(base.value, 0, base.value) }
+  if (id === 9) { base.kind = 'dodgeBack'; base.pct = e.diceNum || 0; base.cells = e.diceSide || 1; target.buffs.push(base); return triggered(base.pct, base.cells, 0) }
+  if (id === 79) { base.kind = 'gamble'; base.pct = e.value || 50; base.mul = e.diceNum || 2; base.heal = e.diceSide || 1; target.buffs.push(base); return triggered(e.diceNum, e.diceSide, e.value) }
+  if (id === 1044) { base.kind = 'immune'; base.spell = e.diceNum; target.buffs.push(base); const sp = DATA && DATA.spells[e.diceNum]; journal(fight, `  ${nameOf(target)} : immunisé contre ${sp ? sp.nameId : 'sort ' + e.diceNum}`); return triggered(e.diceNum, 0, 0) }
+  if (id === 781) { base.kind = 'minimize'; target.buffs.push(base); journal(fight, `  ${nameOf(target)} : effets minimisés`); return triggered(0, 0, 0) }
+  if (id === 140) { base.kind = 'skipTurn'; target.buffs.push(base); journal(fight, `  ${nameOf(target)} passera son prochain tour`); return triggered(0, 0, 0) }
+  if (id === 1134 || id === 1136) { // chaque x PA / PM utilisés font perdre y PV
+    base.kind = 'pain'; base.on = id === 1134 ? 'ap' : 'mp'; base.per = e.diceNum || 1; base.dmg = e.diceSide || 0; base.el = id === 1134 ? 100 : 98
+    target.buffs.push(base); journal(fight, `  ${nameOf(target)} : ${base.per} ${base.on === 'ap' ? 'PA' : 'PM'} utilisés font perdre ${base.dmg} PV`)
+    return triggered(base.per, base.dmg, 0)
+  }
+  if (id === 1163) { // dommages subis x% (Bouclier Féca, Bond…) : actif tant que l'effet dure
+    base.kind = 'mult'; base.value = e.diceNum || 100
+    target.buffs.push(base)
+    journal(fight, `  ${nameOf(target)} : dommages subis ×${base.value} %`)
+    return triggered(base.value, 0, 0)
+  }
+  if (trig === 'I') {
+    // vols de caractéristique : malus sur la cible + bonus sur le lanceur
+    if (STEAL[id]) {
+      const [debuff, buff] = STEAL[id]
+      addBuff(fight, caster, target, { ...e, effectId: debuff }, spellId)
+      if (target !== caster) addBuff(fight, caster, caster, { ...e, effectId: buff, targetMask: 'C' }, spellId)
+      return
+    }
+    // bouclier en % du niveau du lanceur -> bouclier classique (1040)
+    if (id === 2849) { id = 1040; base.effectId = 1040; base.value = Math.floor(levelOf(caster) * roll(e) / 100) }
+    if (id === 1039) { id = 1040; base.effectId = 1040; base.value = Math.floor(target.maxLife * roll(e) / 100) } // bouclier en % des PV
+    if (id === 1078 || id === 1033) { base.value = Math.floor(target.maxLife * roll(e) / 100); id = id === 1078 ? 125 : 153; base.effectId = id } // % vitalité
+    if (id === 2812) { // % dommages aux sorts
+      base.kind = 'stat'; base.stat = 'spellPct'; base.delta = roll(e)
+      target.buffs.push(base); applyStat(target, 'spellPct', base.delta, 1)
+      journal(fight, `  ${nameOf(target)} : +${base.delta} % dommages aux sorts (${turns} tour${turns > 1 ? 's' : ''})`)
+      return boost(id, id, base.delta)
+    }
+    if (EXTRA_STAT[id]) { // stats propres au labo (érosion, poussée, % mêlée/distance/armes, retrait PA/PM…)
+      const [stat, sign, label] = EXTRA_STAT[id]
+      base.kind = 'stat'; base.stat = stat; base.delta = sign * roll(e)
+      target.buffs.push(base); applyStat(target, stat, base.delta, 1)
+      journal(fight, `  ${nameOf(target)} : ${base.delta > 0 ? '+' : '−'}${Math.abs(base.delta)} ${label} (${turns >= 999 ? 'permanent' : turns + ' tour' + (turns > 1 ? 's' : '')})`)
+      return boost(id, id, Math.abs(base.delta))
+    }
+    if (id === 1079) { id = 168; base.effectId = 168 } // −PA à durée
+    if (id === 1048) { base.value = Math.floor(target.maxLife * roll(e) / 100); id = 153; base.effectId = 153 } // −% PV à durée
+    if (id === 1159) { base.kind = 'healMult'; base.value = e.diceNum || 100; target.buffs.push(base); journal(fight, `  ${nameOf(target)} : soins reçus ×${base.value} %`); return triggered(base.value, 0, 0) }
+    if (id === 281 || id === 2985 || id === 289) { // modifie un sort : +PO, +coût en PA, sans ligne de vue
+      base.kind = 'spellMod'; base.spell = e.diceNum; base.mod = id === 281 ? 'range' : id === 2985 ? 'ap' : 'nolos'; base.value = e.value || 1
+      target.buffs.push(base)
+      const nm = DATA && DATA.spells[e.diceNum] ? DATA.spells[e.diceNum].nameId : 'un sort'
+      journal(fight, `  ${nameOf(target)} : ${nm} ${id === 281 ? '+' + base.value + ' PO' : id === 2985 ? '+' + base.value + ' PA de coût' : 'sans ligne de vue'}`)
+      return triggered(e.diceNum, 0, base.value)
+    }
+    if (id === 782) { base.kind = 'maximize'; target.buffs.push(base); journal(fight, `  ${nameOf(target)} : effets maximisés`); return triggered(0, 0, 0) }
+    if (id === 293) { // augmente les dégâts de base d'un sort
+      base.kind = 'spellBoost'; base.spell = e.diceNum; base.value = e.value || roll(e)
+      target.buffs.push(base)
+      const nm = DATA && DATA.spells[e.diceNum] ? DATA.spells[e.diceNum].nameId : 'un sort'
+      journal(fight, `  ${nameOf(target)} : +${base.value} dégâts de base à ${nm}`)
+      return triggered(e.diceNum, 0, base.value)
+    }
+    if (id === 1080) { id = 169; base.effectId = 169 } // -PM esquivable -> -PM
+    const st = STAT[id] || ({ 179: ['healBonus', 0] })[id]
+    if (!st) return note(id, 'à durée pas encore géré')
+    const [stat, isBoost] = st
+    const v = base.value ?? roll(e)
+    if (!v) return
+    // retrait de PA/PM à durée : limité à ce qu'il reste
+    base.stat = stat; base.delta = isBoost ? v : -v; base.kind = 'stat'
+    if (!isBoost && ['actionPoints', 'movementPoints', 'range'].includes(stat)) chRemoval(fight, caster, target, stat === 'actionPoints' ? 'ap' : stat === 'movementPoints' ? 'mp' : 'range')
+    target.buffs.push(base)
+    applyStat(target, stat, base.delta, 1)
+    journal(fight, `  ${nameOf(target)} : ${base.delta > 0 ? '+' : '−'}${Math.abs(base.delta)} ${STAT_LABEL[stat] || stat} (${turns >= 999 ? 'permanent' : turns + ' tour' + (turns > 1 ? 's' : '')})`)
+    boost(id, id, v)
+    return
+  }
+  // effets déclenchés
+  if (ELEMENT[id] && /TB|TE/.test(trig)) { // poison : à chaque début (ou fin) de tour de la cible
+    base.kind = 'poison'; base.at = /TB/.test(trig) ? 'start' : 'end'
+    target.buffs.push(base)
+    return triggered(e.diceNum || 0, e.diceSide || 0, e.value || 0)
+  }
+  if (id === 265 && /D/.test(trig)) { // armure : dommages réduits (Féca) — DM : mêlée, DR : distance
+    base.kind = 'armor'; base.only = trig === 'DM' ? 'melee' : trig === 'DR' ? 'range' : null; base.value = Math.floor(roll(e) * (100 + 5 * levelOf(caster)) / 100)
+    target.buffs.push(base)
+    return triggered(base.value, 0, base.value) // le client affiche param1
+  }
+  // autre effet déclenché (début/fin de tour, dommages subis) : rejoué tel quel au déclenchement
+  if (/TB|TE|D|E[Oo]\d+/.test(trig)) {
+    base.kind = 'trigger'; base.trig = trig
+    target.buffs.push(base)
+    return triggered(e.diceNum || 0, e.diceSide || 0, e.value || 0)
+  }
+  note(id, `déclenché (${trig}) pas encore géré`)
+}
+
+// effets de stats propres au labo : effectId -> [stat, signe, libellé]
+const EXTRA_STAT = { 1027: ['spellPct', 1, '% dommages combo'], 776: ['erosion', 1, '% érosion'], 417: ['pushResist', -1, 'résistance aux poussées'], 414: ['pushDamage', 1, 'dommages de poussée'],
+  2800: ['meleePct', 1, '% dommages en mêlée'], 2804: ['rangePct', 1, '% dommages à distance'], 2808: ['weaponPct', 1, '% dommages d\'armes'],
+  2803: ['meleeResist', 1, '% résistance mêlée'], 1172: ['finalMalus', 1, '% dommages finaux réduits'],
+  410: ['apAttack', 1, 'retrait PA'], 411: ['apAttack', -1, 'retrait PA'], 412: ['mpAttack', 1, 'retrait PM'] }
+
+// ------------------------------------------------------------------ états
+// 6 Enraciné, 7 Pesanteur, 97 Indéplaçable, 157 Inébranlable : ne peuvent être ni poussés ni attirés
+const UNMOVABLE = [6, 7, 97, 157]
+const hasState = (f, st) => !!(f.buffs || []).some(b => b.kind === 'state' && b.state === Number(st))
+function addState(fight, caster, target, e, spellId) {
+  const st = Number(e.value) || Number(e.diceSide) || Number(e.diceNum)
+  if (!st) return
+  target.buffs = target.buffs || []
+  const turns = e.duration > 0 ? e.duration : e.duration < 0 ? 999 : 1
+  const b = { uid: nextBuffUid++, sourceId: caster.id, targetId: target.id, turns, spellId, effectId: 950, kind: 'state', state: st, e }
+  b.msg = { actionId: 950, sourceId: caster.id,
+    effect: G.T('FightTemporaryBoostStateEffect', { uid: b.uid, targetId: target.id, turnDuration: turns, dispelable: 1, spellId,
+      effectId: 950, parentBoostUid: 0, delta: 1, stateId: st }) }
+  target.buffs.push(b)
+  // état lié à un sort (diceNum) : le sort s'applique tant que l'état dure (combos de bombes, poisons…)
+  const linked = Number(e.diceNum) && Number(e.diceNum) !== st && DATA && DATA.spells[e.diceNum] ? Number(e.diceNum) : 0
+  if (linked) { b.linkedSpell = linked; castSub(fight, target, target.cell, linked, e.diceSide || 1) }
+  fireTriggers(fight, target, new RegExp(`EO${st}(?!\\d)`)) // déclencheurs « quand l'état est obtenu »
+  const name = DATA && DATA.states[st] ? String(DATA.states[st].nameId).replace(/<[^>]+>/g, '') : `état ${st}`
+  journal(fight, `  ${nameOf(target)} : état ${name} (${turns >= 999 ? 'permanent' : turns + ' tour' + (turns > 1 ? 's' : '')})`)
+  fight.session.send('GameActionFightDispellableEffectMessage', b.msg)
+}
+function removeState(fight, caster, target, st) {
+  for (const b of (target.buffs || []).filter(b => b.kind === 'state' && b.state === Number(st))) {
+    target.buffs = target.buffs.filter(x => x !== b)
+    if (b.linkedSpell) for (const x of (target.buffs || []).filter(x => x.spellId === b.linkedSpell)) removeBuff(target, x, fight)
+    fireTriggers(fight, target, new RegExp(`Eo${st}(?!\\d)`)) // « quand l'état est perdu »
+    fight.session.send('GameActionFightDispellEffectMessage', { actionId: 951, sourceId: caster.id, targetId: target.id, boostUID: b.uid, boostEffectId: b.uid })
+  }
+}
+
+// ------------------------------------------------------------------ sorts lancés par des effets (792, 1160…) et déclencheurs
+const CAST_EFFECTS = new Set([792, 1017, 1018, 1019, 1160, 2160, 2792, 2794])
+function castSub(fight, caster, cell, spellId, grade) {
+  if ((fight._depth || 0) > 14 || !DATA) return
+  const sp = DATA.spells[spellId]
+  const lvl = sp && DATA.levels[sp.spellLevels[Math.max(0, Math.min(sp.spellLevels.length, grade) - 1)]]
+  if (!lvl) return note(spellId, 'sort lancé par un effet introuvable')
+  fight._depth = (fight._depth || 0) + 1
+  try {
+    const uids = effectUids(lvl.id, false)
+    const pre = lvl.effects.map(e => targetsFor(fight, caster, zoneCells(fight, caster, cell, e.rawZone), e.targetMask))
+    lvl.effects.forEach((e, i) => applyEffect(fight, caster, cell, { ...e, _uid: uids[i], _grade: grade, _targets: pre[i] }, false, spellId))
+  } finally { fight._depth-- }
+}
+function fireTriggers(fight, f, re, source) {
+  if (!f.alive || (fight._depth || 0) > 4) return
+  for (const b of [...(f.buffs || [])].filter(b => b.kind === 'trigger' && re.test(b.trig))) {
+    const src = byId(fight, b.sourceId) || f
+    fight._depth = (fight._depth || 0) + 1
+    try {
+      fight.session.send('GameActionFightTriggerEffectMessage', { actionId: b.effectId, sourceId: src.id, targetId: f.id, effectId: b.effectId })
+      applyEffect(fight, src, f.cell, { ...b.e, triggers: 'I' }, false, b.spellId)
+    } finally { fight._depth-- }
+    if (!f.alive) break
+  }
+}
+
+function removeBuff(f, b, fight) {
+  f.buffs = f.buffs.filter(x => x !== b)
+  if (b.kind === 'stat') applyStat(f, b.stat, b.delta, -1)
+  if (b.kind === 'state' && b.linkedSpell) for (const x of (f.buffs || []).filter(x => x.spellId === b.linkedSpell)) removeBuff(f, x, fight)
+  if (b.kind === 'invisible' && fight && !f.buffs.some(x => x.kind === 'invisible')) {
+    fight.session.send('GameActionFightInvisibilityMessage', { actionId: 150, sourceId: f.id, targetId: f.id, state: 3 })
+    journal(fight, `  ${nameOf(f)} redevient visible`)
+  }
+}
+
+// au début du tour de `who` : les buffs qu'il a lancés perdent un tour (ou ceux de lanceurs morts, sur lui)
+function tickBuffs(fight, who) {
+  for (const f of fight.fighters) for (const b of [...(f.buffs || [])]) {
+    const src = byId(fight, b.sourceId)
+    if (b.sourceId === who.id || ((!src || !src.alive) && f === who)) {
+      b.turns--
+      if (b.turns <= 0) removeBuff(f, b, fight)
+    }
+  }
+}
+
+const triggerTurnStart = (fight, f) => { triggerPoisons(fight, f, 'start'); fireTriggers(fight, f, /TB/) }
+function triggerPoisons(fight, f, at) {
+  for (const b of [...(f.buffs || [])].filter(b => b.kind === 'poison' && b.at === at)) {
+    if (!f.alive) break
+    const src = byId(fight, b.sourceId) || f
+    journal(fight, `  ${nameOf(f)} subit un poison de ${nameOf(src)}`)
+    sequence(fight.session, src.id, 1, 0, () => {
+      fight.session.send('GameActionFightTriggerEffectMessage', { actionId: b.effectId, sourceId: src.id, targetId: f.id, effectId: b.effectId })
+      loseLife(fight, src, f, computeDamage(src, f, b.e, false), b.effectId)
+    })
+  }
+}
+
+function armorReduce(fight, source, target, amount) {
+  const melee = G.dist(source.cell, target.cell) <= 1
+  for (const b of (target.buffs || []).filter(b => b.kind === 'armor' && (!b.only || (b.only === 'melee') === melee))) {
+    if (amount <= 0) break
+    const r = Math.min(amount, b.value)
+    amount -= r
+    fight.session.send('GameActionFightReduceDamagesMessage', { actionId: 105, sourceId: b.sourceId, targetId: target.id, amount: r })
+  }
+  return amount
+}
+
+// =================================================================== DONNÉES COMMUNES
+let DATA = null
+async function loadData() {
+  if (DATA) return DATA
+  const [monsters, spells, levels, spellEffects, states, bombs] = await Promise.all(['Monsters', 'Spells', 'SpellLevels', 'SpellEffects', 'SpellStates', 'SpellBombs']
+    .map(c => G.getClass(c).catch(e => { G.log(`données ${c} indisponibles : ${e.message}`); return {} })))
+  // SpellEffects : identifiants des effets par niveau de sort (dans l'ordre), utilisés par le client pour dessiner les glyphes
+  const byLevel = {}
+  for (const se of Object.values(spellEffects || {})) {
+    const k = `${se.spellLevelId}:${se.criticalHit ? 1 : 0}`
+    ;(byLevel[k] = byLevel[k] || []).push(se.id)
+  }
+  for (const k in byLevel) byLevel[k].sort((a, b) => a - b)
+  DATA = { monsters, spells, levels, byLevel, spellEffects: spellEffects || {}, states: states || {}, bombs: bombs || {} }
+  return DATA
+}
+const effectUids = (levelId, crit) => (DATA && DATA.byLevel[`${levelId}:${crit ? 1 : 0}`]) || []
+
+// =================================================================== INVOCATIONS
+const SUMMON_EFFECTS = new Set([181, 1011, 1008, 180])
+const MAX_SUMMONS_MONSTER = 4
+
+function summon(fight, caster, cell, e) {
+  if (!DATA || occupied(fight, cell) || !fightWalkable(fight.map, cell)) return
+  const data = DATA.monsters[e.diceNum]
+  if (!data) return note(e.effectId, `invocation ${e.diceNum} inconnue`)
+  const mine = fight.fighters.filter(f => f.alive && f.summoner === caster.id && !(f.monster && DATA.bombs && DATA.bombs[f.monster.id])).length
+  const isBomb = !!(DATA.bombs && DATA.bombs[e.diceNum])
+  const mineBombs = fight.fighters.filter(f => f.alive && f.summoner === caster.id && f.monster && DATA.bombs && DATA.bombs[f.monster.id]).length
+  if (isBomb && mineBombs >= 3) return caster.isPlayer && G.info(fight.session, 'Tu ne peux pas poser plus de 3 bombes.')
+  const limit = isBomb ? 99 : caster.isPlayer ? 1 + Math.max(0, (caster.carac.summons || 0)) : MAX_SUMMONS_MONSTER
+  if (mine >= limit) return caster.isPlayer && G.info(fight.session, "Tu ne peux pas invoquer plus de créatures.")
+  const g = data.grades[Math.max(0, Math.min(data.grades.length, e.diceSide || 1) - 1)] || {}
+  const lvl = levelOf(caster)
+  const boost = 1 + lvl / 100 // les invocations profitent du niveau de l'invocateur
+  fight.summonCount = (fight.summonCount || 0) + 1
+  const life = Math.max(1, Math.floor((g.lifePoints || 10) * boost))
+  const f = { id: -(fight.id * 100 + 50 + fight.summonCount), team: caster.team, isPlayer: false, summoner: caster.id,
+    look: G.parseLook(data.look), cell, dir: caster.dir, alive: true,
+    life, maxLife: life, ap: g.actionPoints || 0, maxAp: g.actionPoints || 0, mp: g.movementPoints || 0, maxMp: g.movementPoints || 0,
+    initiative: 0, dodgeAp: g.paDodge, dodgeMp: g.pmDodge,
+    res: { neutral: g.neutralResistance || 0, earth: g.earthResistance || 0, water: g.waterResistance || 0, air: g.airResistance || 0, fire: g.fireResistance || 0 },
+    fixedRes: { neutral: 0, earth: 0, water: 0, air: 0, fire: 0 },
+    carac: { strength: Math.floor((g.strength || 0) * boost), intelligence: Math.floor((g.intelligence || 0) * boost), chance: Math.floor((g.chance || 0) * boost),
+      agility: Math.floor((g.agility || 0) * boost), wisdom: Math.floor((g.wisdom || 0) * boost), power: 0, damages: 0, heal: 0, crit: 0, range: 0 },
+    monster: { id: data.id, grade: g.grade || 1, level: g.level || 1, xp: 0, name: data.nameId,
+      staticInfos: { _type: 'MonsterStaticInfos', mainCreatureLightInfos: { _type: 'MonsterInGroupLightInformations', creatureGenericId: data.id, grade: g.grade || 1 } },
+      spells: data.spells || [] } }
+  fight.fighters.push(f)
+  // joue juste après son invocateur
+  const at = fight.timeline.indexOf(caster)
+  fight.timeline.splice(at + 1, 0, f)
+  if (fight.turn > at) fight.turn++
+  const s = fight.session
+  s.send('GameActionFightSummonMessage', { actionId: e.effectId, sourceId: caster.id, summon: fighterInfos(f) })
+  s.send('GameFightTurnListMessage', { ids: fight.timeline.map(x => x.id), deadsIds: fight.timeline.filter(x => !x.alive).map(x => x.id) })
+}
+
+// =================================================================== GLYPHES ET PIÈGES
+let nextMarkId = 1
+function addMark(fight, caster, cell, e, castSpellId) {
+  const spell = DATA && DATA.spells[e.diceNum]
+  if (!spell) return note(e.effectId, `glyphe/piège : sort ${e.diceNum} inconnu`)
+  const se = DATA.spellEffects[e._uid]
+  const raw = (se && se.rawZone) || e.rawZone
+  const trap = e.effectId === 400
+  const m = { id: nextMarkId++, author: caster.id, team: caster.team, spellId: e.diceNum, grade: e.diceSide || 1, castSpellId,
+    trap, mask: String(e.targetMask || 'A'), center: cell, cells: zoneCells(fight, caster, cell, raw), turns: trap ? 999 : (e.duration > 0 ? e.duration : 1) }
+  fight.marks = fight.marks || []
+  fight.marks.push(m)
+  const size = parseInt(String(raw).slice(1), 10) || 0
+  if (!se) note(e.effectId, 'glyphe sans identifiant d\'affichage (invisible)')
+  else fight.session.send('GameActionFightMarkCellsMessage', { actionId: e.effectId, sourceId: caster.id,
+    mark: m.msg = G.T('GameActionMark', { markAuthorId: caster.id, markTeamId: caster.team, markSpellId: castSpellId, markSpellLevel: e._grade || 1,
+      markId: m.id, markType: trap ? 2 : 1, markimpactCell: cell, targetedCell: cell, active: true, effectId: e._uid,
+      cells: [G.T('GameActionMarkedCell', { cellId: cell, zoneSize: size, cellColor: e.value || 0, cellsType: 0 })] }) })
+}
+
+function removeMark(fight, m) {
+  fight.marks = (fight.marks || []).filter(x => x !== m)
+  fight.session.send('GameActionFightUnmarkCellsMessage', { actionId: 310, sourceId: m.author, markId: m.id })
+}
+
+// le masque de l'effet de pose dit qui le glyphe/piège concerne (A : ennemis, a : alliés)
+const concerns = (m, f) => { const k = m.mask.split(','); return f.team === m.team ? k.includes('a') : k.includes('A') }
+const trapOn = (fight, cell, f) => (fight.marks || []).find(m => (m.trap || m.wall) && m.cells.includes(cell) && concerns(m, f))
+
+function fireMark(fight, m, f) {
+  const author = byId(fight, m.author)
+  if (!author) return
+  const sp = DATA.spells[m.spellId]
+  const lvl = sp && DATA.levels[sp.spellLevels[Math.max(0, Math.min(sp.spellLevels.length, m.grade) - 1)]]
+  if (!lvl) return
+  const s = fight.session
+  sequence(s, author.id, 1, 0, () => {
+    s.send('GameActionFightTriggerGlyphTrapMessage', { actionId: m.trap ? 306 : 307, sourceId: author.id, markId: m.id,
+      triggeringCharacterId: f.id, triggeredSpellId: m.spellId })
+    const uids = effectUids(lvl.id, false)
+    lvl.effects.forEach((e, i) => applyEffect(fight, author, m.trap ? m.center : f.cell, { ...e, _uid: uids[i], _grade: m.grade }, false, m.spellId))
+  })
+}
+
+function triggerTrap(fight, f, m) {
+  if (!m) return
+  if (!m.wall) removeMark(fight, m) // un mur reste en place
+  fireMark(fight, m, f)
+}
+
+// glyphes : au début du tour de chaque combattant qui s'y trouve ; durée décomptée au tour de leur auteur
+function glyphsAtTurnStart(fight, f) {
+  for (const m of [...(fight.marks || [])]) {
+    if (m.author === f.id && !m.trap && --m.turns <= 0) { removeMark(fight, m); continue }
+  }
+  for (const m of [...(fight.marks || [])].filter(m => !m.trap && m.cells.includes(f.cell) && concerns(m, f))) {
+    if (!f.alive) break
+    fireMark(fight, m, f)
+  }
+}
+
+// =================================================================== MÉCANIQUES DE BOSS
+// Les boss de Frigost 3 commencent invulnérables (état 56) ; chacun a sa façon de perdre l'invulnérabilité.
+// La vulnérabilité dure jusqu'au début du prochain tour du joueur qui l'a déclenchée.
+// D'après les guides Dofus Touch (dofustouchatlas.com) ; les « Répliques » suivent les mêmes règles.
+const BOSSES = {
+  klime: [3384, 4835], frizz: [3391, 4751], nileza: [3397, 4837], sylargh: [3409], harebourg: [3416],
+}
+const bossKind = f => f && f.monster && Object.keys(BOSSES).find(k => BOSSES[k].includes(f.monster.id))
+const controllerOf = (fight, f) => (f.summoner && byId(fight, f.summoner)) || f
+function setInvulnerable(fight, f) {
+  if (!f.alive || hasState(f, 56)) return
+  addState(fight, f, f, { value: 56, duration: -1 }, 0)
+  const b = (f.buffs || []).find(b => b.kind === 'state' && b.state === 56)
+  if (b) b.boss = true
+}
+function makeVulnerable(fight, f, by, why) {
+  if (!f.alive || !hasState(f, 56)) return false
+  removeState(fight, f, f, 56)
+  f.vulnUntil = controllerOf(fight, by).id
+  journal(fight, `  ★ ${nameOf(f)} devient vulnérable (${why}) jusqu'au prochain tour de ${nameOf(controllerOf(fight, by))}`)
+  return true
+}
+function bossStart(fight) {
+  const kinds = new Set(fight.fighters.map(bossKind).filter(Boolean))
+  for (const f of fight.fighters.filter(f => f.alive && f.monster)) {
+    const k = bossKind(f)
+    // Missiz Frizz : tous les monstres de la salle sont invulnérables
+    if (k || (kinds.has('frizz') && !f.summoner)) setInvulnerable(fight, f)
+    if (k === 'harebourg') addState(fight, f, f, { value: 97, duration: -1 }, 0)
+  }
+  if (kinds.size) journal(fight, `Mécaniques de boss actives : ${[...kinds].join(', ')}`)
+}
+function bossTurnStart(fight, f) {
+  hareTurnStart(fight, f)
+  for (const x of fight.fighters.filter(x => x.vulnUntil === f.id)) {
+    x.vulnUntil = null
+    if (x.alive) { setInvulnerable(fight, x); journal(fight, `  ★ ${nameOf(x)} redevient invulnérable`) }
+  }
+  // Sylargh : ramène à chaque tour un monstre mort de son équipe, en invocation
+  if (bossKind(f) === 'sylargh') {
+    const dead = [...(fight.deaths || [])].reverse().map(id => byId(fight, id)).find(x => x && !x.alive && x.team === f.team && !x.summoner && x !== f)
+    if (dead) {
+      let cell = !occupied(fight, dead.cell) && fightWalkable(fight.map, dead.cell) ? dead.cell : -1
+      if (cell < 0) { const p = P(f.cell); for (const [dx, dy] of MOVE_DIRS) { const c = cellAt(p.x + dx, p.y + dy); if (c >= 0 && !occupied(fight, c) && fightWalkable(fight.map, c)) { cell = c; break } } }
+      if (cell >= 0) {
+        sequence(fight.session, f.id, 1, 0, () => revive(fight, f, cell, 100))
+        if (dead.alive) dead.revivedBy = f.id
+      }
+    }
+  }
+}
+// Klime : un allié poussé contre lui. Nileza : elle subit des dommages de poussée. Missiz Frizz : l'onde secondaire.
+function bossOnPush(fight, source, target, hit, left, sx, sy) {
+  if (left > 0 && hit && bossKind(hit) === 'klime' && target.team !== hit.team) makeVulnerable(fight, hit, source, `${nameOf(target)} poussé contre lui`)
+  if (left > 0 && bossKind(target) === 'nileza') makeVulnerable(fight, target, source, 'dommages de poussée')
+  if (fight.fighters.some(f => f.alive && bossKind(f) === 'frizz')) {
+    // l'onde part de la case d'arrivée de l'entité poussée, dans le sens de la poussée, sur 6 cases
+    let p = P(target.cell)
+    for (let i = 0; i < 6; i++) {
+      const c = cellAt(p.x + sx, p.y + sy)
+      if (c < 0) break
+      const o = fight.fighters.find(f => f.alive && f.cell === c)
+      if (o) { if (o.team !== controllerOf(fight, source).team) makeVulnerable(fight, o, source, 'onde de poussée'); break }
+      p = P(c)
+    }
+  }
+}
+// Harebourg : frappé un tour pair, il échange sa place avec l'attaquant et devient vulnérable
+// Comte Harebourg (données du jeu : sorts passifs Confusion, Mi-temps / Alternance, Gousset, Fuseau, Dérèglement)
+// - chaque coup reçu d'un ennemi déclenche une rotation de 180° (π) :
+//   tour impair (Fuseau) : l'attaquant est téléporté symétriquement par rapport au Comte ;
+//   tour pair (Gousset) : le Comte est téléporté symétriquement par rapport à l'attaquant.
+// - si la case d'arrivée est occupée, les deux entités échangent leur place (téléfrag) :
+//   Gousset : le Comte perd son invulnérabilité, +100 dommages pour lui et l'autre entité ; si c'est une invocation alliée,
+//   les alliés à 3 cases ou moins de la case de départ du Comte meurent. Fuseau : les deux entités prennent 81-100 Feu.
+// - rotation impossible (hors carte, obstacle) : toute l'équipe meurt.
+// - au début du tour de chaque ennemi : confusion horaire (π/2, π ou π/4, une chance sur trois) : ses sorts visent la case tournée.
+const symCell = (center, pos) => { const c = P(center), p = P(pos); return cellAt(2 * c.x - p.x, 2 * c.y - p.y) }
+function rotateCell(origin, cell, eighths) {
+  const o = P(origin), p = P(cell), a = -eighths * Math.PI / 4 // sens horaire
+  const dx = p.x - o.x, dy = p.y - o.y
+  return cellAt(o.x + Math.round(dx * Math.cos(a) - dy * Math.sin(a)), o.y + Math.round(dx * Math.sin(a) + dy * Math.cos(a)))
+}
+function confusedFail(fight, p, spellId) {
+  const sp = DATA.spells[spellId], lvl = sp && DATA.levels[sp.spellLevels[Math.max(0, Math.min(sp.spellLevels.length, (p.spells || {})[spellId] || 1) - 1)]]
+  const cost = spellId === 0 ? (p.weapon && p.weapon.ap) || 4 : (lvl && lvl.apCost) || 0
+  if (p.ap >= cost) { p.ap -= cost; fight.session.send('GameActionFightPointsVariationMessage', { actionId: 102, sourceId: p.id, targetId: p.id, delta: -cost }) }
+  fight.session.send('GameActionFightNoSpellCastMessage', { spellLevelId: lvl ? lvl.id : 0 })
+  journal(fight, `${nameOf(p)} est confus : la case tournée est hors d'atteinte, échec critique (−${cost} PA)`)
+  refreshAlly(fight, p).catch(() => {})
+}
+function wipeTeam(fight, team, by, why) {
+  journal(fight, `  ★ ${why} : toute l'équipe meurt`)
+  for (const f of fight.fighters.filter(f => f.alive && f.team === team)) kill(fight, by, f)
+  checkEnd(fight)
+}
+function hareMove(fight, count, mover, center, kind) {
+  const s = fight.session
+  const start = mover.cell, to = symCell(center.cell, start)
+  if (to < 0 || !fightWalkable(fight.map, to)) return wipeTeam(fight, count.team === mover.team ? center.team : mover.team, count, `${kind} : rotation impossible`)
+  const other = fight.fighters.find(f => f.alive && f.cell === to && f !== mover)
+  if (!other) {
+    s.send('GameActionFightTeleportOnSameMapMessage', { actionId: 1105, sourceId: count.id, targetId: mover.id, cellId: to })
+    mover.prevCell = start; mover.cell = to
+    journal(fight, `  ${kind} : ${nameOf(mover)} tourne de π autour de ${nameOf(center)} (case ${start} → ${to})`)
+    return null
+  }
+  s.send('GameActionFightExchangePositionsMessage', { actionId: 1105, sourceId: mover.id, targetId: other.id, casterCellId: to, targetCellId: start })
+  mover.prevCell = start; other.prevCell = to; mover.cell = to; other.cell = start
+  journal(fight, `  ${kind} : ${nameOf(mover)} tourne de π et échange sa place avec ${nameOf(other)} (téléfrag)`)
+  return other
+}
+function bossOnHit(fight, source, target) {
+  if (bossKind(target) !== 'harebourg' || source.team === target.team || fight._hare || !source.alive) return
+  fight._hare = true
+  try {
+    if (fight.round % 2 === 0) { // Gousset : le Comte tourne autour de l'attaquant
+      const from = target.cell
+      const other = hareMove(fight, target, target, source, 'Gousset')
+      if (other) {
+        makeVulnerable(fight, target, source, 'téléfrag un tour pair')
+        for (const f of [target, other]) addBuff(fight, target, f, { effectId: 112, diceNum: 100, diceSide: 0, value: 0, duration: 1, targetMask: 'a,A' }, 3657)
+        if (other.summoner && other.team !== target.team) {
+          journal(fight, `  ${nameOf(other)} est une invocation : Heure locale`)
+          for (const f of fight.fighters.filter(f => f.alive && f.team === other.team && G.dist(f.cell, from) <= 3)) kill(fight, target, f)
+        }
+      }
+    } else { // Fuseau : l'attaquant tourne autour du Comte
+      if (UNMOVABLE.some(st => hasState(source, st))) return
+      const other = hareMove(fight, target, source, target, 'Fuseau')
+      if (other) for (const f of [source, other]) if (f.alive) loseLife(fight, target, f, 81 + Math.floor(Math.random() * 20), 99)
+    }
+  } finally { fight._hare = false }
+}
+// Rapprochement : le Comte vraiment blessé attire tout ce qui est aligné avec lui
+function hareRapprochement(fight) {
+  const c = fight._pullAfter
+  fight._pullAfter = null
+  if (!c || !c.alive) return
+  const p = P(c.cell)
+  for (const f of fight.fighters.filter(f => f.alive && f !== c && (P(f.cell).x === p.x || P(f.cell).y === p.y)).sort((a, b) => G.dist(a.cell, c.cell) - G.dist(b.cell, c.cell)))
+    pushTarget(fight, c, f, 63, true)
+}
+function hareTurnStart(fight, f) {
+  const count = fight.fighters.find(x => x.alive && bossKind(x) === 'harebourg')
+  if (!count) return
+  if (f === count) journal(fight, `  ${nameOf(count)} : ${fight.round % 2 === 0 ? 'tour pair — frappé, c\'est lui qui tourne autour de l\'attaquant (Gousset)' : 'tour impair — frappé, c\'est l\'attaquant qui tourne autour de lui (Fuseau)'}`)
+  if (f.team === count.team) return
+  // Dérèglement : confusion horaire pour le tour
+  f.buffs = (f.buffs || []).filter(b => b.kind !== 'confusion')
+  const pick = [{ e: 771, n: 1, eighths: 2, txt: 'π/2' }, { e: 771, n: 2, eighths: 4, txt: 'π' }, { e: 772, n: 1, eighths: 1, txt: 'π/4' }][Math.floor(Math.random() * 3)]
+  const b = { uid: nextBuffUid++, sourceId: count.id, targetId: f.id, turns: 1, spellId: 4337, effectId: pick.e, kind: 'confusion', eighths: pick.eighths, e: { effectId: pick.e, diceNum: pick.n, duration: 1 } }
+  f.buffs.push(b)
+  fight.session.send('GameActionFightDispellableEffectMessage', b.msg = { actionId: pick.e, sourceId: count.id,
+    effect: G.T('FightTemporaryBoostEffect', { uid: b.uid, targetId: f.id, turnDuration: 1, dispelable: 1, spellId: 4337, effectId: pick.e, parentBoostUid: 0, delta: pick.n }) })
+  journal(fight, `  ${nameOf(f)} : confusion horaire ${pick.txt} (ses sorts visent la case tournée de ${pick.txt} autour de lui)`)
+}
+// Sylargh : tuer une de ses résurrections à 5 à 10 cases de lui
+function bossOnKill(fight, source, target) {
+  const syl = target.revivedBy && byId(fight, target.revivedBy)
+  if (!syl || !syl.alive || bossKind(syl) !== 'sylargh' || source.team === syl.team) return
+  const d = G.dist(syl.cell, target.cell)
+  if (d >= 5 && d <= 10) makeVulnerable(fight, syl, source, `résurrection tuée à ${d} cases`)
+}
+
+// ------------------------------------------------------------------ prise de contrôle (2027)
+// L'invocation ciblée devient jouable par l'utilisateur (barre de sorts de l'invocation à son tour)
+function makeControllable(fight, caster, t) {
+  if (t.controllable || t.isPlayer || !t.monster || t.team !== playerOf(fight).team) return
+  const grades = {}
+  for (const id of t.monster.spells || []) {
+    const sp = DATA.spells[id]
+    if (sp && sp.spellLevels.length) grades[id] = Math.min(t.monster.grade || 1, sp.spellLevels.length)
+  }
+  t.controllable = true
+  t.spells = grades
+  journal(fight, `  ${nameOf(t)} est contrôlé par ${nameOf(caster)}`)
+  if (fight.timeline[fight.turn] === t) { slaveSwitch(fight, t).then(() => playTurn(fight, t)).catch(() => {}) }
+}
+
+// ------------------------------------------------------------------ murs de bombes (Roublard)
+// Deux bombes du même type et du même lanceur, alignées et séparées de 1 à 6 cases, forment un mur entre elles.
+// Le mur frappe qui commence son tour dedans ou y entre (le déplacement s'y arrête).
+const BOMB_WALLS = { 3112: 2825, 3113: 2829, 3114: 2833, 3688: 4353, 5087: 11611, 5089: 11609, 5091: 11629, 5093: 11629,
+  5311: 12803, 5329: 12803, 5331: 12815, 5333: 12815 }
+const WALL_COLORS = { 2825: 0xE0401E, 11609: 0xE0401E, 11611: 0xE0401E, 2829: 0x3CB43C, 12815: 0x3CB43C, 2833: 0x2D7DDC, 11629: 0x2D7DDC,
+  12803: 0x8C5A28, 4353: 0xF0C81E }
+// le client dessine une marque d'après la zone de son effet : il faut un effet à zone « cases listées » (Z, ;, D, V)
+let wallFxUid
+const wallEffect = () => wallFxUid !== undefined ? wallFxUid : (wallFxUid = Number(Object.keys(DATA.spellEffects || {})
+  .find(k => /^[Z;]/.test(DATA.spellEffects[k].rawZone || '') && DATA.spellEffects[k].visibleOnTerrain !== false)) || 0)
+function updateWalls(fight) {
+  if (!DATA) return
+  const want = new Map()
+  const bombs = fight.fighters.filter(f => f.alive && f.monster && BOMB_WALLS[f.monster.id] && !f.carriedBy)
+  for (const a of bombs) {
+    const pa = P(a.cell)
+    for (const [sx, sy] of [[1, 0], [0, 1]]) { // chaque paire n'est vue qu'une fois (vers +x ou +y)
+      const between = []
+      for (let i = 1; i <= 7; i++) {
+        const c = cellAt(pa.x + sx * i, pa.y + sy * i)
+        if (c < 0) break
+        const o = fight.fighters.find(f => f.alive && f.cell === c && f.monster && BOMB_WALLS[f.monster.id] && f.summoner === a.summoner)
+        if (o) {
+          if (o.monster.id === a.monster.id && between.length) want.set(`${a.id}:${o.id}`, { a, cells: between, spellId: BOMB_WALLS[a.monster.id] })
+          break // une autre bombe à soi coupe la ligne
+        }
+        between.push(c)
+      }
+    }
+  }
+  for (const m of [...(fight.marks || [])].filter(m => m.wall)) {
+    const w = want.get(m.key)
+    if (w && w.cells.join() === m.cells.join()) want.delete(m.key)
+    else removeMark(fight, m)
+  }
+  for (const [key, w] of want) {
+    const owner = byId(fight, w.a.summoner) || w.a
+    const m = { id: nextMarkId++, wall: true, key, author: owner.id, team: owner.team, spellId: w.spellId, grade: w.a.monster.grade || 1,
+      castSpellId: w.spellId, trap: false, mask: 'a,A', center: w.cells[0], cells: w.cells, turns: 9999 }
+    ;(fight.marks = fight.marks || []).push(m)
+    if (wallEffect()) fight.session.send('GameActionFightMarkCellsMessage', { actionId: 401, sourceId: owner.id,
+      mark: m.msg = G.T('GameActionMark', { markAuthorId: owner.id, markTeamId: owner.team, markSpellId: w.spellId, markSpellLevel: m.grade,
+        markId: m.id, markType: 3, markimpactCell: m.center, targetedCell: m.center, active: true, effectId: wallEffect(),
+        cells: w.cells.map(c => G.T('GameActionMarkedCell', { cellId: c, zoneSize: 0, cellColor: WALL_COLORS[w.spellId] || 0xE0401E, cellsType: 0 })) }) })
+    journal(fight, `  mur ${DATA.spells[w.spellId] ? DATA.spells[w.spellId].nameId : ''} : ${w.cells.length} case${w.cells.length > 1 ? 's' : ''}`)
+  }
+}
+
+// Commande de test : invoque un monstre (id) à côté du joueur
+exports.debugSummon = async function (s, monsterId) {
+  await loadData()
+  const fight = s.fight
+  if (!fight || fight.phase !== 'fighting') return
+  const p = playerOf(fight)
+  const pp = P(p.cell)
+  for (const [dx, dy] of MOVE_DIRS) {
+    const c = cellAt(pp.x + dx, pp.y + dy)
+    if (c >= 0 && fightWalkable(fight.map, c) && !occupied(fight, c)) {
+      sequence(s, p.id, 1, 0, () => summon(fight, p, c, { effectId: 181, diceNum: monsterId, diceSide: 1 }))
+      return
+    }
+  }
+}
+
+// ------------------------------------------------------------------ journal du combat (affiché dans la page du labo)
+function journal(fight, text) {
+  if (!fight.log) return
+  fight.log.push({ r: fight.round, t: text })
+  if (fight.log.length > 400) fight.log.splice(0, fight.log.length - 400)
+}
+
+// ------------------------------------------------------------------ modification d'un combattant en plein combat (labo)
+exports.labEdit = async function (s, b) {
+  const fight = s.fight
+  if (!fight || fight.phase !== 'fighting') return 'Aucun combat en cours.'
+  const f = byId(fight, Number(b.id))
+  if (!f || !f.alive) return 'Combattant introuvable.'
+  const changes = []
+  if (b.dispel) {
+    for (const x of [...(f.buffs || [])]) removeBuff(f, x, fight)
+    s.send('GameActionFightDispellMessage', { actionId: 132, sourceId: f.id, targetId: f.id })
+    changes.push('effets retirés')
+  }
+  if (b.maxLife != null && Number(b.maxLife) > 0) { f.maxLife = Math.floor(Number(b.maxLife)); changes.push(`PV max ${f.maxLife}`) }
+  if (b.life != null) {
+    const v = Math.max(1, Math.min(f.maxLife, Math.floor(Number(b.life) || 1)))
+    const d = v - f.life
+    f.life = v
+    if (d < 0) s.send('GameActionFightLifePointsLostMessage', { actionId: 0, effectId: 0, sourceId: f.id, targetId: f.id, loss: -d, permanentDamages: 0, elementId: 0 })
+    if (d > 0) s.send('GameActionFightLifePointsGainMessage', { actionId: 0, effectId: 0, sourceId: f.id, targetId: f.id, delta: d })
+    if (d) changes.push(`${v} PV`)
+  }
+  for (const [k, lostId, winId] of [['ap', 101, 120], ['mp', 127, 78]]) {
+    if (b[k] == null) continue
+    const v = Math.max(0, Math.min(99, Math.floor(Number(b[k]) || 0)))
+    const d = v - f[k]
+    f[k] = v
+    if (d) { s.send('GameActionFightPointsVariationMessage', { actionId: d < 0 ? lostId : winId, sourceId: f.id, targetId: f.id, delta: d }); changes.push(`${v} ${k === 'ap' ? 'PA' : 'PM'}`) }
+  }
+  if (b.cell != null && Number(b.cell) !== f.cell) {
+    const c = Number(b.cell)
+    if (c < 0 || c >= 560 || !fightWalkable(fight.map, c) || occupied(fight, c, f)) return 'Case invalide ou occupée.'
+    s.send('GameActionFightTeleportOnSameMapMessage', { actionId: 4, sourceId: f.id, targetId: f.id, cellId: c })
+    f.cell = c
+    changes.push(`case ${c}`)
+  }
+  if (b.kill) { kill(fight, f, f); changes.push('tué') }
+  s.send('GameFightSynchronizeMessage', { fighters: fight.fighters.map(fighterInfos) })
+  // le personnage contrôlé : ses PA/PM/PV affichés
+  const p = playerOf(fight)
+  if (f === p) {
+    const stats = (await G.statsMessage(s.character)).stats
+    s.send('CharacterStatsListMessage', { stats: { ...stats, lifePoints: p.life, maxLifePoints: p.maxLife, effectiveMaxLifePoints: p.maxLife,
+      actionPointsCurrent: p.ap, movementPointsCurrent: p.mp } })
+  } else if (f.ally && fight.timeline[fight.turn] === f) await refreshAlly(fight, f)
+  journal(fight, `✎ ${nameOf(f)} modifié : ${changes.join(', ') || 'rien'}`)
+  checkEnd(fight)
+  if (fight.phase === 'fighting') snapshot(fight, `Tour ${fight.round} : ${nameOf(f)} modifié (${changes.join(', ')})`, 'manuel')
+  return null
+}
+exports.fighters = s => {
+  const fight = s.fight
+  if (!fight || fight.phase !== 'fighting') return []
+  const cur = fight.timeline[fight.turn]
+  return fight.timeline.filter(f => f.alive).map(f => ({ id: f.id, name: nameOf(f), team: f.team === TEAM_CHALLENGER ? 'allies' : 'enemies',
+    life: f.life, maxLife: f.maxLife, ap: f.ap, mp: f.mp, maxAp: f.maxAp, maxMp: f.maxMp, cell: f.cell, current: f === cur,
+    summon: !!f.summoner, states: (f.buffs || []).filter(b => b.kind === 'state').map(b => DATA && DATA.states[b.state] ? String(DATA.states[b.state].nameId).replace(/<[^>]+>/g, '') : b.state),
+    buffs: (f.buffs || []).length }))
+}
+
+
+// =================================================================== DÉFIS
+// Défis vérifiés par le labo (identifiants de Challenge.json). Échec dès qu'une règle est enfreinte, réussite à la victoire.
+const CHALLENGES = {
+  1: 'Zombie', 2: 'Statue', 3: 'Désigné volontaire', 4: 'Sursis', 5: 'Économe', 6: 'Versatile', 8: 'Nomade', 9: 'Barbare',
+  10: 'Cruel', 11: 'Mystique', 17: 'Intouchable', 18: 'Incurable', 19: 'Mains propres', 20: 'Elémentaire', 21: 'Circulez !',
+  22: 'Le temps qui court', 23: 'Perdu de vue', 25: 'Ordonné', 31: 'Focus', 33: 'Survivant', 36: 'Hardi', 37: 'Collant',
+  38: 'Blitzkrieg', 39: 'Anachorète', 40: 'Pusillanime', 41: 'Pétulant', 43: 'Abnégation', 44: 'Partage', 45: 'Duel',
+}
+exports.CHALLENGES = CHALLENGES
+const isTeam = f => f && f.team === TEAM_CHALLENGER && !f.summoner // personnages de l'équipe (invocations exclues)
+const isFoe = f => f && f.team === TEAM_DEFENDER
+const foesAlive = fight => fight.fighters.filter(x => isFoe(x) && x.alive && !x.summoner)
+
+function chStart(fight, ids) {
+  fight.ch = (ids || []).filter(id => CHALLENGES[id]).map(id => ({ id, ok: null }))
+  if (!fight.ch.length) return
+  const foes = foesAlive(fight)
+  for (const c of fight.ch) {
+    if (c.id === 3 || c.id === 4) c.target = foes[Math.floor(Math.random() * foes.length)]?.id || 0
+    fight.session.send('ChallengeInfoMessage', { challengeId: c.id, targetId: c.target || 0, xpBonus: 0, dropBonus: 0 })
+    journal(fight, `⚑ Défi : ${CHALLENGES[c.id]}${c.target ? ' (cible : ' + nameOf(byId(fight, c.target)) + ')' : ''}`)
+  }
+  fight.chs = { usedFight: {}, usedTurn: {}, element: null, attacked: null, attackedBy: {}, blitz: {}, killers: {} }
+}
+function chFail(fight, id, why) {
+  const c = (fight.ch || []).find(x => x.id === id && x.ok === null)
+  if (!c) return
+  c.ok = false
+  fight.session.send('ChallengeResultMessage', { challengeId: id, success: false })
+  journal(fight, `✗ Défi ${CHALLENGES[id]} échoué : ${why}`)
+}
+const chOn = (fight, id) => (fight.ch || []).some(c => c.id === id && c.ok === null)
+function chWin(fight) {
+  for (const c of fight.ch || []) if (c.ok === null) {
+    if (c.id === 44 && fight.fighters.filter(isTeam).some(p => !fight.chs.killers[p.id])) { chFail(fight, 44, 'un personnage n\'a rien achevé'); continue }
+    c.ok = true
+    fight.session.send('ChallengeResultMessage', { challengeId: c.id, success: true })
+    journal(fight, `✓ Défi ${CHALLENGES[c.id]} réussi`)
+  }
+}
+// début / fin de tour d'un personnage
+function chTurnStart(fight, f) {
+  if (!fight.ch || !fight.ch.length) return
+  if (isFoe(f) && chOn(fight, 38) && fight.chs.blitz[f.id]) chFail(fight, 38, `${nameOf(f)} a joué après avoir été attaqué`)
+  if (!isTeam(f)) return
+  f._chStart = f.cell; f._chMp = 0; fight.chs.usedTurn = {}
+}
+function chTurnEnd(fight, f) {
+  if (!fight.ch || !fight.ch.length || !isTeam(f) || !f.alive) return
+  const near = team => fight.fighters.some(x => x.alive && x !== f && (team ? x.team === f.team : x.team !== f.team) && G.dist(x.cell, f.cell) === 1)
+  if (chOn(fight, 1) && f._chMp !== 1) chFail(fight, 1, `${nameOf(f)} a utilisé ${f._chMp || 0} PM`)
+  if (chOn(fight, 2) && f.cell !== f._chStart) chFail(fight, 2, `${nameOf(f)} n'a pas fini sur sa case de départ`)
+  if (chOn(fight, 8) && f.mp > 0) chFail(fight, 8, `${nameOf(f)} n'a pas utilisé tous ses PM`)
+  if (chOn(fight, 41) && f.ap > 0) chFail(fight, 41, `${nameOf(f)} n'a pas utilisé tous ses PA`)
+  if (chOn(fight, 36) && !near(false)) chFail(fight, 36, `${nameOf(f)} n'est pas au contact d'un adversaire`)
+  if (chOn(fight, 40) && near(false)) chFail(fight, 40, `${nameOf(f)} est au contact d'un adversaire`)
+  if (chOn(fight, 37) && !near(true)) chFail(fight, 37, `${nameOf(f)} n'est pas à côté d'un allié`)
+  if (chOn(fight, 39) && near(true)) chFail(fight, 39, `${nameOf(f)} est à côté d'un allié`)
+}
+function chMove(fight, f, cost) { if (fight.ch && isTeam(f)) f._chMp = (f._chMp || 0) + cost }
+function chCast(fight, f, spellId) {
+  if (!fight.ch || !fight.ch.length || !isTeam(f)) return
+  const k = `${f.id}:${spellId}`
+  if (chOn(fight, 5) && fight.chs.usedFight[k]) chFail(fight, 5, `${nameOf(f)} a relancé la même action`)
+  if (chOn(fight, 6) && fight.chs.usedTurn[k]) chFail(fight, 6, `${nameOf(f)} a relancé la même action ce tour`)
+  if (chOn(fight, 11) && spellId === 0) chFail(fight, 11, `${nameOf(f)} a utilisé son arme`)
+  fight.chs.usedFight[k] = fight.chs.usedTurn[k] = true
+}
+function chDamage(fight, source, target, loss, effectId) {
+  if (!fight.ch || !fight.ch.length || loss <= 0) return
+  const author = source && source.summoner ? byId(fight, source.summoner) || source : source
+  if (isTeam(target) && isFoe(source) && G.dist(source.cell, target.cell) <= 1 && chOn(fight, 17)) chFail(fight, 17, `${nameOf(target)} a perdu des PV en mêlée`)
+  if (!(author && author.team === TEAM_CHALLENGER && isFoe(target))) return
+  if (chOn(fight, 19) && ELEMENT[effectId]) chFail(fight, 19, `${nameOf(target)} a subi des dégâts directs`)
+  if (chOn(fight, 20) && ELEMENT[effectId]) {
+    const el = ELEMENT[effectId][0]
+    if (fight.chs.element && fight.chs.element !== el) chFail(fight, 20, 'un autre élément a été utilisé')
+    fight.chs.element = fight.chs.element || el
+  }
+  if (chOn(fight, 31)) {
+    const a = fight.chs.attacked && byId(fight, fight.chs.attacked)
+    if (a && a.alive && a !== target) chFail(fight, 31, `${nameOf(target)} attaqué avant d'avoir achevé ${nameOf(a)}`)
+    fight.chs.attacked = target.id
+  }
+  if (chOn(fight, 45)) {
+    const first = fight.chs.attackedBy[target.id]
+    if (first && first !== author.id) chFail(fight, 45, `${nameOf(target)} attaqué par deux personnages`)
+    fight.chs.attackedBy[target.id] = first || author.id
+  }
+  fight.chs.blitz[target.id] = 1
+}
+function chHeal(fight, source, target, gain) {
+  if (!fight.ch || !fight.ch.length || gain <= 0) return
+  if (chOn(fight, 18) && source && source.team === TEAM_CHALLENGER) chFail(fight, 18, `${nameOf(source)} a soigné`)
+  if (chOn(fight, 43) && isTeam(target) && fight.timeline[fight.turn] === target) chFail(fight, 43, `${nameOf(target)} a été soigné pendant son tour`)
+}
+function chRemoval(fight, caster, t, k) {
+  if (!fight.ch || !fight.ch.length || !caster || caster.team !== TEAM_CHALLENGER || !isFoe(t)) return
+  if (k === 'mp' && chOn(fight, 21)) chFail(fight, 21, 'des PM ont été retirés')
+  if (k === 'ap' && chOn(fight, 22)) chFail(fight, 22, 'des PA ont été retirés')
+  if (k === 'range' && chOn(fight, 23)) chFail(fight, 23, 'de la portée a été retirée')
+}
+function chKill(fight, source, target) {
+  if (!fight.ch || !fight.ch.length) return
+  if (isTeam(target) && chOn(fight, 33)) chFail(fight, 33, `${nameOf(target)} est mort`)
+  if (!isFoe(target) || target.summoner) return
+  const author = source && source.summoner ? byId(fight, source.summoner) || source : source
+  if (author && author.team === TEAM_CHALLENGER) fight.chs.killers[author.id] = 1
+  const others = foesAlive(fight).filter(x => x !== target)
+  const lvl = x => x.monster ? x.monster.level : 0
+  if (chOn(fight, 10) && others.some(x => lvl(x) < lvl(target))) chFail(fight, 10, `${nameOf(target)} achevé avant un adversaire de plus petit niveau`)
+  if (chOn(fight, 25) && others.some(x => lvl(x) > lvl(target))) chFail(fight, 25, `${nameOf(target)} achevé avant un adversaire de plus haut niveau`)
+  if (chOn(fight, 9) && !fight._weaponHit) chFail(fight, 9, `${nameOf(target)} n'a pas été achevé à l'arme`)
+  const c3 = (fight.ch || []).find(c => c.id === 3), c4 = (fight.ch || []).find(c => c.id === 4)
+  if (c3 && chOn(fight, 3) && target.id !== c3.target && byId(fight, c3.target)?.alive) chFail(fight, 3, `${nameOf(target)} tué avant la cible désignée`)
+  if (c4 && chOn(fight, 4) && target.id === c4.target && others.length) chFail(fight, 4, 'la cible désignée est morte trop tôt')
+}
+
+// =================================================================== SAUVEGARDES D'ÉTAT (façon TAS)
+// Un instantané contient tout l'état du combat ; il est pris au début de chaque tour et après chaque action du joueur,
+// et peut être rechargé à tout moment (même après la fin du combat) pour rejouer la suite autrement.
+const MAX_STATES = 400
+let nextStateId = 1
+const nameOf = f => f.isPlayer ? f.character.name : (f.monster && f.monster.name) || 'Monstre'
+
+function snapshot(fight, label, kind = 'manuel') {
+  const s = fight.session
+  const state = {
+    mapId: fight.mapId, terrain: fight.labTerrain || {}, turnTime: fight.turnTime, group: fight.group, cells: fight.cells,
+    round: fight.round, turn: fight.turn, elapsed: Date.now() - fight.started, summonCount: fight.summonCount || 0, log: (fight.log || []).slice(-150),
+    ch: fight.ch || [], chs: fight.chs || null, deaths: fight.deaths || [],
+    marks: fight.marks || [], timeline: fight.timeline.map(f => f.id),
+    fighters: fight.fighters.map(f => ({ ...f, _spells: undefined, character: f.ally ? f.character : undefined, charId: f.isPlayer && !f.ally ? f.character.id : undefined })),
+  }
+  const cur = fight.timeline[fight.turn]
+  s.labStates = s.labStates || []
+  s.labStateSeq = Math.max(s.labStateSeq || 0, nextStateId++, ...(s.labStates.length ? [s.labStates[s.labStates.length - 1].id] : [])) + 1
+  const snap = { id: s.labStateSeq, label, kind, at: Date.now(), round: fight.round, scenario: fight.labName || '',
+    current: cur ? nameOf(cur) : '', state: JSON.parse(JSON.stringify(state)),
+    life: fight.fighters.filter(f => f.alive && !f.summoner).map(f => ({ name: nameOf(f), team: f.team, life: f.life, maxLife: f.maxLife })) }
+  s.labStates = s.labStates || []
+  s.labStates.push(snap)
+  if (s.labStates.length > MAX_STATES) s.labStates.splice(0, s.labStates.length - MAX_STATES)
+  return snap
+}
+exports.snapshot = (s, label) => s.fight && s.fight.phase === 'fighting' ? snapshot(s.fight, label || `Tour ${s.fight.round} : sauvegarde manuelle`, 'manuel') : null
+
+// Recharge un instantané : le combat en cours est abandonné sans écran de fin, puis le client est remis dans le combat
+exports.restore = async function (s, snap) {
+  const old = s.fight
+  if (old) { old.phase = 'ended'; clearTimeout(old.timer); clearTimeout(old.readyTimer) }
+  await loadData()
+  const st = JSON.parse(JSON.stringify(snap.state))
+  const base = await G.getMap(st.mapId)
+  const fight = { id: nextFightId++, mapId: st.mapId, map: G.applyTerrain(base, st.terrain), group: st.group, session: s,
+    phase: 'fighting', lab: true, labTerrain: st.terrain, labName: snap.scenario, turnTime: st.turnTime, started: Date.now() - st.elapsed,
+    round: st.round, turn: st.turn, timer: null, waitingReady: false, marks: st.marks, cells: st.cells, summonCount: st.summonCount }
+  fight.fighters = st.fighters.map(f => f.charId !== undefined ? { ...f, character: s.character } : f)
+  fight.log = (st.log || []).slice()
+  fight.ch = st.ch || []; fight.chs = st.chs || null; fight.deaths = st.deaths || []
+  s.labLog = fight.log
+  journal(fight, `— Rechargement : ${snap.label} —`)
+  fight.timeline = st.timeline.map(id => fight.fighters.find(f => f.id === id))
+  s.fight = fight
+  const p = playerOf(fight)
+
+  // le client repart d'un contexte de combat neuf, reçoit tous les combattants puis l'état (buffs, glyphes, tour)
+  s.send('GameContextDestroyMessage')
+  s.send('GameContextCreateMessage', { context: 2 })
+  s.send('GameFightStartingMessage', { fightType: FIGHT_TYPE_PVM, attackerId: p.id, defenderId: fight.group.id, containsBoss: false })
+  s.send('GameFightJoinMessage', { isTeamPhase: false, canBeCancelled: false, canSayReady: false, isFightStarted: true,
+    timeMaxBeforeFightStart: 0, timeLeftBeforeFight: 0, waitTimeForPlacement: 0, fightStartTime: fight.started,
+    fightType: FIGHT_TYPE_PVM, isSpectator: false })
+  for (const f of fight.fighters) s.send('GameFightShowFighterMessage', { informations: fighterInfos(f) })
+  const effects = fight.fighters.flatMap(f => (f.buffs || []).filter(b => b.msg).map(b => G.T('FightDispellableEffectExtendedInformations', b.msg)))
+  const cooldowns = []
+  for (const [spellId, last] of Object.entries(p.lastCast || {})) {
+    const sp = DATA.spells[spellId], lvl = sp && DATA.levels[sp.spellLevels[Math.max(0, Math.min(sp.spellLevels.length, p.spells[spellId] || 1) - 1)]]
+    const left = lvl && lvl.minCastInterval ? lvl.minCastInterval - (fight.round - last) : 0
+    if (left > 0) cooldowns.push(G.T('GameFightSpellCooldown', { spellId: Number(spellId), cooldown: left }))
+  }
+  s.send('GameFightResumeMessage', { effects, marks: fight.marks.filter(m => m.msg).map(m => m.msg), gameTurn: fight.round,
+    fightStart: Math.floor(fight.started / 1000), idols: [], spellCooldowns: cooldowns, spellCasts: [], slavesInfo: [], summonCount: 0, bombCount: 0 })
+  s.send('GameFightTurnListMessage', { ids: fight.timeline.map(f => f.id), deadsIds: fight.timeline.filter(f => !f.alive).map(f => f.id) })
+  s.send('GameFightSynchronizeMessage', { fighters: fight.fighters.map(fighterInfos) })
+  // caractéristiques du personnage à l'instant sauvegardé (PV, PA/PM restants)
+  for (const c of fight.ch || []) {
+    s.send('ChallengeInfoMessage', { challengeId: c.id, targetId: c.target || 0, xpBonus: 0, dropBonus: 0 })
+    if (c.ok !== null) s.send('ChallengeResultMessage', { challengeId: c.id, success: c.ok })
+  }
+  for (const f of fight.fighters.filter(f => f.alive && (f.buffs || []).some(b => b.kind === 'invisible')))
+    s.send('GameActionFightInvisibilityMessage', { actionId: 150, sourceId: f.id, targetId: f.id, state: 1 })
+  const cur0 = fight.timeline[fight.turn]
+  for (const a of fight.fighters.filter(f => (f.ally || f.controllable) && f.alive && f !== cur0)) await slaveSwitch(fight, a)
+  if (cur0 && (cur0.ally || cur0.controllable) && cur0.alive) await slaveSwitch(fight, cur0)
+  const stats = (await G.statsMessage(s.character)).stats
+  s.send('CharacterStatsListMessage', { stats: { ...stats, lifePoints: p.life, maxLifePoints: p.maxLife, effectiveMaxLifePoints: p.maxLife,
+    actionPointsCurrent: p.ap, movementPointsCurrent: p.mp } })
+  const cur = fight.timeline[fight.turn]
+  if (!cur || !cur.alive) return nextTurn(fight)
+  // le client doit d'abord finir de monter la scène de combat, sinon il ignore la reprise du tour
+  await new Promise(r => setTimeout(r, 1500))
+  if (s.fight !== fight || fight.phase !== 'fighting') return
+  s.send('GameFightTurnResumeMessage', { id: cur.id, ...turnClock(fight), remainingTime: fight.turnTime > 0 ? fight.turnTime / 100 : 0 })
+  playTurn(fight, cur)
+  G.log(`état rechargé : ${snap.label}`)
+}
+exports._monsterTurn = monsterTurn // tests
+exports._aiProfile = (fight, f) => monsterSpells(f).then(sp => aiProfile(fight, f, sp)) // tests
+exports._zoneCells = zoneCells
+exports._updateWalls = updateWalls
+exports._glyphsAtTurnStart = glyphsAtTurnStart
+exports._moveFighter = moveFighter
+exports._boss = { bossStart, bossTurnStart, pushTarget, kill, loseLife, hasState, rotateCell, hareRapprochement }

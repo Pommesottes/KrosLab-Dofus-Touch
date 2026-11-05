@@ -1,0 +1,363 @@
+// Labo de combat Dofus Touch — serveur
+// Sert la page du labo (/labo) et le client Dofus Touch (/), émule l'authentification Ankama (webAuth + haapi)
+// et le serveur de jeu (Primus/JSON) pour jouer les combats composés dans le labo.
+// Les données statiques et les graphismes sont mis en cache au premier accès, puis servis hors ligne.
+'use strict'
+
+const http = require('http')
+const fs = require('fs')
+const path = require('path')
+const { URL } = require('url')
+const Primus = require('primus')
+
+const ROOT = __dirname
+const PORT = Number(process.env.PORT || 8090)
+const ORIGIN = `http://localhost:${PORT}`
+const ANKAMA = 'https://dt-proxy-production-login.ankama-games.com'
+const OFFLINE = process.argv.includes('--offline')
+const CACHE = path.join(ROOT, 'cache')
+const RAW = path.join(ROOT, 'donnees', 'raw')
+const LOG = path.join(ROOT, 'labo.log')
+
+// Premier lancement : on reprend le cache, les données et les personnages de l'ancien projet « DT Local » s'il est à côté
+;(() => {
+  const OLD = path.join(ROOT, '..', 'DT Local')
+  const copy = (from, to, what) => {
+    if (fs.existsSync(to) || !fs.existsSync(from)) return
+    console.log(`Premier lancement : copie ${what} depuis « DT Local »… (peut prendre une minute)`)
+    try { fs.cpSync(from, to, { recursive: true }) } catch (e) { console.log(`  copie impossible : ${e.message}`) }
+  }
+  copy(path.join(OLD, 'serveur', 'cache'), path.join(ROOT, 'cache'), 'du cache (cartes, graphismes, données)')
+  copy(path.join(OLD, 'data', 'raw'), RAW, 'des données du jeu')
+  copy(path.join(OLD, 'serveur', 'save'), path.join(ROOT, 'save'), 'des personnages et scénarios')
+})()
+let game = require('./game') // après la reprise : la sauvegarde des personnages doit déjà être en place
+
+
+fs.mkdirSync(CACHE, { recursive: true })
+fs.writeFileSync(LOG, '')
+function log(...a) {
+  const line = `[${new Date().toISOString().slice(11, 19)}] ` + a.map(x => typeof x === 'string' ? x : JSON.stringify(x)).join(' ')
+  console.log(line)
+  fs.appendFileSync(LOG, line + '\n')
+}
+game.setLogger(log)
+
+// ------------------------------------------------------------------ utilitaires HTTP
+function send(res, code, body, type = 'application/json', extra = {}) {
+  const buf = Buffer.isBuffer(body) ? body : Buffer.from(typeof body === 'string' ? body : JSON.stringify(body))
+  res.writeHead(code, { 'Content-Type': type, 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*', ...extra })
+  res.end(buf)
+}
+function readBody(req) {
+  return new Promise(r => { const c = []; req.on('data', d => c.push(d)); req.on('end', () => r(Buffer.concat(c).toString())) })
+}
+function parseBody(raw) {
+  if (!raw) return {}
+  try { return JSON.parse(raw) } catch { return Object.fromEntries(new URLSearchParams(raw)) }
+}
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascript', '.css': 'text/css', '.json': 'application/json',
+  '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.mp3': 'audio/mpeg', '.ogg': 'audio/ogg', '.m4a': 'audio/mp4',
+  '.woff': 'font/woff', '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.svg': 'image/svg+xml', '.atlas': 'text/plain' }
+const mime = p => MIME[path.extname(p).toLowerCase()] || 'application/octet-stream'
+
+async function fetchUpstream(url, opts = {}) {
+  if (OFFLINE) throw new Error('hors ligne')
+  const r = await fetch(url, { ...opts, headers: { 'User-Agent': 'Mozilla/5.0 (Linux; Android 13)', ...(opts.headers || {}) } })
+  if (!r.ok) throw new Error(`${r.status} ${url}`)
+  return Buffer.from(await r.arrayBuffer())
+}
+
+// Fichier en cache, sinon téléchargé puis mis en cache
+async function cached(file, url, opts) {
+  if (fs.existsSync(file)) return fs.readFileSync(file)
+  const buf = await fetchUpstream(url, opts)
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  fs.writeFileSync(file, buf)
+  return buf
+}
+
+// ------------------------------------------------------------------ client
+let upstreamConfig = null
+async function getUpstreamConfig() {
+  if (!upstreamConfig) upstreamConfig = JSON.parse(await cached(path.join(CACHE, 'config.upstream.json'), `${ANKAMA}/config.json?lang=fr`))
+  return upstreamConfig
+}
+async function localConfig() {
+  const c = JSON.parse(JSON.stringify(await getUpstreamConfig()))
+  // Les assets sont servis par nous (proxy + cache), sous le même chemin versionné
+  c.assetsUrl = `${ORIGIN}/assets/` + c.assetsUrl.split('/assets/')[1]
+  c.uiUrl = `${ORIGIN}/assets/` + c.uiUrl.split('/assets/')[1]
+  c.dataUrl = ORIGIN
+  c.language = 'fr'
+  c.analytics = { debug: false, analog: false, mediatorUrl: `${ORIGIN}/logstash` }
+  c.webAuth = { ...c.webAuth, authUrl: `${ORIGIN}/auth/`, browserLink: `${ORIGIN}/`, referer: ORIGIN,
+    shortcuts: [] }
+  c.recaptcha = { proxyUrl: ORIGIN, ankamaUrl: ORIGIN }
+  c.megaShop = { hostname: 'localhost', iapHostname: 'localhost' }
+  c.isMegaShop = false
+  c.logging.config = { console: ['warn', 'error', 'critical'], server: [] }
+  c.sessionId = 'local'
+  return c
+}
+
+let scriptCache = null
+async function patchedScript() {
+  if (scriptCache) return scriptCache
+  let js = (await cached(path.join(CACHE, 'client', 'script.js'), `${ANKAMA}/build/script.js`)).toString('utf8')
+  const patches = [
+    // API haapi d'Ankama -> notre émulation
+    [/(\w)\+"\:\/\/haapi\."\+this\._hostname\+"\/json"/g, 'window.LOCAL_SERVER+"/haapi/json"'],
+    [/"https?:\/\/haapi\."\+this\._hostname\+"\/json"/g, 'window.LOCAL_SERVER+"/haapi/json"'],
+    // Correctifs DofuEmu (client "android" sur PC)
+    [/cdvfile:\/\/localhost\/persistent\/data\/assets/g, '../assets'],
+    [/window\.Config\.analytics/g, 'null'],
+    [/(\w{1,2}\.overrideConsole\s*=)\s*(function\(\))/g, '$1 function() {}; !1 && $2'],
+    [/(\w{1,2}\.logUncaughtExceptions\s*=)\s*(function\()/g, '$1 function() {}; !1 && $2'],
+    [/Math\.min\(Math\.max\((\w),\s*(\w)\),\s*this\.maxZoom\)/g, 'Math.max($1,$2)'],
+    [/=\s*\w\.viewport(Width|Height)\s*\|\|/g, '='],
+    [/new (\w)\(document\.getElementsByClassName\("dofusBody"\)\[0\]\)/g, 'new $1(document.getElementById("dofusBody"))'],
+  ]
+  for (const [re, rep] of patches) {
+    const before = js
+    js = js.replace(re, rep)
+    log(`patch ${re.source.slice(0, 40)}… ${before === js ? 'NON appliqué' : 'ok'}`)
+  }
+  const bv = js.match(/window\.buildVersion\s?=\s?"([\d.\-]+)"/)
+  const av = js.match(/appVersion\s*[:=]\s*"(\d+\.\d+(?:\.\d+)*)"/)
+  game.versions = { build: bv ? bv[1] : '1.0.0', app: av ? av[1] : '1.0.0' }
+  scriptCache = js
+  return js
+}
+
+// ------------------------------------------------------------------ données statiques (/data/*)
+function loadClass(cls) {
+  for (const dir of [path.join(CACHE, 'data', 'map'), path.join(RAW, 'fr')]) {
+    const f = path.join(dir, `${cls}.json`)
+    if (fs.existsSync(f)) return JSON.parse(fs.readFileSync(f, 'utf8'))
+  }
+  return null
+}
+const classCache = {}
+async function getClass(cls) {
+  if (classCache[cls]) return classCache[cls]
+  let data = loadClass(cls)
+  if (!data) {
+    try {
+      const buf = await fetchUpstream(`${ANKAMA}/data/map?lang=fr&v=${game.versions.app}`,
+        { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ class: cls }) })
+      data = JSON.parse(buf)
+      const f = path.join(CACHE, 'data', 'map', `${cls}.json`)
+      fs.mkdirSync(path.dirname(f), { recursive: true })
+      fs.writeFileSync(f, buf)
+      log(`data: classe ${cls} téléchargée et mise en cache`)
+    } catch (e) {
+      log(`data: classe ${cls} indisponible (${e.message})`)
+      data = {}
+    }
+  }
+  classCache[cls] = data
+  return data
+}
+game.getClass = getClass
+
+// Fichier de carte du client (maps/<id>.json), via le cache d'assets
+async function loadMapFile(mapId) {
+  const version = (await getUpstreamConfig()).assetsUrl.split('/assets/')[1]
+  const rel = `${version}/maps/${mapId}.json`
+  return JSON.parse(await cached(path.join(CACHE, 'assets', rel), `https://dofustouch.cdn.ankama.com/assets/${rel}`))
+}
+game.loadMapFile = loadMapFile
+
+async function handleData(kind, body, query) {
+  if (kind === 'map') {
+    const all = await getClass(body.class)
+    if (Array.isArray(body.ids)) {
+      const out = {}
+      for (const id of body.ids) if (all[id] !== undefined) out[id] = all[id]
+      return out
+    }
+    if (body.match !== undefined && body.matchProp) {
+      const out = {}
+      const needle = String(body.match).toLowerCase()
+      for (const [id, v] of Object.entries(all)) if (String(v[body.matchProp] ?? '').toLowerCase().includes(needle)) out[id] = v
+      return out
+    }
+    return all
+  }
+  // dictionary / text / autres : proxy + cache par requête
+  const key = kind + '_' + Buffer.from(JSON.stringify({ body, lang: query.lang })).toString('base64url').slice(0, 120)
+  const f = path.join(CACHE, 'data', kind, key + '.json')
+  const buf = await cached(f, `${ANKAMA}/data/${kind}?${new URLSearchParams(query)}`,
+    { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+  return buf
+}
+
+// ------------------------------------------------------------------ émulation webAuth / haapi
+const ACCOUNT = { id: 1, login: 'local', nickname: 'Local', token: 'offline-token', key: 'offline-apikey' }
+game.ACCOUNT = ACCOUNT
+
+function haapi(route, body) {
+  const now = Date.now()
+  const exp = new Date(now + 365 * 864e5).toISOString()
+  if (/CreateApiKey|RefreshApiKey/.test(route))
+    return { key: ACCOUNT.key, refresh_token: 'offline-refresh', account_id: ACCOUNT.id, account_uuid: 'local-uuid',
+      expiration_date: exp, ip: '127.0.0.1', added_date: new Date(now).toISOString(), meta: [], data: [], access: [] }
+  if (/CreateToken/.test(route)) return { token: ACCOUNT.token }
+  if (/Account\/Account/.test(route))
+    return { id: ACCOUNT.id, type: 'ANKAMA', login: ACCOUNT.login, nickname: ACCOUNT.nickname, tag: '0000',
+      security: [], lang: 'fr', community: 'fr', added_date: '2020-01-01T00:00:00+00:00', locked: '0',
+      avatar: '', birth_date: '1990-01-01', is_minor: false }
+  if (/Forum|Cms|Almanax/.test(route)) return []
+  if (/DeleteApiKey|SendEvents/.test(route)) return {}
+  return {}
+}
+
+// ------------------------------------------------------------------ routeur HTTP
+const server = http.createServer(async (req, res) => {
+  const u = new URL(req.url, ORIGIN)
+  const p = decodeURIComponent(u.pathname)
+  const q = Object.fromEntries(u.searchParams)
+  try {
+    if (req.method === 'OPTIONS') return send(res, 204, '')
+
+    if (p === '/' || p === '/index.html') {
+      await patchedScript()
+      const html = fs.readFileSync(path.join(ROOT, 'client', 'index.html'), 'utf8')
+        .replace('__BUILD_VERSION__', game.versions.build).replace('__APP_VERSION__', game.versions.app)
+      return send(res, 200, html, MIME['.html'])
+    }
+    if (p === '/build/script.js') return send(res, 200, await patchedScript(), MIME['.js'])
+    if (p === '/build/styles-native.css') {
+      let css = (await cached(path.join(CACHE, 'client', 'styles-native.css'), `${ANKAMA}/build/styles-native.css`)).toString()
+      const c = await localConfig()
+      css = css.replace(/cdvfile:\/\/localhost\/persistent\/data\/assets/g, c.assetsUrl)
+      return send(res, 200, css, MIME['.css'])
+    }
+    if (p === '/build/primus.js') return send(res, 200, primus.library(), MIME['.js'])
+    if (['/fixes.js', '/fixes.css', '/keymaster2.js', '/labo-auto.js'].includes(p))
+      return send(res, 200, fs.readFileSync(path.join(ROOT, 'client', p.slice(1))), mime(p))
+
+    if (p === '/config.json') return send(res, 200, await localConfig())
+    if (p === '/getLanguage.json') return send(res, 200, { language: 'fr' })
+    if (p === '/assetsVersions.json')
+      return send(res, 200, { assetsVersion: q.assetsVersion || '', staticDataVersion: q.staticDataVersion || '', changedFiles: [] })
+
+    if (p.startsWith('/data/') && req.method === 'POST') {
+      const body = parseBody(await readBody(req))
+      return send(res, 200, await handleData(p.slice(6), body, q))
+    }
+
+    // Assets (graphismes, cartes, sons, UI) : cache local, sinon CDN Ankama
+    if (p.startsWith('/assets/')) {
+      const rel = p.slice('/assets/'.length)
+      const file = path.join(CACHE, 'assets', rel)
+      try {
+        const buf = await cached(file, `https://dofustouch.cdn.ankama.com/assets/${rel.split('/').map(encodeURIComponent).join('/')}`)
+        // carte retouchée par le labo (murs/trous) : le client doit recevoir la version modifiée
+        const m = /\/maps\/(\d+)\.json$/.exec(rel)
+        if (m) {
+          const patched = labo().patchMap(Number(m[1]), buf)
+          return send(res, 200, patched || buf, mime(file), { 'Cache-Control': 'no-store' })
+        }
+        return send(res, 200, buf, mime(file))
+      } catch (e) {
+        log(`asset manquant : ${rel} (${e.message})`)
+        return send(res, 404, '')
+      }
+    }
+
+    // Authentification web : on « connecte » immédiatement le compte local
+    if (p.startsWith('/auth/')) {
+      const route = p.slice(6)
+      if (req.method === 'GET') {
+        log(`webAuth ${route} -> redirection avec code`)
+        res.writeHead(302, { Location: `${ORIGIN}/?code=local-code` })
+        return res.end()
+      }
+      await readBody(req)
+      log(`webAuth POST ${route}`)
+      if (route.startsWith('token/create-guest') || route.startsWith('token/validate-guest')) return send(res, 200, { token: ACCOUNT.token })
+      return send(res, 200, { access_token: 'offline-access', refresh_token: 'offline-refresh', token_type: 'Bearer', expires_in: 31536000 })
+    }
+    if (p.startsWith('/haapi/')) {
+      const body = parseBody(await readBody(req))
+      const out = haapi(p, body)
+      log(`haapi ${req.method} ${p}`)
+      return send(res, 200, out)
+    }
+    if (p.startsWith('/logstash') || p === '/logger') { await readBody(req); return send(res, 200, {}) }
+
+    // Labo de combat : page + API (module labo.js rechargé à chaud)
+    if (p === '/labo' || p.startsWith('/labo/')) {
+      if (p.startsWith('/labo/api/')) {
+        const body = req.method === 'POST' || req.method === 'PUT' ? parseBody(await readBody(req)) : {}
+        const out = await labo().api(req.method, p.slice('/labo/api/'.length), q, body)
+        return send(res, out && out.error ? (out.status || 400) : 200, out)
+      }
+      const f = p === '/labo' || p === '/labo/' ? 'index.html' : p.slice('/labo/'.length)
+      const file = path.join(ROOT, 'labo', path.normalize(f).replace(/^(\.\.[\/\\])+/, ''))
+      if (!file.startsWith(path.join(ROOT, 'labo')) || !fs.existsSync(file)) return send(res, 404, { error: 'not found' })
+      return send(res, 200, fs.readFileSync(file), mime(file), { 'Cache-Control': 'no-store' })
+    }
+
+    log(`HTTP non géré : ${req.method} ${p}`)
+    return send(res, 404, { error: 'not found', path: p })
+  } catch (e) {
+    log(`ERREUR ${req.method} ${p} : ${e.stack || e.message}`)
+    return send(res, 500, { error: e.message })
+  }
+})
+
+// ------------------------------------------------------------------ Primus (connexion + jeu)
+const primus = new Primus(server, { transformer: 'websockets', pathname: '/primus' })
+const sessions = new Set() // sessions ouvertes (le labo lance le combat dans la plus récente)
+primus.on('connection', spark => {
+  const session = game.newSession(spark)
+  session.openedAt = Date.now()
+  sessions.add(session)
+  spark.on('data', msg => game.handle(session, msg))
+  spark.on('end', () => { sessions.delete(session); log(`connexion fermée (${session.mode || '?'})`) })
+})
+
+// Module du labo, rechargé quand labo.js change
+let laboMod = null, laboMtime = 0
+function labo() {
+  const f = path.join(ROOT, 'labo.js')
+  const mt = fs.existsSync(f) ? fs.statSync(f).mtimeMs : 0
+  if (!laboMod || mt !== laboMtime) {
+    delete require.cache[require.resolve('./labo')]
+    laboMod = require('./labo')
+    laboMtime = mt
+    laboMod.init({ getGame: () => game, sessions, getClass, loadMapFile, log, ROOT,
+      assetsVersion: async () => (await getUpstreamConfig()).assetsUrl.split('/assets/')[1] })
+  }
+  return laboMod
+}
+
+// Rechargement à chaud de game.js : les corrections s'appliquent sans redémarrer
+let reloadTimer = null
+function reloadGame(file) {
+  clearTimeout(reloadTimer)
+  reloadTimer = setTimeout(() => {
+    try {
+      const versions = game.versions
+      delete require.cache[require.resolve('./game')]
+      game = require('./game')
+      game.setLogger(log); game.versions = versions; game.getClass = getClass; game.ACCOUNT = ACCOUNT; game.loadMapFile = loadMapFile
+      log(`${file} modifié : logique de jeu rechargée`)
+    } catch (e) { log(`rechargement impossible (${file}) : ${e.stack || e.message}`) }
+  }, 300)
+}
+for (const f of ['game.js', 'fight.js']) {
+  const p = path.join(ROOT, f)
+  if (!fs.existsSync(p)) fs.writeFileSync(p, '')
+  fs.watch(p, () => reloadGame(f))
+}
+
+server.listen(PORT, () => {
+  log(`Labo de combat : ${ORIGIN}/labo   —   jeu : ${ORIGIN}/   (${OFFLINE ? 'hors ligne' : 'graphismes et données mis en cache au premier accès'})`)
+  // ouvre le labo dans le navigateur par défaut (Windows), sauf si --sans-navigateur
+  if (process.platform === 'win32' && !process.argv.includes('--sans-navigateur'))
+    require('child_process').spawn('cmd.exe', ['/c', `start "" "${ORIGIN}/labo"`], { detached: true, stdio: 'ignore', windowsVerbatimArguments: true }).unref()
+})

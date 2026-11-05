@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Labo de combat</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@400;500;600;700&display=swap">
+  <link rel="stylesheet" href="/labo/labo.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 3 29 16 16 29 3 16Z" fill="none" stroke="currentColor" stroke-width="2.5"/><path d="M16 9.5 22.5 16 16 22.5 9.5 16Z" fill="currentColor"/></svg>
+      <span>Labo de combat</span>
+    </div>
+    <div class="modes" role="tablist" aria-label="Mode">
+      <button id="modePrep" role="tab" aria-selected="true">Préparer</button>
+      <button id="modeFight" role="tab" aria-selected="false">Combat</button>
+    </div>
+    <input id="scenarioName" class="name" value="Nouveau scénario" aria-label="Nom du scénario" spellcheck="false">
+    <div id="status" class="status" role="status"></div>
+    <div class="actions">
+      <div class="menu">
+        <button id="openBtn" class="ghost" aria-haspopup="true">Ouvrir</button>
+        <div id="openMenu" class="popover" hidden></div>
+      </div>
+      <button id="newBtn" class="ghost">Nouveau</button>
+      <button id="saveBtn" class="ghost">Enregistrer</button>
+      <button id="launchBtn" class="launch">Lancer le combat</button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <aside class="rail" id="prepRail">
+      <nav class="tabs" role="tablist">
+        <button role="tab" data-tab="map" aria-selected="true">Carte</button>
+        <button role="tab" data-tab="teams">Équipes</button>
+        <button role="tab" data-tab="terrain">Terrain</button>
+      </nav>
+
+      <section class="panel" data-panel="map">
+        <label class="field">
+          <span>Trouver une carte</span>
+          <input id="mapSearch" type="search" placeholder="5,-18 ou Champs d'Astrub" autocomplete="off">
+        </label>
+        <ul id="mapResults" class="maps"></ul>
+      </section>
+
+      <section class="panel" data-panel="teams" hidden>
+        <h2>Ton équipe</h2>
+        <button id="playerSlot" class="slot red">
+          <span class="token red">Toi</span>
+          <span class="who"><strong id="playerName">Ton personnage</strong><small id="playerCell">À placer</small></span>
+        </button>
+        <ul id="allies" class="roster allies"></ul>
+        <div class="add-ally" role="group" aria-label="Ajouter un allié">
+          <label class="field"><span>Classe</span><select id="allyBreed"></select></label>
+          <label class="field lvl"><span>Niveau</span><input id="allyLevel" type="number" min="1" max="200" value="200"></label>
+          <label class="field sex"><span>Sexe</span><select id="allySex"><option value="0">Mâle</option><option value="1">Femelle</option></select></label>
+          <button id="addAlly" class="ghost">Ajouter un allié</button>
+        </div>
+        <p class="note">Tu joues chaque allié à son tour, comme en multi-compte.</p>
+
+        <h2>Adversaires</h2>
+        <label class="field">
+          <span>Ajouter un monstre</span>
+          <input id="monsterSearch" type="search" placeholder="Bouftou, Tofu, Craqueleur…" autocomplete="off">
+        </label>
+        <ul id="monsterResults" class="results" hidden></ul>
+        <ul id="roster" class="roster"></ul>
+        <p id="rosterEmpty" class="empty">Aucun adversaire pour l'instant. Cherche un monstre ci-dessus pour l'ajouter.</p>
+        <button id="autoPlace" class="ghost wide">Placer automatiquement les combattants</button>
+
+        <h2>Règles</h2>
+        <label class="field">
+          <span>Chrono des tours</span>
+          <select id="turnTime">
+            <option value="0">Sans chrono</option>
+            <option value="15">15 secondes</option>
+            <option value="30">30 secondes (normal)</option>
+            <option value="45">45 secondes</option>
+            <option value="60">1 minute</option>
+            <option value="120">2 minutes</option>
+          </select>
+        </label>
+        <h2>Défis <small class="pts" id="chCount"></small></h2>
+        <div id="challenges" class="chips"></div>
+      </section>
+
+      <section class="panel member" data-panel="member" hidden>
+        <div class="member-head">
+          <button id="memberBack" class="ghost" aria-label="Retour à l'équipe">← Équipe</button>
+          <div><strong id="memberName"></strong><small id="memberSub"></small></div>
+        </div>
+        <label class="field lvl-row"><span>Niveau</span><input id="memberLevel" type="number" min="1" max="200"></label>
+
+        <h2>Caractéristiques <small id="memberPoints" class="pts"></small></h2>
+        <table class="caracs">
+          <thead><tr><th></th><th>Base</th><th>Parch.</th><th>Total</th></tr></thead>
+          <tbody id="caracRows"></tbody>
+        </table>
+        <div class="row-btns">
+          <button id="scrollAll" class="ghost">Tout parchotter (101)</button>
+          <button id="resetCaracs" class="ghost">Remettre à zéro</button>
+        </div>
+
+        <h2>Équipement</h2>
+        <div id="slots" class="slots"></div>
+        <div id="itemEditor" class="picker" hidden>
+          <div class="picker-head"><strong id="ieTitle"></strong><button id="ieClose" class="ghost" aria-label="Fermer">×</button></div>
+          <p class="note" id="ieSub"></p>
+          <label class="field ie-zone" id="ieZoneRow" hidden><span>Zone de l'arme (75 % hors case visée)</span>
+            <select id="ieZone"><option value="P">Une case</option><option value="L1">Ligne de 2</option><option value="L2">Ligne de 3</option>
+            <option value="T1">T (3 cases perpendiculaires)</option><option value="X1">Croix</option><option value="C1">Cercle de 1</option></select></label>
+          <table class="lines"><tbody id="ieLines"></tbody></table>
+          <div class="ie-add"><select id="ieKey" aria-label="Ligne à ajouter"></select><button id="ieAdd" class="ghost">Ajouter une ligne</button></div>
+          <div class="row-btns">
+            <button id="ieMax" class="ghost">Jets max</button>
+            <button id="ieChange" class="ghost">Changer d'objet</button>
+            <button id="ieRemove" class="ghost">Retirer</button>
+          </div>
+        </div>
+        <div id="itemPicker" class="picker" hidden>
+          <div class="picker-head"><strong id="pickerTitle"></strong><button id="pickerClose" class="ghost" aria-label="Fermer">×</button></div>
+          <input id="itemSearch" type="search" placeholder="Nom de l'objet…" autocomplete="off">
+          <ul id="itemResults" class="items"></ul>
+        </div>
+
+        <h2>Résumé en combat</h2>
+        <div id="summary" class="summary"></div>
+        <p class="note">Objets aux jets max, bonus de panoplie compris.</p>
+      </section>
+
+      <section class="panel" data-panel="terrain" hidden>
+        <p class="lead">Peins les cases directement sur la carte. Maintiens le clic pour tracer.</p>
+        <div class="brushes" role="radiogroup" aria-label="Outil de terrain">
+          <button class="brush" data-brush="wall" role="radio" aria-checked="true"><i class="sw wall"></i><span><strong>Mur</strong><small>Bloque le passage et la vue</small></span></button>
+          <button class="brush" data-brush="hole" role="radio"><i class="sw hole"></i><span><strong>Trou</strong><small>Bloque le passage, pas la vue</small></span></button>
+          <button class="brush" data-brush="free" role="radio"><i class="sw free"></i><span><strong>Sol</strong><small>Rend une case jouable</small></span></button>
+          <button class="brush" data-brush="erase" role="radio"><i class="sw erase"></i><span><strong>Gomme</strong><small>Rend la case d'origine</small></span></button>
+        </div>
+        <button id="clearTerrain" class="ghost wide">Effacer toutes les retouches</button>
+        <p class="note">En combat, active le mode tactique du jeu pour voir les murs ajoutés.</p>
+      </section>
+    </aside>
+
+    <aside class="rail" id="fightRail" hidden>
+      <div class="fight-head">
+        <div>
+          <strong id="fightTitle">Pas de combat</strong>
+          <small id="fightSub">Lance un scénario depuis Préparer.</small>
+        </div>
+        <button id="restartBtn" class="ghost" title="Relancer le scénario depuis le placement">Recommencer</button>
+      </div>
+      <nav class="tabs ftabs" role="tablist">
+        <button role="tab" data-ftab="states" aria-selected="true">États</button>
+        <button role="tab" data-ftab="log" aria-selected="false">Journal</button>
+        <button role="tab" data-ftab="fighters" aria-selected="false">Combattants</button>
+      </nav>
+      <div class="fpanel" data-fpanel="log" hidden><ol id="log" class="log"></ol><p id="logEmpty" class="empty pad">Le journal du combat s'affichera ici.</p></div>
+      <div class="fpanel" data-fpanel="fighters" hidden>
+        <p class="note pad">Modifie un combattant en plein combat (un état est sauvegardé juste après).</p>
+        <ul id="fighters" class="fighters"></ul>
+      </div>
+      <div class="fpanel" data-fpanel="states">
+      <div class="fight-actions">
+        <button id="saveState" class="launch wide">Sauvegarder l'état</button>
+        <div class="seg" role="radiogroup" aria-label="Afficher">
+          <button data-filter="all" role="radio" aria-checked="true">Tout</button>
+          <button data-filter="tour" role="radio" aria-checked="false">Débuts de tour</button>
+          <button data-filter="manuel" role="radio" aria-checked="false">Mes sauvegardes</button>
+        </div>
+      </div>
+      <ol id="states" class="states"></ol>
+      <p id="statesEmpty" class="empty pad">Les états se sauvegardent tout seuls au début de chaque tour et après chacune de tes actions. Clique sur un état pour reprendre le combat à cet instant.</p>
+      </div>
+    </aside>
+
+    <section class="stage" aria-label="Carte">
+      <div id="gameWrap" class="game" hidden>
+        <iframe id="game" title="Dofus Touch" allow="autoplay; fullscreen"></iframe>
+        <div id="gameCover" class="game-cover"><strong>Connexion au jeu…</strong><span>Le client se connecte tout seul avec ton personnage.</span></div>
+      </div>
+      <div id="board" class="board">
+        <img id="bg" alt="">
+        <canvas id="grid"></canvas>
+        <div id="empty" class="board-empty">
+          <strong>Choisis une carte pour commencer</strong>
+          <span>Cherche des coordonnées ou une zone dans l'onglet Carte.</span>
+        </div>
+      </div>
+      <footer class="hint" id="prepHint">
+        <span id="hint">Sélectionne une carte.</span>
+        <span class="legend"><i class="dot red"></i>Ton équipe <i class="dot blue"></i>Adversaires <i class="sw wall"></i>Mur <i class="sw hole"></i>Trou</span>
+      </footer>
+    </section>
+  </main>
+
+  <div id="toast" class="toast" role="alert" hidden></div>
+  <script src="/labo/labo.js"></script>
+</body>
+</html>
