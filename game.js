@@ -100,7 +100,8 @@ const EDGE = {
 
 // ------------------------------------------------------------------ apparences (« {os|skins|couleurs|tailles|sous-entités} »)
 function parseLook(str) {
-  const m = /^\{(\d+)\|([^|]*)\|([^|]*)\|([^|}]*)/.exec(str || '')
+  // {os|peaux|couleurs|tailles} : tout est optionnel après l'os, beaucoup de monstres n'ont que {1562}
+  const m = /^\{(\d+)(?:\|([^|}]*))?(?:\|([^|}]*))?(?:\|([^|}]*))?/.exec(str || '')
   if (!m) return { bonesId: 1, skins: [], indexedColors: [], scales: [100], subentities: [] }
   const nums = s => s ? s.split(',').filter(Boolean).map(Number) : []
   const colors = m[3] ? m[3].split(',').filter(Boolean).map(p => {

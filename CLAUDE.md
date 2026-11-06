@@ -63,7 +63,7 @@ Les fichiers sont à la racine de `dossier du projet`. Node.js, dépendances `pr
 - **Défis** : `CHALLENGES` (29 défis), fonctions `chStart`…`chKill`.
 - **IA des monstres** (inspirée d'Araknemu) : `simulate`, `AI_RATE`, `bestCast`, `aiGenerators`, `aiPlan`, `monsterTurn`. Profils : agressif, tactique, soutien, frappe-puis-fuit, bloqueur, immobile.
 - **Boss** : bloc `MÉCANIQUES DE BOSS` (`BOSSES`, `bossStart`, `bossTurnStart`, `bossOnPush`, `bossOnHit`, `bossOnKill`) et Harebourg (`hareTurnStart`, `hareMove`, `rotateCell`, `hareRapprochement`).
-- **Exports pour les tests** : `_monsterTurn`, `_aiProfile`, `_zoneCells`, `_updateWalls`, `_glyphsAtTurnStart`, `_moveFighter`, `_boss`.
+- **Exports pour les tests** : `_monsterTurn`, `_aiProfile`, `_zoneCells`, `_updateWalls`, `_glyphsAtTurnStart`, `_moveFighter`, `_endTurn`, `_pushTarget`, `_boss`.
 
 ## Décisions déjà prises (à ne pas remettre en cause sans raison)
 - **Le moteur suit les données du jeu.** Les effets sont lus dans SpellLevels. Les effets `isPreview` servent seulement à l'infobulle et ne sont jamais appliqués. Une durée de -1 veut dire permanent.
@@ -97,7 +97,7 @@ Les fichiers sont à la racine de `dossier du projet`. Node.js, dépendances `pr
   - `node tests/zones.js` : dessin des zones ;
   - `node tests/run.js "Nom du monstre" ["Monstre 2"]` : tour d'IA d'un monstre.
 
-  `tests/donnees.js` lit `donnees/raw/fr` puis `cache/data/map`. ⚠ Ces tests ont tourné dans un autre environnement (données dans `donnees/raw/fr`). Ils n'ont pas encore été lancés depuis ce dossier Windows.
+  `tests/donnees.js` lit `donnees/raw/fr` puis `cache/data/map`. Ces tests tournent depuis ce dossier Windows (vérifié le 5 novembre 2026, Node 24). ⚠ `hare.js` et `boss.js` renvoient le code de sortie 0 même en cas d'échec : chercher les lignes `ÉCHEC` dans la sortie. `walls.js` signale ses `ÉCHEC` et renvoie 1. `zones.js` et `run.js` n'ont pas de vérification automatique, leur sortie se lit à la main.
 - **Tester en jeu par script** : dans la console de la page `/labo`, des globales existent : `sc` (scénario courant), `api(path, {method, body})`, `launch()`, `gameFrame`. Exemples :
   - `gameFrame.contentWindow.dofus.sendMessage('GameFightReadyMessage', {isReady:true})` ;
   - `GameFightTurnFinishMessage` `{isAfk:false}` ;
@@ -115,7 +115,7 @@ Les fichiers sont à la racine de `dossier du projet`. Node.js, dépendances `pr
 - Invisibilité (Sram), interception et châtiment (Sacrieur), bombes du Roublard, porter et lancer du Pandawa.
 - Effets fréquents de monstres et de boss ; ramener un allié mort (Mamansot).
 - Défis, sauvegardes d'état sur disque, journal, édition des combattants.
-- Murs de bombes : affichage et formation vérifiés en jeu ; dégâts et arrêt du déplacement vérifiés hors jeu seulement.
+- Murs de bombes : vérifiés en jeu le 5 novembre 2026 par script (bombes et mur visibles, dégâts à la formation, poussée et attirance arrêtées sur le mur, poussée arrêtée sur un piège, dégâts en début et fin de tour, combo d'une bombe). Cumul du combo de plusieurs bombes vérifié hors jeu seulement (`tests/walls.js`). Déplacer un combattant avec `states/edit` ne déclenche pas les murs ni les pièges.
 - Zones de sort ajoutées (Q, +, #, `*`, V, U, D, W, I, R, -, /, l, rayon minimal) et immunité à un sort (1044) : vérifiées hors jeu seulement.
 - Comte Harebourg : confusion (la case visée tourne) et Fuseau (l'attaquant tourne de π) vérifiés en jeu ; le reste hors jeu.
 - Klime, Missiz Frizz, Nileza, Sylargh : vérifiés hors jeu seulement.
@@ -135,6 +135,7 @@ Les fichiers sont à la racine de `dossier du projet`. Node.js, dépendances `pr
 4. **Prise de contrôle (2027)** : à tester en jeu.
 5. **Effets au sens inconnu** : 1123 (Putsch, Insolence, Tranchaînement), 2945 (Ataraxie). Zones rares non gérées : `;`, Z, B (traitées comme une seule case). Effets d'apparence ou de couleur ignorés (cosmétiques).
 6. Orientation déduite, non confirmée, des zones cône (V), demi-cercle (U) et damier (D).
+7. **Murs de bombes, points à confirmer en jeu** : arrêt en marchant (supposé), limite d'activations par tour (guide), murs en diagonale des bombes β, retrait du Mur d'Air ou d'Eau sur le Roublard (masque `a,A`). `explodeBomb` n'additionne pas encore le combo de la chaîne, contrairement au client.
 
 ## Pièges déjà rencontrés
 - Le client n'accepte pas n'importe quel message. Toujours vérifier dans `cache/client/script.js` ce qu'il lit, par exemple `addMark` lit `SpellEffects[effectId].rawZone`.
@@ -147,3 +148,9 @@ Les fichiers sont à la racine de `dossier du projet`. Node.js, dépendances `pr
 - Le Mansot Royal n'a pas le sort de résurrection. Pour tester la résurrection, prendre le Mamansot.
 - Le jet de Karcham doit être lancé en ligne (`castInLine`).
 - `labo.log` peut sembler figé si on le relit sans qu'il ait changé.
+- Recharger `fight.js` pendant un combat remet `DATA` à null : le prochain mur ou glyphe déclenché plante le tour (`fireMark`). Relancer un combat après une modification.
+- `parseLook` : beaucoup de monstres ont un look sans `|` (`{1562}`, 839 sur 2 540). Avant le correctif, ils prenaient l'os 1 et restaient invisibles.
+- Sur un profil de navigateur neuf, la connexion passe par « Jouer / Compte Ankama » (faux compte local) puis « Valider » pour enregistrer le compte. Le bouton invité échoue, et la redirection `/?code=local-code` perd `labo=1` : recharger l'iframe avec `/?labo=1`.
+- La classe Roublard est la 13 (18 = Ouginak).
+- `api('status')` peut répondre `connected: true` pour une ancienne session : attendre `gameReady` avant de lancer un combat par script.
+- Pour les règles de combat, les meilleures sources sont dans le projet : `descriptionId` des sorts (`donnees/raw/fr/Spells.json`) et l'aperçu de dégâts du client (`cache/client/script.js`, par exemple `getBombSpells`). Les guides en ligne sont souvent anciens ou décrivent la version PC.

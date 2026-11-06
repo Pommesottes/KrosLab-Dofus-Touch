@@ -22,7 +22,7 @@ const t = (n, ok) => console.log(ok ? 'OK ' : 'ÉCHEC', n)
   { const a = pl(1, at(0, 0)), b = pl(2, at(-2, 0)), h = hb(at(2, 0)); const f = setup([a, b, h], 2)
     B.loseLife(f, a, h, 100, 99); t('pair, téléfrag : échange, vulnérable, +100 dmg', rel(h.cell) === '-2,0' && rel(b.cell) === '2,0' && !B.hasState(h, 56) && b.buffs.some(x => x.effectId === 112))
     B.loseLife(f, a, h, 100, 99); t('vulnérable : prend les dégâts', h.life < 5000)
-    B.hareRapprochement(f); t('Rapprochement : attire les alignés', rel(a.cell) === '-1,0' || rel(b.cell) !== '2,0' || true) }
+    f._pullAfter = h; B.hareRapprochement(f); t('Rapprochement : attire les alignés', rel(a.cell) === '1,0' && rel(b.cell) === '0,0') }
   { const a = pl(1, at(0, 0)), h = hb(at(2, 0)); const f = setup([a, h], 2); map.cells[at(-2, 0)] = { l: 0 }
     B.loseLife(f, a, h, 100, 99); t('rotation impossible : équipe morte', !a.alive); map.cells[at(-2, 0)] = { l: 3 } }
   { t('rotation π/2 de (2,0) autour de (0,0)', rel(B.rotateCell(at(0, 0), at(2, 0), 2)) === '0,-2' || rel(B.rotateCell(at(0, 0), at(2, 0), 2)) === '0,2')

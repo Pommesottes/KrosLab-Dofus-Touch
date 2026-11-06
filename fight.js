@@ -273,6 +273,7 @@ function endTurn(fight, f) {
   const s = fight.session
   triggerPoisons(fight, f, 'end')
   fireTriggers(fight, f, /TE/)
+  wallsAtTurnEnd(fight, f)
   chTurnEnd(fight, f)
   s.send('GameFightTurnEndMessage', { id: f.id })
   // le client confirme qu'il a fini d'afficher le tour avant de passer au suivant
@@ -519,6 +520,7 @@ function computeDamage(caster, target, e, crit) {
   v = Math.floor(v * (100 + Math.max(0, caster.carac[stat]) + caster.carac.power) / 100) + caster.carac.damages
   if (e._center !== undefined && target.cell !== e._center) v = Math.floor(v * 0.75)
   if (e._center === undefined && caster.carac.spellPct) v = Math.floor(v * (100 + caster.carac.spellPct) / 100) // % dommages aux sorts
+  if (e._combo) v = Math.floor(v * (100 + e._combo) / 100) // mur de bombes : combo de sa chaîne de bombes
   const melee = G.dist(caster.cell, target.cell) <= 1
   const pct = (melee ? caster.carac.meleePct || 0 : caster.carac.rangePct || 0) + (e._center !== undefined ? caster.carac.weaponPct || 0 : 0)
     - (melee ? target.carac.meleeResist || 0 : 0) - (caster.carac.finalMalus || 0)
@@ -741,10 +743,9 @@ function pushTarget(fight, source, target, cells, towardSource) {
   if (UNMOVABLE.some(st => hasState(target, st))) return
   const from = P(towardSource ? target.cell : source.cell), to = P(towardSource ? source.cell : target.cell)
   let sx = Math.sign(to.x - from.x), sy = Math.sign(to.y - from.y)
-  if (towardSource) { sx = -sx; sy = -sy } // vers le lanceur
   if (!towardSource) { sx = Math.sign(P(target.cell).x - P(source.cell).x); sy = Math.sign(P(target.cell).y - P(source.cell).y) }
   if (sx && sy) return // poussée seulement en ligne droite
-  let cur = target.cell, left = 0, hit = null
+  let cur = target.cell, left = 0, hit = null, mark = null
   for (let i = 0; i < cells; i++) {
     const p = P(cur), nxt = cellAt(p.x + sx, p.y + sy)
     if (nxt < 0 || !fightWalkable(fight.map, nxt) || occupied(fight, nxt)) {
@@ -753,6 +754,9 @@ function pushTarget(fight, source, target, cells, towardSource) {
       break
     }
     cur = nxt
+    // un piège ou un mur arrête la poussée sur sa case, sans dommages de poussée (comme le client : force 0)
+    mark = markStopsPush(fight, target, cur)
+    if (mark) break
   }
   if (cur !== target.cell) {
     fight.session.send('GameActionFightSlideMessage', { actionId: towardSource ? 6 : 5, sourceId: source.id, targetId: target.id, startCellId: target.cell, endCellId: cur })
@@ -769,6 +773,7 @@ function pushTarget(fight, source, target, cells, towardSource) {
       if (d2 > 0) loseLife(fight, source, hit, d2, 80)
     }
   }
+  if (mark) { triggerTrap(fight, target, mark); if (!fight.session._seqDepth) checkEnd(fight) }
 }
 
 const unhandled = new Set()
@@ -1863,6 +1868,16 @@ function removeMark(fight, m) {
 // le masque de l'effet de pose dit qui le glyphe/piège concerne (A : ennemis, a : alliés)
 const concerns = (m, f) => { const k = m.mask.split(','); return f.team === m.team ? k.includes('a') : k.includes('A') }
 const trapOn = (fight, cell, f) => (fight.marks || []).find(m => (m.trap || m.wall) && m.cells.includes(cell) && concerns(m, f))
+// la marque qui arrête une poussée sur cette case : un mur ignore qui s'y trouve déjà et les bombes qui le forment
+function isWallBomb(fight, m, f) {
+  const bomb = byId(fight, Number(m.key.split(':')[0]))
+  return !!(bomb && f.monster && f.monster.id === bomb.monster.id && f.summoner === bomb.summoner)
+}
+function markStopsPush(fight, f, cell) {
+  const m = trapOn(fight, cell, f)
+  if (!m || !m.wall) return m || null
+  return m.cells.includes(f.cell) || isWallBomb(fight, m, f) ? null : m
+}
 
 function fireMark(fight, m, f) {
   const author = byId(fight, m.author)
@@ -1871,11 +1886,13 @@ function fireMark(fight, m, f) {
   const lvl = sp && DATA.levels[sp.spellLevels[Math.max(0, Math.min(sp.spellLevels.length, m.grade) - 1)]]
   if (!lvl) return
   const s = fight.session
+  const combo = m.wall ? wallCombo(fight, m) : 0
+  if (m.wall) journal(fight, `  ${nameOf(f)} déclenche ${sp.nameId}${combo ? ` (combo +${combo} %)` : ''}`)
   sequence(s, author.id, 1, 0, () => {
     s.send('GameActionFightTriggerGlyphTrapMessage', { actionId: m.trap ? 306 : 307, sourceId: author.id, markId: m.id,
       triggeringCharacterId: f.id, triggeredSpellId: m.spellId })
     const uids = effectUids(lvl.id, false)
-    lvl.effects.forEach((e, i) => applyEffect(fight, author, m.trap ? m.center : f.cell, { ...e, _uid: uids[i], _grade: m.grade }, false, m.spellId))
+    lvl.effects.forEach((e, i) => applyEffect(fight, author, m.trap ? m.center : f.cell, { ...e, _uid: uids[i], _grade: m.grade, _combo: combo }, false, m.spellId))
   })
 }
 
@@ -1891,6 +1908,14 @@ function glyphsAtTurnStart(fight, f) {
     if (m.author === f.id && !m.trap && --m.turns <= 0) { removeMark(fight, m); continue }
   }
   for (const m of [...(fight.marks || [])].filter(m => !m.trap && m.cells.includes(f.cell) && concerns(m, f))) {
+    if (!f.alive) break
+    fireMark(fight, m, f)
+  }
+}
+
+// un mur frappe aussi qui finit son tour dedans (description des bombes) ; les glyphes, eux, ne frappent qu'en début de tour
+function wallsAtTurnEnd(fight, f) {
+  for (const m of (fight.marks || []).filter(m => m.wall && m.cells.includes(f.cell) && concerns(m, f))) {
     if (!f.alive) break
     fireMark(fight, m, f)
   }
@@ -2087,6 +2112,25 @@ const WALL_COLORS = { 2825: 0xE0401E, 11609: 0xE0401E, 11611: 0xE0401E, 2829: 0x
 let wallFxUid
 const wallEffect = () => wallFxUid !== undefined ? wallFxUid : (wallFxUid = Number(Object.keys(DATA.spellEffects || {})
   .find(k => /^[Z;]/.test(DATA.spellEffects[k].rawZone || '') && DATA.spellEffects[k].visibleOnTerrain !== false)) || 0)
+// bombes de la réaction en chaîne (client : getChainReactionBomb) : même lanceur, à 2 cases ou moins, ou reliées par un mur
+function bombChain(fight, bomb) {
+  const mine = fight.fighters.filter(f => f.alive && f.monster && DATA.bombs && DATA.bombs[f.monster.id] && f.summoner === bomb.summoner)
+  const links = (fight.marks || []).filter(m => m.wall).map(m => m.key.split(':').map(Number))
+  const linked = (a, b) => G.dist(a.cell, b.cell) <= 2 || links.some(([x, y]) => (x === a.id && y === b.id) || (x === b.id && y === a.id))
+  const seen = new Set([bomb]), todo = [bomb]
+  while (todo.length) {
+    const b = todo.pop()
+    for (const o of mine) if (!seen.has(o) && linked(b, o)) { seen.add(o); todo.push(o) }
+  }
+  return [...seen]
+}
+// combo d'un mur (client : getComboCoeffBomb) : somme du combo des bombes de son type dans la chaîne
+function wallCombo(fight, m) {
+  const bomb = byId(fight, Number(m.key.split(':')[0]))
+  if (!bomb || !bomb.alive) return 0
+  return bombChain(fight, bomb).filter(b => b.monster.id === bomb.monster.id).reduce((n, b) => n + (b.carac.spellPct || 0), 0)
+}
+
 function updateWalls(fight) {
   if (!DATA) return
   const want = new Map()
@@ -2112,6 +2156,7 @@ function updateWalls(fight) {
     if (w && w.cells.join() === m.cells.join()) want.delete(m.key)
     else removeMark(fight, m)
   }
+  const born = []
   for (const [key, w] of want) {
     const owner = byId(fight, w.a.summoner) || w.a
     const m = { id: nextMarkId++, wall: true, key, author: owner.id, team: owner.team, spellId: w.spellId, grade: w.a.monster.grade || 1,
@@ -2122,7 +2167,12 @@ function updateWalls(fight) {
         markId: m.id, markType: 3, markimpactCell: m.center, targetedCell: m.center, active: true, effectId: wallEffect(),
         cells: w.cells.map(c => G.T('GameActionMarkedCell', { cellId: c, zoneSize: 0, cellColor: WALL_COLORS[w.spellId] || 0xE0401E, cellsType: 0 })) }) })
     journal(fight, `  mur ${DATA.spells[w.spellId] ? DATA.spells[w.spellId].nameId : ''} : ${w.cells.length} case${w.cells.length > 1 ? 's' : ''}`)
+    born.push(m)
   }
+  // qui se trouve sur les cases d'un mur qui apparaît le subit tout de suite
+  for (const m of born) for (const f of fight.fighters.filter(f => f.alive && m.cells.includes(f.cell) && concerns(m, f) && !isWallBomb(fight, m, f)))
+    if (f.alive) fireMark(fight, m, f)
+  if (born.length) checkEnd(fight)
 }
 
 // Commande de test : invoque un monstre (id) à côté du joueur
@@ -2421,4 +2471,6 @@ exports._zoneCells = zoneCells
 exports._updateWalls = updateWalls
 exports._glyphsAtTurnStart = glyphsAtTurnStart
 exports._moveFighter = moveFighter
+exports._endTurn = endTurn
+exports._pushTarget = pushTarget
 exports._boss = { bossStart, bossTurnStart, pushTarget, kill, loseLife, hasState, rotateCell, hareRapprochement }
