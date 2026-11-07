@@ -246,7 +246,7 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, css, MIME['.css'])
     }
     if (p === '/build/primus.js') return send(res, 200, primus.library(), MIME['.js'])
-    if (['/fixes.js', '/fixes.css', '/keymaster2.js', '/labo-auto.js'].includes(p))
+    if (['/fixes.js', '/fixes.css', '/labo-auto.js'].includes(p))
       return send(res, 200, fs.readFileSync(path.join(ROOT, 'client', p.slice(1))), mime(p))
 
     if (p === '/config.json') return send(res, 200, await localConfig())
