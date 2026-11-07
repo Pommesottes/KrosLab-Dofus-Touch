@@ -176,7 +176,9 @@ Les fichiers sont à la racine de `dossier du projet`. Node.js, dépendances `pr
 - Le client se déconnectait seul après 10 min sans clic dans le jeu (`disconnect("INACTIVITY")`) : retiré par un correctif de `server.js`. Il se recharge aussi parfois seul (redimensionnement) ; `labo-auto.js` refait alors la connexion (« JOUER / COMPTE ANKAMA » puis « VALIDER »), et `client/index.html` le charge dès que le client tourne dans la page du labo, même sans `labo=1`.
 - `fs.watch` signale parfois `game.js` modifié sans écriture : le rechargement n'a lieu que si la date de modification change.
 - Une arme ne touche jamais son porteur (masque `g`) : le marteau, en croix, le touchait au corps à corps.
-- Sans arme, le coup de poing (sort 0) n'existe pas : « Sort inconnu ».
+- Sans arme, le sort 0 est le Coup de poing des données (3 PA, 5 à 6 Neutre au contact, masque `m,M` : monstres seulement), lancé au niveau 1. Le bouton d'arme du client (croix verte) l'utilise.
+- Correctifs du client dans `server.js` (`patches`, appliqués à la volée à `script.js`) : pas de déconnexion ni de fenêtre d'inactivité ; barre de menu réduite à Caractéristiques, Sorts, Inventaire et Bestiaire ; `U&&U.rollback` dans la téléportation. Sans ce dernier, une téléportation hors d'un lancer de sort (édition d'un combattant, début de tour) levait une exception : la file des messages de combat du client restait bloquée, fin de combat comprise (le client restait en mode combat). Boutique et émoticônes masquées dans `client/fixes.css`.
+- Le client envoie `GameMapMovementConfirmMessagе` avec un « е » cyrillique : `game.js` ramène les noms de messages à l'alphabet latin.
 - `keymaster2.js` (client) télécharge `/icon.png` toutes les 10 min : 404 sans conséquence.
 - Sur un profil de navigateur neuf, la connexion passe par « Jouer / Compte Ankama » (faux compte local) puis « Valider » pour enregistrer le compte. Le bouton invité échoue, et la redirection `/?code=local-code` perd `labo=1` : recharger l'iframe avec `/?labo=1`.
 - La classe Roublard est la 13 (18 = Ouginak).

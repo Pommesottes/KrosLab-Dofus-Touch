@@ -119,6 +119,13 @@ async function patchedScript() {
     [/new (\w)\(document\.getElementsByClassName\("dofusBody"\)\[0\]\)/g, 'new $1(document.getElementById("dofusBody"))'],
     // pas de déconnexion après 10 min sans clic dans le jeu : on prépare souvent le combat dans la page du labo
     [/window\.dofus\.disconnect\("INACTIVITY"\)/g, 'void 0'],
+    // ni fenêtre « inactivité » ni statut absent
+    [/this\._isInQueue\|\|(\w)\|\|this\._enterInactiveMode\(\)/g, 'void 0'],
+    // téléportation hors d'un lancer de sort (édition d'un combattant, début de tour) : le client lisait U.rollback sans sort
+    // en cours, l'exception bloquait sa file de messages de combat (fin de combat comprise)
+    [/e\.targetId,e\.cellId,(\w)\.rollback\]/g, 'e.targetId,e.cellId,$1&&$1.rollback]'],
+    // barre de menu : seulement ce qui sert au labo (caractéristiques, sorts, inventaire, bestiaire)
+    [/(\w)=\["Carac","Spell","Bag","Book","Map","Help","BidHouse"[^\]]*"Labyrinth"\]/g, '$1=["Carac","Spell","Bag","Bestiary"]'],
   ]
   for (const [re, rep] of patches) {
     const before = js

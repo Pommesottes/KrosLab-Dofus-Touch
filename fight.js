@@ -1180,7 +1180,8 @@ async function castSpell(fight, caster, spellId, cell) {
   if (spellId === 0 && caster.weapon && caster.weapon.dmg && caster.weapon.dmg.length) return castWeapon(fight, caster, cell)
   const spells = await G.getClass('Spells'), levels = await G.getClass('SpellLevels')
   const spell = spells[spellId]
-  const grade = caster.isPlayer || caster.controllable ? (caster.spells[spellId] || 0) : (caster.spellGrades && caster.spellGrades[spellId]) || 1
+  // sans arme, le sort 0 est le coup de poing (3 PA, 5 à 6 Neutre au contact, monstres seulement d'après son masque)
+  const grade = spellId === 0 ? 1 : caster.isPlayer || caster.controllable ? (caster.spells[spellId] || 0) : (caster.spellGrades && caster.spellGrades[spellId]) || 1
   const level = spell && levels[spell.spellLevels[Math.max(0, Math.min(spell.spellLevels.length, grade) - 1)]]
   const refuse = why => { if (caster.isPlayer || caster.controllable) { s.send('GameActionFightNoSpellCastMessage', { spellLevelId: level ? level.id : 0 }); G.info(s, why) } return false }
   if (!spell || !level || !grade) return refuse('Sort inconnu.')
@@ -2618,7 +2619,8 @@ exports.labEdit = async function (s, b) {
   if (b.cell != null && Number(b.cell) !== f.cell) {
     const c = Number(b.cell)
     if (c < 0 || c >= 560 || !fightWalkable(fight.map, c) || occupied(fight, c, f)) return 'Case invalide ou occupée.'
-    s.send('GameActionFightTeleportOnSameMapMessage', { actionId: 4, sourceId: f.id, targetId: f.id, cellId: c })
+    // dans une séquence : sinon le client attend la fin de la téléportation et bloque tous les messages suivants (fin de combat comprise)
+    sequence(s, f.id, 1, 0, () => s.send('GameActionFightTeleportOnSameMapMessage', { actionId: 4, sourceId: f.id, targetId: f.id, cellId: c }))
     f.cell = c
     changes.push(`case ${c}`)
   }

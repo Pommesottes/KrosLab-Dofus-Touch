@@ -28,3 +28,6 @@ body, html {
   background: rgba(0,0,0,0.61);
   -webkit-border-radius: 100px;
 }
+
+/* Labo : boutique et émoticônes inutiles (le menu est réduit par un correctif de server.js) */
+.shopBtn, .emoteBtn, .dailyQuestFloatingToolbar { display: none !important; }

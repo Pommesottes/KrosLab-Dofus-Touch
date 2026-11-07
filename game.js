@@ -250,7 +250,9 @@ exports.handle = async function (session, msg) {
     if (session.character) session.character = db.characters.find(c => c.id === session.character.id) || session.character
     const { call, data } = msg
     if (call === 'sendMessage') {
-      const type = data && data.type
+      // le client écrit certains noms avec des lettres cyrilliques (« GameMapMovementConfirmMessagе ») : on les ramène à l'alphabet latin
+      const CYR = { 'а': 'a', 'е': 'e', 'о': 'o', 'р': 'p', 'с': 'c', 'х': 'x', 'у': 'y', 'А': 'A', 'Е': 'E', 'О': 'O', 'Р': 'P', 'С': 'C', 'Х': 'X', 'М': 'M', 'Т': 'T', 'Н': 'H', 'К': 'K', 'В': 'B' }
+      const type = data && typeof data.type === 'string' ? data.type.replace(/[Ѐ-ӿ]/g, ch => CYR[ch] || ch) : data && data.type
       if (type !== 'BasicPingMessage') log(`<- ${type}`, data.data && Object.keys(data.data).length ? data.data : '')
       const h = HANDLERS[type]
       if (h) await h(session, data.data || {})
