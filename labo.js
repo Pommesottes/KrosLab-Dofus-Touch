@@ -79,17 +79,29 @@ async function mapDetail(id) {
   }
 }
 
+// monstres hors du jeu classique, d'après leur super-race ; le Comte Harebourg 4468 est un monstre de quête du Dédale (race 269)
+const ORIGIN_SUPER = { 27: 'ascension', 45: 'raid', 51: 'dedale', 53: 'dedale', 55: 'test', 57: 'dedale' }
+const originOf = (m, races) => m.race === 269 ? 'dedale' : m.race === 148 ? 'ascension' : ORIGIN_SUPER[(races[m.race] || {}).superRaceId] || null
+
+// d'où viennent les caractéristiques d'un monstre : exact, nom, niveau (DofusDB) ; sinon estimées
+let statRows = null
+const statSource = id => {
+  if (!statRows) { try { statRows = JSON.parse(require('fs').readFileSync(require('path').join(__dirname, 'donnees', 'stats_monstres.json'), 'utf8')).monstres } catch (e) { statRows = {} } }
+  return (statRows[id] || {}).s || 'estimee'
+}
+
 async function searchMonsters(q) {
   const all = await X.getClass('Monsters')
   const races = await X.getClass('MonsterRaces').catch(() => ({}))
   const n = norm(q)
   const list = Object.values(all).filter(m => (m.grades || []).length && m.nameId && (!n || norm(m.nameId).includes(n)))
-  // les noms qui commencent par la recherche d'abord, puis les monstres « normaux »
+  // les noms qui commencent par la recherche d'abord, puis les classiques, puis les monstres « normaux »
   list.sort((a, b) => (norm(b.nameId).startsWith(n) - norm(a.nameId).startsWith(n)) ||
+    (!originOf(b, races) - !originOf(a, races)) ||
     ((b.isVisibleInBestiary !== false) - (a.isVisibleInBestiary !== false)) || a.grades[0].level - b.grades[0].level)
   const v = await X.assetsVersion()
   return list.slice(0, 40).map(m => ({
-    id: m.id, name: m.nameId, race: (races[m.race] || {}).nameId || '', boss: !!m.isBoss,
+    id: m.id, name: m.nameId, race: (races[m.race] || {}).nameId || '', boss: !!m.isBoss, origin: originOf(m, races), stats: statSource(m.id),
     grades: m.grades.map(g => ({ grade: g.grade, level: g.level, life: g.lifePoints, ap: g.actionPoints, mp: g.movementPoints })),
     image: `/assets/${v}/gfx/monsters/${m.id}.png`,
   }))
@@ -176,7 +188,8 @@ const STAT_NAMES = { vitality: 'Vitalité', wisdom: 'Sagesse', strength: 'Force'
   earthElementResistPercent: '% Rés. Terre', fireElementResistPercent: '% Rés. Feu', waterElementResistPercent: '% Rés. Eau',
   airElementResistPercent: '% Rés. Air', neutralElementResistPercent: '% Rés. Neutre', earthElementReduction: 'Rés. Terre',
   fireElementReduction: 'Rés. Feu', waterElementReduction: 'Rés. Eau', airElementReduction: 'Rés. Air', neutralElementReduction: 'Rés. Neutre',
-  tackleEvade: 'Fuite', tackleBlock: 'Tacle' }
+  tackleEvade: 'Fuite', tackleBlock: 'Tacle', earthDamageBonus: 'Dommages Terre', fireDamageBonus: 'Dommages Feu', waterDamageBonus: 'Dommages Eau',
+  airDamageBonus: 'Dommages Air', neutralDamageBonus: 'Dommages Neutre', criticalDamageBonus: 'Dommages Critiques' }
 
 const DMG_NAMES = { 91: 'vol Eau', 92: 'vol Terre', 93: 'vol Air', 94: 'vol Feu', 95: 'vol Neutre', 96: 'dommages Eau', 97: 'dommages Terre',
   98: 'dommages Air', 99: 'dommages Feu', 100: 'dommages Neutre', 101: 'PA retirés' }

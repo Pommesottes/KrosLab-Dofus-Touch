@@ -569,7 +569,7 @@ function renderRoster() {
     const img = portraits[m.id] && portraits[m.id].naturalWidth ? `<img alt="" src="${m.image}">` : initials(m.name)
     li.innerHTML = `<div class="slot ${isArmed ? 'armed' : ''}" role="button" tabindex="0">
         <span class="token blue">${img}</span>
-        <span class="who"><strong>${esc(m.name)}</strong>
+        <span class="who"><strong>${esc(m.name)}${originBadge(m.origin)}${statBadge(m.stats)}</strong>
           <small class="${m.cell == null ? 'todo' : ''}">${m.cell == null ? 'À placer' : 'Case ' + m.cell}</small>
           <span class="grades">${m.grades.map(g => `<button aria-pressed="${g.grade === m.grade}" data-g="${g.grade}" title="${g.life} PV, ${g.ap} PA, ${g.mp} PM">Niv. ${g.level}</button>`).join('')}</span>
           <select class="ai" aria-label="Comportement de ${esc(m.name)}">${AI_NAMES.map(([k, n]) => `<option value="${k}" ${k === (m.ai || '') ? 'selected' : ''}>${n}</option>`).join('')}</select>
@@ -594,6 +594,12 @@ function renderRoster() {
 $('#playerSlot').addEventListener('click', () => { armed = armed && armed.kind === 'player' ? null : { kind: 'player' }; renderTeams(); updateHint() })
 
 const monsterResults = $('#monsterResults')
+// logo des monstres qui ne viennent pas du jeu classique
+const ORIGINS = { dedale: ['◆', 'Dédale', 'Monstre du Dédale : mécaniques non prises en charge pour l\'instant'], raid: ['⚔', 'Raid', 'Monstre de raid'],
+  ascension: ['▲', 'Ascension', 'Monstre de l\'île de l\'Ascension'], test: ['✎', 'Test', 'Monstre de test du jeu'] }
+const STAT_NOTES = { niveau: 'Caractéristiques d\'une version d\'un autre niveau, ramenées à ce niveau', estimee: 'Caractéristiques estimées d\'après le niveau : pas de valeur connue pour ce monstre' }
+const statBadge = s => STAT_NOTES[s] ? `<span class="origin origin-test" title="${esc(STAT_NOTES[s])}">≈ stats</span>` : ''
+const originBadge = o => { const x = ORIGINS[o]; return x ? `<span class="origin origin-${o}" title="${esc(x[2])}">${x[0]} ${x[1]}</span>` : '' }
 async function searchMonsters(q) {
   if (!q || q.length < 2) { monsterResults.hidden = true; return }
   try {
@@ -604,7 +610,7 @@ async function searchMonsters(q) {
     for (const m of list) {
       const lv = m.grades.map(g => g.level)
       const li = document.createElement('li')
-      li.innerHTML = `<button><img alt="" loading="lazy" src="${m.image}" onerror="this.style.visibility='hidden'"><span><strong>${esc(m.name)}</strong><small>Niv. ${Math.min(...lv)}${lv.length > 1 ? ' à ' + Math.max(...lv) : ''}${m.race ? ', ' + esc(m.race) : ''}</small></span></button>`
+      li.innerHTML = `<button><img alt="" loading="lazy" src="${m.image}" onerror="this.style.visibility='hidden'"><span><strong>${esc(m.name)}${originBadge(m.origin)}${statBadge(m.stats)}</strong><small>Niv. ${Math.min(...lv)}${lv.length > 1 ? ' à ' + Math.max(...lv) : ''}${m.race ? ', ' + esc(m.race) : ''}</small></span></button>`
       li.querySelector('button').addEventListener('click', () => addMonster(m))
       monsterResults.append(li)
     }

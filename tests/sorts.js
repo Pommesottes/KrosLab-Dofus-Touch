@@ -164,6 +164,14 @@ const t = (name, ok) => { console.log(ok ? 'OK ' : 'ÉCHEC', name); if (!ok) pro
     fight._applyEffect(f, r, at(0, 0), fx(100, 100, { rawZone: 'C3', targetMask: 'A', _targets: [e] }), false, 0)
     t('zone : dégâts réduits sur la cible', e.life === 500 - 80) }
 
+  // ---- caractéristiques des monstres
+  { const ms = fight._monsterStats
+    t('Comte Harebourg : 800 (DofusDB)', ms({ grade: 1, level: 220 }, { id: 3416 }).strength === 800)
+    t('Klime : 700 (DofusDB)', ms({ grade: 5, level: 220 }, { id: 3384 }).intelligence === 700)
+    t('sans valeur connue, niveau 200 : 660', ms({ grade: 1, level: 200 }, { id: 999999 }).chance === 660)
+    t('sans valeur connue, niveau 10 : 58', ms({ grade: 1, level: 10 }, { id: 999999 }).agility === 58)
+    t('invocation : bonus du lanceur appliqué', ms({ grade: 1, level: 10 }, { id: 999999 }, 2).agility === 116) }
+
   // ---- données réelles
   { const sp = await getClass('Spells'), lv = await getClass('SpellLevels')
     const lvl = id => lv[sp[id].spellLevels[sp[id].spellLevels.length - 1]]

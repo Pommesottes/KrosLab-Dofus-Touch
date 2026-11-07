@@ -14,6 +14,28 @@ const SEQ_MOVE = 5
 const fightWalkable = (map, c) => !!(map && map.cells[c] && (map.cells[c].l & 5) === 1)
 let nextFightId = 1
 
+// Les données Touch ne donnent pas les caractéristiques des monstres : sans elles, leurs sorts tapent à leur valeur de base.
+// donnees/stats_monstres.json vient de DofusDB (voir CLAUDE.md). Sinon, estimation : médianes des monstres qui correspondent
+// exactement à Touch, 3,3 × le niveau au-delà du niveau 50 (boss compris), 5,8 × en dessous.
+let STAT_TABLE = null
+function statTable() {
+  if (STAT_TABLE) return STAT_TABLE
+  try { STAT_TABLE = JSON.parse(require('fs').readFileSync(require('path').join(__dirname, 'donnees', 'stats_monstres.json'), 'utf8')).monstres }
+  catch (e) { STAT_TABLE = {} }
+  return STAT_TABLE
+}
+function monsterStats(g, data, boost = 1) {
+  const row = statTable()[data.id]
+  const known = row && row.g[Math.max(0, Math.min(row.g.length, g.grade || 1) - 1)]
+  if (known) {
+    const [strength, intelligence, chance, agility, damages, power] = known
+    const k = v => Math.floor(v * boost)
+    return { strength: k(strength), intelligence: k(intelligence), chance: k(chance), agility: k(agility), damages, power }
+  }
+  const lvl = g.level || 1, v = Math.floor(lvl * (lvl > 50 ? 3.3 : 5.8) * boost)
+  return { strength: v, intelligence: v, chance: v, agility: v, damages: 0, power: 0 }
+}
+
 // ------------------------------------------------------------------ informations envoyées au client
 // Tacle / fuite : agilité / 10 + bonus ; esquive et retrait PA/PM : sagesse / 10 + bonus
 const tackleOf = f => Math.floor((f.carac.agility || 0) / 10) + (f.carac.tackleBlock || 0)
@@ -106,8 +128,7 @@ exports.start = async function (s, groupId, lab) {
       res: { neutral: g.neutralResistance || 0, earth: g.earthResistance || 0, water: g.waterResistance || 0,
         air: g.airResistance || 0, fire: g.fireResistance || 0 },
       fixedRes: { neutral: 0, earth: 0, water: 0, air: 0, fire: 0 },
-      carac: { strength: g.strength || 0, intelligence: g.intelligence || 0, chance: g.chance || 0, agility: g.agility || 0, wisdom: g.wisdom || 0,
-        power: 0, damages: 0, heal: 0, crit: 0, range: 0 },
+      carac: { ...monsterStats(g, data), wisdom: g.wisdom || 0, heal: 0, crit: 0, range: 0 },
       monster: { id: m.id, grade: m.grade, level: m.level, xp: g.gradeXp || 0, name: data.nameId, staticInfos: m.staticInfos, spells: data.spells || [] } }
   })
 
@@ -133,7 +154,7 @@ exports.start = async function (s, groupId, lab) {
 // Combattant joué par l'utilisateur, à partir d'un personnage (le sien ou un allié du labo)
 async function characterFighter(c, cell) {
   const stats = (await G.statsMessage(c)).stats
-  const total = k => stats[k].base + stats[k].additionnal + stats[k].objectsAndMountBonus
+  const total = k => stats[k] ? stats[k].base + stats[k].additionnal + stats[k].objectsAndMountBonus : 0
   return { id: c.id, team: TEAM_CHALLENGER, isPlayer: true, character: c, look: c.look,
     cell, dir: 1, alive: true,
     life: stats.lifePoints, maxLife: stats.maxLifePoints, ap: total('actionPoints'), maxAp: total('actionPoints'),
@@ -144,6 +165,8 @@ async function characterFighter(c, cell) {
       air: total('airElementReduction'), fire: total('fireElementReduction') },
     carac: { strength: total('strength'), intelligence: total('intelligence'), chance: total('chance'), agility: total('agility'),
       power: total('damagesBonusPercent'), damages: total('allDamagesBonus'), heal: total('healBonus'), crit: total('criticalHit'),
+      critDamage: total('criticalDamageBonus'), elemDamages: { neutral: total('neutralDamageBonus'), earth: total('earthDamageBonus'),
+        fire: total('fireDamageBonus'), water: total('waterDamageBonus'), air: total('airDamageBonus') },
       range: total('range'), wisdom: total('wisdom'), prospecting: total('prospecting'),
       tackleBlock: total('tackleBlock'), tackleEvade: total('tackleEvade'), apAttack: total('PAAttack'), mpAttack: total('PMAttack'),
       pushDamage: total('pushDamageBonus'), pushResist: total('pushDamageReduction') },
@@ -556,7 +579,7 @@ function computeDamage(caster, target, e, crit) {
   let v = maxi ? Math.max(e.diceNum || 0, e.diceSide || 0) : mini ? (e.diceNum || 0) : roll(e)
   // « augmente les dégâts de base du sort » (Iop : Épée du Jugement, Colère…)
   if (e._spell != null) for (const b of (caster.buffs || []).filter(b => b.kind === 'spellBoost' && b.spell === e._spell)) v += b.value
-  v = Math.floor(v * (100 + Math.max(0, caster.carac[stat]) + caster.carac.power) / 100) + caster.carac.damages
+  v = Math.floor(v * (100 + Math.max(0, caster.carac[stat]) + caster.carac.power) / 100) + caster.carac.damages + ((caster.carac.elemDamages || {})[el] || 0)
   if (crit) v += caster.carac.critDamage || 0
   if (e._at !== undefined && e._center === undefined && e.rawZone) v = Math.floor(v * zoneEfficiency(e.rawZone, e._at, target.cell) / 100)
   if (e._center !== undefined && target.cell !== e._center) v = Math.floor(v * 0.75)
@@ -2110,11 +2133,11 @@ function summon(fight, caster, cell, e) {
     initiative: 0, dodgeAp: g.paDodge, dodgeMp: g.pmDodge,
     res: { neutral: g.neutralResistance || 0, earth: g.earthResistance || 0, water: g.waterResistance || 0, air: g.airResistance || 0, fire: g.fireResistance || 0 },
     fixedRes: { neutral: 0, earth: 0, water: 0, air: 0, fire: 0 },
-    carac: { strength: Math.floor((g.strength || 0) * boost), intelligence: Math.floor((g.intelligence || 0) * boost), chance: Math.floor((g.chance || 0) * boost),
-      agility: Math.floor((g.agility || 0) * boost), wisdom: Math.floor((g.wisdom || 0) * boost), power: 0, damages: 0, heal: 0, crit: 0, range: 0 },
+    carac: { ...monsterStats(g, data, boost), wisdom: Math.floor((g.wisdom || 0) * boost), heal: 0, crit: 0, range: 0 },
     monster: { id: data.id, grade: g.grade || 1, level: g.level || 1, xp: 0, name: data.nameId,
       staticInfos: { _type: 'MonsterStaticInfos', mainCreatureLightInfos: { _type: 'MonsterInGroupLightInformations', creatureGenericId: data.id, grade: g.grade || 1 } },
       spells: data.spells || [] } }
+  if (isBomb) for (const k of ['strength', 'intelligence', 'chance', 'agility', 'power', 'damages', 'elemDamages', 'crit', 'critDamage']) f.carac[k] = caster.carac[k]
   fight.fighters.push(f)
   // joue juste après son invocateur
   const at = fight.timeline.indexOf(caster)
@@ -2763,6 +2786,7 @@ exports._pushTarget = pushTarget
 exports._applyEffect = applyEffect
 exports._explodeBomb = explodeBomb
 exports._trigMatches = trigMatches
+exports._monsterStats = monsterStats
 exports._castSub = castSub
 exports._zoneEfficiency = zoneEfficiency
 exports._fireTriggers = fireTriggers

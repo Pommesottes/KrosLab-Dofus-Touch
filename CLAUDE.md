@@ -68,11 +68,14 @@ Les fichiers sont à la racine de `dossier du projet`. Node.js, dépendances `pr
 - **Exports pour les tests** : `_monsterTurn`, `_aiProfile`, `_zoneCells`, `_updateWalls`, `_glyphsAtTurnStart`, `_moveFighter`, `_endTurn`, `_pushTarget`, `_applyEffect`, `_explodeBomb`, `_spellPushDir`, `_targetsFor`, `_trigMatches`, `_delayedEffects`, `_zoneEfficiency`, `_castSub`, `_canCast`, `_fireTriggers`, `_startOfTurn`, `_gainLife`, `_removePoints`, `_teleport`, `_boss`.
 
 ## Décisions déjà prises (à ne pas remettre en cause sans raison)
+- **Origine des monstres.** Un logo marque ceux qui ne sont pas classiques, d'après leur super-race (`originOf` dans `labo.js`) : Dédale (51, 53, 57, race 269), raid (45), Ascension (27, race 148). Les classiques passent en premier dans la recherche. Plusieurs monstres portent le même nom : le Comte Harebourg 4468 est une version Dédale, sans mécanique, le classique est le 3416.
+- **Caractéristiques des monstres.** Absentes des données Touch. `donnees/stats_monstres.json` (téléchargé de api.dofusdb.fr le 7 novembre 2026, probablement Dofus PC, hors Git) les donne par grade avec leur fiabilité : `exact` (même nom, niveaux et PV), `nom` (mêmes niveaux, PV différents), `niveau` (autre niveau, ramené au niveau de Touch si l'écart dépasse 10 %). Sans correspondance : 3,3 × le niveau, 5,8 × jusqu'au niveau 50. Un logo « ≈ stats » signale `niveau` et les estimations. Les bombes prennent les caractéristiques de leur lanceur.
 - **Sorts classiques uniquement, pour l'instant.** Les versions de la fonctionnalité Dédale (« - Novice », « - Expert », « - Maître α/β », monstres β) sont exclues : ne pas s'y référer, leurs effets diffèrent. La référence, c'est `breedSpellsId` de la classe (`donnees/raw/fr/Breeds.json`).
 - **Le moteur suit les données du jeu.** Les effets sont lus dans SpellLevels. Les effets `isPreview` servent seulement à l'infobulle et ne sont jamais appliqués. Une durée de -1 veut dire permanent.
 - **Cibles figées au lancement d'un sort.** Les cibles sont calculées au début du sort (`_targets`), sinon les combos partent en cascade. `_targets` est retiré avant d'être stocké dans un buff, sinon les sauvegardes JSON cassent.
 - **Un masque qui ne contient que `C`** s'applique au lanceur, où qu'il soit.
 - **Déplaçable ou téléportable** : `UNMOVABLE` (6, 97, 157) pour les poussées, `UNTELEPORTABLE` (6, 7, 97) pour les téléportations et échanges, comme le client. L'état 7 (Pesanteur) n'empêche pas la poussée.
+- **Dommages** : `computeDamage` ajoute les dommages fixes, ceux de l'élément (`elemDamages`, effets 422 à 430) et les dommages critiques (`critDamage`).
 - **Réduction de zone** : `zoneEfficiency`, comme `getShapeEfficiency` du client. 10 % par case sur 4 cases par défaut, précisé par la zone (`C5,1,20`). Appliquée après les caractéristiques et avant le combo.
 - **`DT` n'est pas un déclencheur** : pour le client, c'est un effet direct, comme `I`.
 - **Masques de cible** : mêmes règles que le client (`verifySpellEffectMask`). `a` inclut le lanceur s'il est dans la zone, `g` l'exclut ; `P`/`p` = lié ou non par invocation.
@@ -165,6 +168,7 @@ Les fichiers sont à la racine de `dossier du projet`. Node.js, dépendances `pr
 - La classe Roublard est la 13 (18 = Ouginak).
 - Les identifiants de `SpellEffects` sont triés par numéro, pas dans l'ordre du sort : ne pas se fier à l'index pour la zone (`addMark` cherche celui qui a la bonne zone).
 - Le client ne joue marques et animations que dans une séquence : tout effet envoyé hors d'un `sequence()` est perdu pour l'affichage. `fireTriggers` et `delayedEffects` s'en chargent.
+- Personnage sans capital ni parchemins (`base`, `scroll` vides) : il n'a que les caractéristiques de son stuff, donc peu de dégâts. Cela se règle dans l'onglet Équipes.
 - Dans les tests, `timeline` et `fighters` doivent être deux tableaux : sinon une invocation compte double et la limite de 4 est vite atteinte.
 - Des sorts de test « Trigger XX - … » documentent des codes de déclencheurs (`K`, `KE`, `KA`, `TPA`, `DD`, `AD`…).
 - Les marques du client sont dans `window.background.zones`, pas dans `isoEngine.background`.

@@ -514,7 +514,8 @@ const CHARAC = { 1: 'actionPoints', 10: 'strength', 11: 'vitality', 12: 'wisdom'
   33: 'earthElementResistPercent', 34: 'fireElementResistPercent', 35: 'waterElementResistPercent', 36: 'airElementResistPercent',
   37: 'neutralElementResistPercent', 44: 'initiative', 48: 'prospecting', 49: 'healBonus', 54: 'earthElementReduction',
   55: 'fireElementReduction', 56: 'waterElementReduction', 57: 'airElementReduction', 58: 'neutralElementReduction',
-  78: 'tackleEvade', 79: 'tackleBlock' }
+  78: 'tackleEvade', 79: 'tackleBlock', 86: 'criticalDamageBonus', 88: 'earthDamageBonus', 89: 'fireDamageBonus', 90: 'waterDamageBonus',
+  91: 'airDamageBonus', 92: 'neutralDamageBonus' }
 
 const inv = c => (c.inventory = c.inventory || [])
 const objectItem = o => T('ObjectItem', { position: o.pos, objectGID: o.gid, effects: o.effects, objectUID: o.uid, quantity: o.qty })

@@ -293,3 +293,10 @@ button { cursor: pointer; }
   .legend { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+/* monstres hors du jeu classique */
+.origin { display: inline-block; margin-left: 6px; padding: 0 5px; border-radius: 4px; font-size: 10px; font-weight: 600; line-height: 15px; white-space: nowrap; vertical-align: 1px; }
+.origin-dedale { color: #e4c3ff; background: rgba(160, 90, 220, .28); }
+.origin-raid { color: #ffc9a8; background: rgba(220, 110, 50, .28); }
+.origin-ascension { color: #a9e3ff; background: rgba(60, 150, 220, .28); }
+.origin-test { color: #d5d5d5; background: rgba(160, 160, 160, .25); }
