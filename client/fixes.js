@@ -79,3 +79,17 @@ for (var id in events) {
   new MutationObserver(function () { if (!pending) { pending = true; setTimeout(scan, 50) } })
     .observe(document.body, { childList: true, subtree: true })
 })()
+
+// Labo : l'inventaire ne s'ouvre pas sur un onglet masqué (ressources, objets de quête) : on passe sur Équipement
+;(function () {
+  function tap(el) {
+    var r = el.getBoundingClientRect(), o = { bubbles: true, cancelable: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, view: window }
+    el.dispatchEvent(new MouseEvent('mousedown', o)); el.dispatchEvent(new MouseEvent('mouseup', o))
+  }
+  setInterval(function () {
+    var w = document.querySelector('.EquipmentWindow')
+    if (!w || !w.offsetParent) return
+    var bad = w.querySelector('.filter.resources.selected, .filter.quest.selected'), eq = w.querySelector('.filter.equipment')
+    if (bad && eq && eq.offsetParent) tap(eq)
+  }, 400)
+})()

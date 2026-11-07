@@ -859,6 +859,8 @@ async function selectCharacter(s, d) {
   s.labStates = exports.labStatesFor(c.id)
   s.send('NotificationListMessage', { flags: [] })
   s.send('CharacterSelectedSuccessMessage', { infos: baseInfos(c), isCollectingStats: false })
+  // chat : seul le canal Général (il sert aussi aux commandes .tp, .niveau…) ; les autres disparaissent des destinataires
+  s.send('EnabledChannelsMessage', { channels: [0], disallowed: [] })
   s.send('InventoryContentMessage', { objects: inv(c).map(objectItem), kamas: c.kamas })
   await sendWeight(s)
   s.send('ShortcutBarContentMessage', { barType: 0, shortcuts: [] })

@@ -31,3 +31,10 @@ body, html {
 
 /* Labo : boutique et émoticônes inutiles (le menu est réduit par un correctif de server.js) */
 .shopBtn, .shopFloatingToolbar, .emoteBtn, .dailyQuestFloatingToolbar, .showFightsButton { display: none !important; }
+
+/* Labo : inventaire sans kamas, pods, banque, couleurs élite, ressources ni objets de quête ; fiche d'objet sans vente,
+   recherche ni recettes ; caractéristiques sans énergie ni expérience ; pas de boutons d'aide ni de statut du chat */
+.EquipmentWindow .podContainer, .EquipmentWindow .bankButton, .EquipmentWindow .coloButton,
+.EquipmentWindow .filter.resources, .EquipmentWindow .filter.quest,
+.bidHouseActionButton, .bidHouseSearchButton, .recipeButton,
+.window .helpButton, .characteristics .barWrapper, .formChat .statusButton { display: none !important; }
