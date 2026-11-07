@@ -74,6 +74,7 @@ Les fichiers sont à la racine de `dossier du projet`. Node.js, dépendances `pr
 - **Le moteur suit les données du jeu.** Les effets sont lus dans SpellLevels. Les effets `isPreview` servent seulement à l'infobulle et ne sont jamais appliqués. Une durée de -1 veut dire permanent.
 - **Cibles figées au lancement d'un sort.** Les cibles sont calculées au début du sort (`_targets`), sinon les combos partent en cascade. `_targets` est retiré avant d'être stocké dans un buff, sinon les sauvegardes JSON cassent.
 - **Un masque qui ne contient que `C`** s'applique au lanceur, où qu'il soit.
+- **Messages enrichis par le proxy d'Ankama.** Le client attend des champs absents du protocole : `fighters` dans la liste des tours (sinon la frise reste vide), `_scriptParams` dans les lancers de sort (animations, tirés de `scriptParams` dans `Spells.json`).
 - **Déplaçable ou téléportable** : `UNMOVABLE` (6, 97, 157) pour les poussées, `UNTELEPORTABLE` (6, 7, 97) pour les téléportations et échanges, comme le client. L'état 7 (Pesanteur) n'empêche pas la poussée.
 - **Dommages** : `computeDamage` ajoute les dommages fixes, ceux de l'élément (`elemDamages`, effets 422 à 430) et les dommages critiques (`critDamage`).
 - **Réduction de zone** : `zoneEfficiency`, comme `getShapeEfficiency` du client. 10 % par case sur 4 cases par défaut, précisé par la zone (`C5,1,20`). Appliquée après les caractéristiques et avant le combo.
@@ -87,7 +88,7 @@ Les fichiers sont à la racine de `dossier du projet`. Node.js, dépendances `pr
 - **Alliés = invocations contrôlables pour le client** (`SlaveSwitchContextMessage`). La barre de sorts vise le personnage principal (`entityType 0`).
 - **Boss** :
   - leurs mécaniques passives **sont dans les données**, dans des sorts qui n'appartiennent à aucun monstre, sans lien officiel monstre → passif (260 sorts candidats : `Spells` non possédés, non référencés, avec effets permanents ou déclencheurs). `BOSS_PASSIVES` et `GLOURS_PASSIVES` les lancent au début du combat : Galuchat 3485 (Klime), Congère 3517 (Frizz), Cohobation 3545 (Nileza), Chambranle 3606 (Sylargh), Gloursongeur 2511, 8285, 9617 (Glourséleste, un par version), Légende élémentaire 6140 (âmes du Cœur élémentaire). `SUMMON_PASSIVES` fait de même pour une invocation (Transmutations des cœurs). Le Dojo du Vent n'a pas de racine : invulnérabilité et jauges posées dans `bossStart`, le reste passe par les sorts des monstres. Regarder **tous les niveaux** d'un sort : le premier et le dernier peuvent n'avoir rien à voir (Transmutation) ;
-  - **le Comte Harebourg** reste codé à la main d'après ses sorts passifs (4338 Confusion, 3648 Mi-temps, 3647 Alternance, 3657 Gousset, 3649 Fuseau, 4337 Dérèglement, 4346 Rapprochement) ;
+  - **le Comte Harebourg** reste codé à la main d'après ses sorts passifs, dont la racine est Carillon 3642 : Bon vieux temps 3644 (glyphe), Comtoise 3646 (confusion selon le % de vie), Pendultimatum 3643, Alternance 3647, Mi-temps 3648, Gousset 3657, Fuseau 3649, Rapprochement 4346. La parité des tours (pair : Gousset, impair : Fuseau) est confirmée par Papycha ;
   - l'invulnérabilité est l'état 56 (déjà géré par les dégâts et l'IA), avec `b.boss = true` pour qu'un désenvoûtement (132) ne la retire pas ;
   - une vulnérabilité dure jusqu'au début du prochain tour du joueur qui l'a déclenchée (`vulnUntil`). L'effet 952 sur l'état 56 passe par `makeVulnerable` ;
   - Klime fait exception : le passif dit « poussé sans dégâts », les guides « un allié poussé contre lui », et Papycha précise que pousser Klime ne marche pas. `bossOnPush` suit les guides, à partir du tour 3 (retardement de 2 dans Galuchat) ;
@@ -133,15 +134,14 @@ Les fichiers sont à la racine de `dossier du projet`. Node.js, dépendances `pr
 - Poussées et attirances de zone, Aimantation (combo compris), Botte : vérifiées en jeu par script le 7 novembre 2026. Rechargement à chaud en plein combat aussi. Combo cumulé des explosions et mort à la formation d'un mur : hors jeu seulement.
 - Murs de bombes : vérifiés en jeu le 5 novembre 2026 par script (bombes et mur visibles, dégâts à la formation, poussée et attirance arrêtées sur le mur, poussée arrêtée sur un piège, dégâts en début et fin de tour, combo d'une bombe). Cumul du combo de plusieurs bombes vérifié hors jeu seulement (`tests/walls.js`). Déplacer un combattant avec `states/edit` ne déclenche pas les murs ni les pièges.
 - Zones de sort ajoutées (Q, +, #, `*`, V, U, D, W, I, R, -, /, l, rayon minimal) et immunité à un sort (1044) : vérifiées hors jeu seulement.
-- Comte Harebourg : confusion (la case visée tourne) et Fuseau (l'attaquant tourne de π) vérifiés en jeu ; le reste hors jeu.
+- Comte Harebourg : Fuseau, confusion selon la vie, glyphe en croix, dégâts (Contretemps à 783 pour environ 800 chez Papycha) vérifiés en jeu par script. Frise des combattants et animations de sort aussi. Mort dans le glyphe et Pendultimatum : hors jeu.
 - Klime, Missiz Frizz, Nileza, Sylargh : passifs lancés au début du combat sans plantage en jeu ; congères, glyphes et poussée en chaîne vus en jeu, le reste vérifié hors jeu (`tests/boss.js`).
 - IA : profils vérifiés hors jeu (`tests/run.js`).
 
 ## Reste à faire (par priorité)
 1. **Comte Harebourg** : faire valider par l'utilisateur en jeu. Points incertains :
-   - sens « horaire » de `rotateCell` à l'écran (choisi au hasard, π n'est pas concerné) ;
-   - règle de parité : le numéro de tour est utilisé (pair = Gousset, le Comte tourne ; impair = Fuseau, l'attaquant tourne). Les données font plutôt alterner à chaque tour du Comte.
-   - Non codé : bonus de dommages et illusions de Multicomte (effet 1097), glyphe en croix « Mi-temps » décrit par les guides Dofus (absent des données Touch, où Mi-temps est le sort d'alternance).
+   - sens de `rotateCell` : horaire à l'écran d'après les directions du client, à confirmer en jeu ;
+    - Non codé : illusions de Multicomte (effet 1097, quatre doubles façon Roublardise).
 2. **Frigost 3** : passifs de Klime, Frizz, Nileza et Sylargh branchés d'après les données (voir Décisions). Vérifiés hors jeu, et en jeu pour l'affichage des congères et des glyphes et la poussée en chaîne. Reste à valider en jeu : résurrection et explosion des zombies, échange de Nileza, paliers des tours 3, 5, 7 et 9. Guide Papycha : Klime compté seulement à partir du tour 5, pas codé.
 3. **Autres boss niveau 200** : Glourséleste, Cœur élémentaire et Dojo du Vent sont branchés. Restent, faute de racine sûre : **Damadrya** (phases ; Envoutement forestier 5564 et Protection phasique 4916 sont des réactions, racine non trouvée), **Dark Vlad** (Flamme éternelle 9219 n'est qu'un compteur de coups, Désinkarnation 9211), **Belladone Exaltée** (Canalisation Magique 10833 probable, mais l'effet 1163 est cumulable et « Végétation indomptable » introuvable), **Silhouette d'Ombre** (id 5209, niveau 240, absent de Papycha ; guide généraliste au nom d'Ombre). Méthode : chercher qui pose les états cités par Papycha, remonter à la racine, lire tous les niveaux, puis `BOSS_PASSIVES`.
 4. **Prise de contrôle (2027)** : à tester en jeu.

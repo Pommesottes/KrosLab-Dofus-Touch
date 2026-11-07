@@ -176,6 +176,16 @@ async function characterFighter(c, cell) {
 
 // ------------------------------------------------------------------ helpers
 const byId = (fight, id) => fight.fighters.find(f => f.id === id)
+// le client remplit sa frise des combattants avec le champ fighters (ajouté par le proxy d'Ankama), pas avec ids
+const turnList = fight => ({ ids: fight.timeline.map(f => f.id), deadsIds: fight.timeline.filter(f => !f.alive).map(f => f.id),
+  fighters: fight.timeline.map(f => ({ id: f.id, alive: f.alive, staticCharacter: false })) })
+// animation d'un sort : « animId:7,missileGfxId:20102,… » dans les données, _scriptParams pour le client (ajouté par le proxy d'Ankama)
+function scriptParams(spell, crit) {
+  const raw = (crit && spell.scriptParamsCritical) || spell.scriptParams
+  const out = {}
+  for (const kv of String(raw || '').split(',')) { const [k, v] = kv.split(':'); if (k && v !== undefined) out[k.trim()] = Number(v) }
+  return out
+}
 const playerOf = fight => fight.fighters.find(f => f.isPlayer && !f.ally)
 // celui que l'utilisateur joue en ce moment : le combattant dont c'est le tour s'il lui appartient, sinon son personnage
 const controlled = fight => { const cur = fight.timeline[fight.turn]; return cur && (cur.isPlayer || cur.controllable) ? cur : playerOf(fight) }
@@ -230,7 +240,7 @@ function startFighting(fight) {
   fight.timeline = [...fight.fighters].sort((a, b) => b.initiative - a.initiative)
   s.send('GameEntitiesDispositionMessage', { dispositions: fight.fighters.map(disposition) })
   s.send('GameFightStartMessage', { idols: [] })
-  s.send('GameFightTurnListMessage', { ids: fight.timeline.map(f => f.id), deadsIds: [] })
+  s.send('GameFightTurnListMessage', turnList(fight))
   s.send('GameFightSynchronizeMessage', { fighters: fight.fighters.map(fighterInfos) })
   chStart(fight, fight.labChallenges)
   bossStart(fight)
@@ -270,6 +280,7 @@ async function startTurn(fight, f) {
   if (skip) { removeBuff(f, skip, fight); journal(fight, `  ${nameOf(f)} passe son tour`); s.send('GameFightTurnStartMessage', { id: f.id, ...turnClock(fight) }); return endTurn(fight, f) }
   if (f.ally || f.controllable) await slaveSwitch(fight, f)
   s.send('GameFightTurnStartMessage', { id: f.id, ...turnClock(fight) }) // endTime : ajouté par le proxy d'Ankama
+  sequence(s, f.id, 1, 0, () => tickMarks(fight, f))
   triggerTurnStart(fight, f)
   glyphsAtTurnStart(fight, f)
   if (!f.alive || fight.phase !== 'fighting') { checkEnd(fight); if (fight.phase === 'fighting') endTurn(fight, f); return }
@@ -753,7 +764,7 @@ function revive(fight, caster, cell, pct) {
   f.alive = true; f.cell = cell; f.buffs = []
   f.life = Math.max(1, Math.floor(f.maxLife * pct / 100))
   fight.session.send('GameActionFightSummonMessage', { actionId: 780, sourceId: caster.id, summon: fighterInfos(f) })
-  fight.session.send('GameFightTurnListMessage', { ids: fight.timeline.map(x => x.id), deadsIds: fight.timeline.filter(x => !x.alive).map(x => x.id) })
+  fight.session.send('GameFightTurnListMessage', turnList(fight))
   journal(fight, `  ${nameOf(caster)} ramène ${nameOf(f)} (${f.life}/${f.maxLife} PV)`)
   return f
 }
@@ -1152,7 +1163,7 @@ async function castSpell(fight, caster, spellId, cell) {
   caster.dir = dirTo(caster.cell, cell, caster.dir)
   sequence(s, caster.id, 1, 0, () => {
     s.send('GameActionFightSpellCastMessage', { actionId: 300, sourceId: caster.id, targetId: target ? target.id : 0, destinationCellId: cell,
-      critical: crit ? 2 : 1, silentCast: false, verboseCast: true, spellId, spellLevel: grade, portalsIds: [] })
+      critical: crit ? 2 : 1, silentCast: false, verboseCast: true, spellId, spellLevel: grade, portalsIds: [], _scriptParams: scriptParams(spell, crit) })
     chCast(fight, caster, spellId)
     journal(fight, `${nameOf(caster)} lance ${spell.nameId}${target && target !== caster ? ' sur ' + nameOf(target) : ''}${crit ? ' (coup critique)' : ''}`)
     const uids = effectUids(level.id, crit && effects === level.criticalEffect)
@@ -2145,7 +2156,7 @@ function summon(fight, caster, cell, e) {
   if (fight.turn > at) fight.turn++
   const s = fight.session
   s.send('GameActionFightSummonMessage', { actionId: e.effectId, sourceId: caster.id, summon: fighterInfos(f) })
-  s.send('GameFightTurnListMessage', { ids: fight.timeline.map(x => x.id), deadsIds: fight.timeline.filter(x => !x.alive).map(x => x.id) })
+  s.send('GameFightTurnListMessage', turnList(fight))
 }
 
 // =================================================================== GLYPHES ET PIÈGES
@@ -2217,10 +2228,11 @@ function triggerTrap(fight, f, m) {
 }
 
 // glyphes : au début du tour de chaque combattant qui s'y trouve ; durée décomptée au tour de leur auteur
+// décompte avant les déclencheurs du tour : une marque posée à ce début de tour ne perd pas déjà un tour
+function tickMarks(fight, f) {
+  for (const m of [...(fight.marks || [])]) if (m.author === f.id && !m.trap && --m.turns <= 0) removeMark(fight, m)
+}
 function glyphsAtTurnStart(fight, f) {
-  for (const m of [...(fight.marks || [])]) {
-    if (m.author === f.id && !m.trap && --m.turns <= 0) { removeMark(fight, m); continue }
-  }
   for (const m of [...(fight.marks || [])].filter(m => !m.trap && !m.endTurn && m.cells.includes(f.cell) && concerns(m, f))) {
     if (!f.alive) break
     fireMark(fight, m, f)
@@ -2280,7 +2292,11 @@ function bossStart(fight) {
     const k = bossKind(f)
     if (k && !passivesOf(f)) setInvulnerable(fight, f)
     if (k === 'dojo') for (const st of [435, 446]) addState(fight, f, f, { value: st, duration: -1 }, 0) // jauges Wukin et Wukang
-    if (k === 'harebourg') addState(fight, f, f, { value: 97, duration: -1 }, 0)
+    if (k === 'harebourg') {
+      addState(fight, f, f, { value: 97, duration: -1 }, 0)
+      // Carillon : à chaque début de tour, Bon vieux temps pose une croix de 3 sans son centre, qui tue au début du tour
+      addBuff(fight, f, f, { effectId: 793, diceNum: 3644, diceSide: 1, value: 0, duration: -1, triggers: 'TB', targetMask: 'c', rawZone: 'P' }, 3642)
+    }
   }
   for (const f of fight.fighters.filter(f => f.alive && passivesOf(f))) {
     for (const id of passivesOf(f)) castSub(fight, f, f.cell, id, 1)
@@ -2348,7 +2364,18 @@ function hareMove(fight, count, mover, center, kind) {
   journal(fight, `  ${kind} : ${nameOf(mover)} tourne de π et échange sa place avec ${nameOf(other)} (téléfrag)`)
   return other
 }
+// Pendultimatum (dans Carillon) : frapper un monstre du Comte au corps à corps ajoute π/2 à la confusion, 10 fois par tour et par monstre
+function pendultimatum(fight, source, target) {
+  const count = fight.fighters.find(x => x.alive && bossKind(x) === 'harebourg')
+  if (!count || target.team !== count.team || source.team === count.team || G.dist(source.cell, target.cell) > 1) return
+  const conf = (source.buffs || []).find(b => b.kind === 'confusion')
+  if (!conf || (target._pendultimatum || 0) >= 10) return
+  target._pendultimatum = (target._pendultimatum || 0) + 1
+  conf.eighths += 2
+  journal(fight, `  ${nameOf(source)} : confusion +π/2 (Pendultimatum)`)
+}
 function bossOnHit(fight, source, target) {
+  pendultimatum(fight, source, target)
   if (bossKind(target) !== 'harebourg' || source.team === target.team || fight._hare || !source.alive) return
   fight._hare = true
   try {
@@ -2384,9 +2411,13 @@ function hareTurnStart(fight, f) {
   if (!count) return
   if (f === count) journal(fight, `  ${nameOf(count)} : ${fight.round % 2 === 0 ? 'tour pair — frappé, c\'est lui qui tourne autour de l\'attaquant (Gousset)' : 'tour impair — frappé, c\'est l\'attaquant qui tourne autour de lui (Fuseau)'}`)
   if (f.team === count.team) return
-  // Dérèglement : confusion horaire pour le tour
+  for (const x of fight.fighters) x._pendultimatum = 0
+  // Comtoise : confusion selon le % de vie, comptée en huitièmes de tour (positif : sens horaire)
   f.buffs = (f.buffs || []).filter(b => b.kind !== 'confusion')
-  const pick = [{ e: 771, n: 1, eighths: 2, txt: 'π/2' }, { e: 771, n: 2, eighths: 4, txt: 'π' }, { e: 772, n: 1, eighths: 1, txt: 'π/4' }][Math.floor(Math.random() * 3)]
+  const pct = f.life / f.maxLife * 100
+  const pick = pct >= 90 ? { e: 771, n: 1, eighths: 2, txt: 'π/2' } : pct >= 75 ? { e: 774, n: 1, eighths: -2, txt: 'π/2 contre horaire' }
+    : pct >= 60 ? { e: 771, n: 2, eighths: 4, txt: 'π' } : pct >= 45 ? { e: 774, n: 2, eighths: -4, txt: 'π contre horaire' }
+    : pct >= 30 ? { e: 771, n: 3, eighths: 6, txt: '3π/2' } : { e: 774, n: 3, eighths: -6, txt: '3π/2 contre horaire' }
   const b = { uid: nextBuffUid++, sourceId: count.id, targetId: f.id, turns: 1, spellId: 4337, effectId: pick.e, kind: 'confusion', eighths: pick.eighths, e: { effectId: pick.e, diceNum: pick.n, duration: 1 } }
   f.buffs.push(b)
   fight.session.send('GameActionFightDispellableEffectMessage', b.msg = { actionId: pick.e, sourceId: count.id,
@@ -2751,7 +2782,7 @@ exports.restore = async function (s, snap) {
   }
   s.send('GameFightResumeMessage', { effects, marks: fight.marks.filter(m => m.msg).map(m => m.msg), gameTurn: fight.round,
     fightStart: Math.floor(fight.started / 1000), idols: [], spellCooldowns: cooldowns, spellCasts: [], slavesInfo: [], summonCount: 0, bombCount: 0 })
-  s.send('GameFightTurnListMessage', { ids: fight.timeline.map(f => f.id), deadsIds: fight.timeline.filter(f => !f.alive).map(f => f.id) })
+  s.send('GameFightTurnListMessage', turnList(fight))
   s.send('GameFightSynchronizeMessage', { fighters: fight.fighters.map(fighterInfos) })
   // caractéristiques du personnage à l'instant sauvegardé (PV, PA/PM restants)
   for (const c of fight.ch || []) {
@@ -2786,6 +2817,9 @@ exports._pushTarget = pushTarget
 exports._applyEffect = applyEffect
 exports._explodeBomb = explodeBomb
 exports._trigMatches = trigMatches
+exports._tickMarks = tickMarks
+exports._scriptParams = scriptParams
+exports._turnList = turnList
 exports._monsterStats = monsterStats
 exports._castSub = castSub
 exports._zoneEfficiency = zoneEfficiency

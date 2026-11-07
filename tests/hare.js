@@ -12,7 +12,7 @@ const p0 = CELL_POS[300], at = (dx, dy) => cellOf(p0.x + dx, p0.y + dy), rel = c
 const pl = (id, cell, x) => mk(id, 0, cell, { isPlayer: true, character: { name: 'J' + id, level: 200 }, ...x })
 const hb = cell => mk(-1, 1, cell, { monster: { id: 3416, grade: 5, level: 220, name: 'Comte', spells: [] } })
 function setup(fighters, round) { const s = { send() {} }; const f = { map, session: s, phase: 'fighting', fighters, timeline: fighters, turn: 0, round, cells: [[], []], marks: [], log: [] }; s.fight = f; B.bossStart(f); return f }
-const t = (n, ok) => console.log(ok ? 'OK ' : 'ÉCHEC', n)
+const t = (n, ok) => { console.log(ok ? 'OK ' : 'ÉCHEC', n); if (!ok) process.exitCode = 1 }
 ;(async () => {
   await F._aiProfile({ fighters: [] }, { monster: { id: 1, spells: [] } }).catch(() => {})
   { const a = pl(1, at(0, 0)), h = hb(at(2, 0)); const f = setup([a, h], 1)
@@ -28,4 +28,29 @@ const t = (n, ok) => console.log(ok ? 'OK ' : 'ÉCHEC', n)
   { t('rotation π/2 de (2,0) autour de (0,0)', rel(B.rotateCell(at(0, 0), at(2, 0), 2)) === '0,-2' || rel(B.rotateCell(at(0, 0), at(2, 0), 2)) === '0,2')
     t('rotation π de (2,0)', rel(B.rotateCell(at(0, 0), at(2, 0), 4)) === '-2,0') }
   { const a = pl(1, at(0, 0)), h = hb(at(5, 0)); const f = setup([a, h], 1); B.bossTurnStart(f, a); t('confusion appliquée', a.buffs.some(b => b.kind === 'confusion')); console.log(f.log.map(l => l.t).join('\n')) }
-})().then(() => process.exit(0)) // la fin de combat lance des minuteries côté moteur
+  // Carillon : glyphe en croix de 3, centre sûr
+  { const a = pl(1, at(0, 2)), b = pl(2, at(0, 0)), c = pl(3, at(5, 5)), h = hb(at(0, 0)), o = pl(4, at(0, 1)); b.cell = at(4, 4)
+    const f = setup([a, c, o, h], 1); f.id = 1
+    F._tickMarks(f, h); F._startOfTurn(f, h)
+    const g = f.marks[0]
+    t('glyphe posé sur la case du Comte', !!g && g.center === h.cell)
+    t('croix de 3 sans le centre', !!g && g.cells.length === 12 && !g.cells.includes(h.cell))
+    F._glyphsAtTurnStart(f, a); t('début de tour dans le glyphe : mort', !a.alive)
+    F._glyphsAtTurnStart(f, c); t('hors du glyphe : vivant', c.alive)
+    o.cell = h.cell; F._glyphsAtTurnStart(f, o); t('case centrale : vivant', o.alive)
+    F._tickMarks(f, h); t('le glyphe dure 1 tour', !f.marks.includes(g)) }
+  // Comtoise : confusion selon le % de vie
+  { const c = pct => { const a = pl(1, at(0, 0)), h = hb(at(5, 0)); const f = setup([a, h], 1); a.maxLife = 1000; a.life = pct * 10; B.bossTurnStart(f, a); return a.buffs.find(b => b.kind === 'confusion').eighths }
+    t('confusion selon la vie', c(100) === 2 && c(80) === -2 && c(70) === 4 && c(50) === -4 && c(40) === 6 && c(10) === -6) }
+  // Pendultimatum
+  { const a = pl(1, at(0, 0)), m = mk(-2, 1, at(1, 0), { monster: { id: 999, grade: 1, level: 50, name: 'Mob', spells: [] } }), h = hb(at(6, 0)); const f = setup([a, m, h], 1)
+    B.bossTurnStart(f, a); const b = a.buffs.find(x => x.kind === 'confusion'), e0 = b.eighths
+    B.loseLife(f, a, m, 1, 99); t('Pendultimatum : +π/2 au corps à corps', b.eighths === e0 + 2)
+    for (let i = 0; i < 15; i++) B.loseLife(f, a, m, 1, 99); t('Pendultimatum : 10 fois au plus', b.eighths === e0 + 20) }
+  // client : frise et animations
+  { const a = pl(1, at(0, 0)), h = hb(at(5, 0)); const f = setup([a, h], 1); const l = F._turnList(f)
+    t('liste des tours : champ fighters', l.fighters.length === 2 && l.fighters[0].id === 1 && l.fighters[0].alive === true)
+    const p = F._scriptParams({ scriptParams: 'animId:7,missileGfxId:20102,casterGfxDisplayType:0', scriptParamsCritical: 'animId:8' }, false)
+    t('animation lue dans les données', p.animId === 7 && p.missileGfxId === 20102)
+    t('animation du coup critique', F._scriptParams({ scriptParams: 'animId:7', scriptParamsCritical: 'animId:8' }, true).animId === 8) }
+})().then(() => process.exit(process.exitCode || 0)) // la fin de combat lance des minuteries côté moteur
