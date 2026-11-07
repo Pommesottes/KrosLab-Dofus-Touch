@@ -148,6 +148,14 @@ async function spawnGroups(mapId, subAreaId, map, avoidCell) {
   return groups
 }
 
+// Succès choisis dans le labo : nom et règle, d'après Challenge.json (catégorie 3)
+async function labAchievements(ids) {
+  if (!Array.isArray(ids) || !ids.length) return []
+  const all = await exports.getClass('Challenge').catch(() => ({}))
+  return ids.map(Number).map(id => all[id]).filter(c => c && c.categoryId === 3)
+    .map(c => ({ id: c.id, name: c.nameId, rule: fight.achievementRule(c) })).filter(a => a.rule)
+}
+
 // Le proxy d'Ankama enrichit chaque monstre avec ses données statiques : on fait de même
 async function enrichGroup(g) {
   const all = await exports.getClass('Monsters')
@@ -1017,6 +1025,6 @@ async function startLabFight(s, scen) {
   await enrichGroup(group)
   s.labLast = { ...s.labLast, state: 'en cours' }
   await fight.start(s, group.id, { group, map, playerCells: scen.playerCells, allies: scen.allies || [], terrain: scen.terrain || {}, name: scen.name || '',
-    challenges: scen.challenges || [],
+    challenges: scen.challenges || [], achievements: await labAchievements(scen.achievements),
     turnTime: scen.turnTime === undefined ? undefined : scen.turnTime * 1000 })
 }

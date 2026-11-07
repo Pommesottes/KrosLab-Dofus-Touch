@@ -103,7 +103,7 @@ exports.start = async function (s, groupId, lab) {
 
   const fight = { id: nextFightId++, mapId: c.mapId, map, group, session: s, phase: 'placement', lab: !!lab,
     turnTime: lab && lab.turnTime !== undefined ? lab.turnTime : TURN_TIME, labTerrain: lab ? lab.terrain || {} : {}, labName: lab ? lab.name : '',
-    labChallenges: lab ? lab.challenges || [] : [],
+    labChallenges: lab ? lab.challenges || [] : [], labAchievements: lab ? lab.achievements || [] : [],
     started: Date.now(), round: 0, timeline: [], turn: -1, timer: null, waitingReady: false }
 
   const used = new Set()
@@ -242,7 +242,7 @@ function startFighting(fight) {
   s.send('GameFightStartMessage', { idols: [] })
   s.send('GameFightTurnListMessage', turnList(fight))
   s.send('GameFightSynchronizeMessage', { fighters: fight.fighters.map(fighterInfos) })
-  chStart(fight, fight.labChallenges)
+  chStart(fight, fight.labChallenges, fight.labAchievements)
   bossStart(fight)
   nextTurn(fight)
 }
@@ -2659,41 +2659,83 @@ const CHALLENGES = {
   38: 'Blitzkrieg', 39: 'Anachorète', 40: 'Pusillanime', 41: 'Pétulant', 43: 'Abnégation', 44: 'Partage', 45: 'Duel',
 }
 exports.CHALLENGES = CHALLENGES
+
+// Succès de donjon : défis de la catégorie 3 de Challenge.json (« Comte Harebourg (Duo) ») ; le critère du succès (EH>263)
+// renvoie à ce défi. Le mot entre parenthèses donne la règle : un défi classique, Duo, Chrono, Premier, Dernier…
+const ACH_BASE = { 'Zombie': 1, 'Statue': 2, 'Économe': 5, 'Versatile': 6, 'Nomade': 8, 'Barbare': 9, 'Mystique': 11, 'Intouchable': 17,
+  'Mains propres': 19, 'Circulez': 21, 'Le temps qui court': 22, 'Temps qui court': 22, 'Perdu de vue': 23, 'Focus': 31, 'Survivant': 33,
+  'Hardi': 36, 'Collant': 37, 'Blitzkrieg': 38, 'Anachorète': 39, 'Pusillanime': 40, 'Pétulant': 41, 'Duel': 45 }
+const plain = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim()
+function achievementRule(c) {
+  const name = String(c.nameId || ''), desc = String(c.descriptionId || '')
+  const m = /^(.*?)\s*\(([^)]+)\)\s*$/.exec(name)
+  const subject = m ? m[1] : name, kind = m ? m[2] : ''
+  const turns = Number((/(\d+)\s*tours/.exec(desc) || [])[1]) || 0
+  if (!kind) return { type: 'win', text: 'vaincre ces boss dans le même combat' }
+  if (kind === 'Duo') return { type: 'duo', turns: turns || 40, text: `2 personnages au plus, ${turns || 40} tours au plus` }
+  if (/^Chrono/.test(kind) && turns) return { type: 'chrono', turns, text: `finir en moins de ${turns} tours` }
+  if (kind === 'Premier' || kind === 'Dernier') return { type: kind === 'Premier' ? 'first' : 'last', monster: subject, text: `achever ${subject} en ${kind.toLowerCase()}` }
+  if (kind === 'Sans se presser') return { type: 'keepmp', text: 'garder au moins 1 PM à la fin de chaque tour' }
+  const base = Object.entries(ACH_BASE).find(([k]) => plain(k) === plain(kind))
+  if (base) return { type: 'challenge', track: base[1], text: `règle du défi ${CHALLENGES[base[1]]}` }
+  return null // règle pas encore gérée par le moteur
+}
+exports.achievementRule = achievementRule
+const chName = c => c.name || CHALLENGES[c.id] || 'Défi'
+const chKey = c => c.track != null ? c.track : c.ach ? -1 : c.id
+function achFail(fight, c, why) {
+  if (c.ok !== null) return
+  c.ok = false
+  fight.session.send('ChallengeResultMessage', { challengeId: c.id, success: false })
+  journal(fight, `✗ Succès ${chName(c)} échoué : ${why}`)
+}
+const achOn = (fight, type) => (fight.ch || []).filter(c => c.ach && c.ok === null && c.rule && c.rule.type === type)
 const isTeam = f => f && f.team === TEAM_CHALLENGER && !f.summoner // personnages de l'équipe (invocations exclues)
 const isFoe = f => f && f.team === TEAM_DEFENDER
 const foesAlive = fight => fight.fighters.filter(x => isFoe(x) && x.alive && !x.summoner)
 
-function chStart(fight, ids) {
+function chStart(fight, ids, achs) {
   fight.ch = (ids || []).filter(id => CHALLENGES[id]).map(id => ({ id, ok: null }))
+  for (const a of achs || []) if (a && a.rule) fight.ch.push({ id: a.id, ok: null, ach: true, name: a.name, rule: a.rule, track: a.rule.track != null ? a.rule.track : null })
   if (!fight.ch.length) return
   const foes = foesAlive(fight)
   for (const c of fight.ch) {
     if (c.id === 3 || c.id === 4) c.target = foes[Math.floor(Math.random() * foes.length)]?.id || 0
     fight.session.send('ChallengeInfoMessage', { challengeId: c.id, targetId: c.target || 0, xpBonus: 0, dropBonus: 0 })
-    journal(fight, `⚑ Défi : ${CHALLENGES[c.id]}${c.target ? ' (cible : ' + nameOf(byId(fight, c.target)) + ')' : ''}`)
+    journal(fight, c.ach ? `★ Succès : ${chName(c)} (${c.rule.text})` : `⚑ Défi : ${CHALLENGES[c.id]}${c.target ? ' (cible : ' + nameOf(byId(fight, c.target)) + ')' : ''}`)
   }
   fight.chs = { usedFight: {}, usedTurn: {}, element: null, attacked: null, attackedBy: {}, blitz: {}, killers: {} }
+  for (const c of achOn(fight, 'duo')) {
+    const n = fight.fighters.filter(isTeam).length
+    if (n > 2) achFail(fight, c, `${n} personnages dans l'équipe`)
+  }
 }
 function chFail(fight, id, why) {
-  const c = (fight.ch || []).find(x => x.id === id && x.ok === null)
-  if (!c) return
-  c.ok = false
-  fight.session.send('ChallengeResultMessage', { challengeId: id, success: false })
-  journal(fight, `✗ Défi ${CHALLENGES[id]} échoué : ${why}`)
+  // un défi classique, et les succès qui suivent sa règle
+  for (const c of (fight.ch || []).filter(x => chKey(x) === id && x.ok === null)) {
+    if (c.ach) { achFail(fight, c, why); continue }
+    c.ok = false
+    fight.session.send('ChallengeResultMessage', { challengeId: c.id, success: false })
+    journal(fight, `✗ Défi ${CHALLENGES[id]} échoué : ${why}`)
+  }
 }
-const chOn = (fight, id) => (fight.ch || []).some(c => c.id === id && c.ok === null)
+const chOn = (fight, id) => (fight.ch || []).some(c => chKey(c) === id && c.ok === null)
 function chWin(fight) {
   for (const c of fight.ch || []) if (c.ok === null) {
     if (c.id === 44 && fight.fighters.filter(isTeam).some(p => !fight.chs.killers[p.id])) { chFail(fight, 44, 'un personnage n\'a rien achevé'); continue }
+    if (c.ach && c.rule.type === 'duo' && fight.round > c.rule.turns) { achFail(fight, c, `${fight.round} tours`); continue }
+    if (c.ach && c.rule.type === 'chrono' && fight.round >= c.rule.turns) { achFail(fight, c, `${fight.round} tours`); continue }
     c.ok = true
     fight.session.send('ChallengeResultMessage', { challengeId: c.id, success: true })
-    journal(fight, `✓ Défi ${CHALLENGES[c.id]} réussi`)
+    journal(fight, c.ach ? `✓ Succès ${chName(c)} réussi` : `✓ Défi ${CHALLENGES[c.id]} réussi`)
   }
 }
 // début / fin de tour d'un personnage
 function chTurnStart(fight, f) {
   if (!fight.ch || !fight.ch.length) return
   if (isFoe(f) && chOn(fight, 38) && fight.chs.blitz[f.id]) chFail(fight, 38, `${nameOf(f)} a joué après avoir été attaqué`)
+  for (const c of achOn(fight, 'duo')) if (fight.round > c.rule.turns) achFail(fight, c, `plus de ${c.rule.turns} tours`)
+  for (const c of achOn(fight, 'chrono')) if (fight.round >= c.rule.turns) achFail(fight, c, `${c.rule.turns} tours atteints`)
   if (!isTeam(f)) return
   f._chStart = f.cell; f._chMp = 0; fight.chs.usedTurn = {}
 }
@@ -2708,6 +2750,7 @@ function chTurnEnd(fight, f) {
   if (chOn(fight, 40) && near(false)) chFail(fight, 40, `${nameOf(f)} est au contact d'un adversaire`)
   if (chOn(fight, 37) && !near(true)) chFail(fight, 37, `${nameOf(f)} n'est pas à côté d'un allié`)
   if (chOn(fight, 39) && near(true)) chFail(fight, 39, `${nameOf(f)} est à côté d'un allié`)
+  for (const c of achOn(fight, 'keepmp')) if (f.mp < 1) achFail(fight, c, `${nameOf(f)} a fini son tour sans PM`)
 }
 function chMove(fight, f, cost) { if (fight.ch && isTeam(f)) f._chMp = (f._chMp || 0) + cost }
 function chCast(fight, f, spellId) {
@@ -2763,6 +2806,13 @@ function chKill(fight, source, target) {
   if (chOn(fight, 10) && others.some(x => lvl(x) < lvl(target))) chFail(fight, 10, `${nameOf(target)} achevé avant un adversaire de plus petit niveau`)
   if (chOn(fight, 25) && others.some(x => lvl(x) > lvl(target))) chFail(fight, 25, `${nameOf(target)} achevé avant un adversaire de plus haut niveau`)
   if (chOn(fight, 9) && !fight._weaponHit) chFail(fight, 9, `${nameOf(target)} n'a pas été achevé à l'arme`)
+  const named = c => plain(nameOf(target)) === plain(c.rule.monster)
+  for (const c of achOn(fight, 'first')) {
+    if (named(c) && fight.chs.foeKills) achFail(fight, c, `${nameOf(target)} n'est pas tombé en premier`)
+    else if (!named(c) && foesAlive(fight).some(x => x !== target && plain(nameOf(x)) === plain(c.rule.monster))) achFail(fight, c, `${nameOf(target)} achevé avant ${c.rule.monster}`)
+  }
+  for (const c of achOn(fight, 'last')) if (named(c) && others.length) achFail(fight, c, `${nameOf(target)} achevé avant les autres`)
+  fight.chs.foeKills = (fight.chs.foeKills || 0) + 1
   const c3 = (fight.ch || []).find(c => c.id === 3), c4 = (fight.ch || []).find(c => c.id === 4)
   if (c3 && chOn(fight, 3) && target.id !== c3.target && byId(fight, c3.target)?.alive) chFail(fight, 3, `${nameOf(target)} tué avant la cible désignée`)
   if (c4 && chOn(fight, 4) && target.id === c4.target && others.length) chFail(fight, 4, 'la cible désignée est morte trop tôt')

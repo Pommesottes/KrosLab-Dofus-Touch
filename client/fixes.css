@@ -30,4 +30,4 @@ body, html {
 }
 
 /* Labo : boutique et émoticônes inutiles (le menu est réduit par un correctif de server.js) */
-.shopBtn, .emoteBtn, .dailyQuestFloatingToolbar { display: none !important; }
+.shopBtn, .shopFloatingToolbar, .emoteBtn, .dailyQuestFloatingToolbar, .showFightsButton { display: none !important; }

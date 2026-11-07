@@ -182,6 +182,7 @@ button { cursor: pointer; }
 
 .chips { display: flex; flex-wrap: wrap; gap: 5px; }
 .chips button { background: var(--page); border: 1px solid var(--line); border-radius: 14px; padding: 3px 10px; font-size: 13px; color: var(--muted); }
+.chips button:disabled { opacity: .45; cursor: not-allowed; }
 .chips button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--ink); font-weight: 600; }
 
 /* ---------- terrain */

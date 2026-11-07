@@ -346,6 +346,23 @@ function renderChallenges() {
 }
 api('challenges').then(l => { challengeList = l; renderChallenges() }).catch(() => {})
 
+// succès du donjon : proposés d'après les monstres du scénario (4 au maximum)
+let achKey = null, achList = []
+async function renderAchievements() {
+  sc.achievements = sc.achievements || []
+  const key = [...new Set(sc.monsters.map(m => m.id))].sort().join(',')
+  if (key !== achKey) { achKey = key; try { achList = key ? await api('succes?monsters=' + key) : [] } catch { achList = [] } }
+  sc.achievements = sc.achievements.filter(id => achList.some(a => a.id === id))
+  $('#achCount').textContent = sc.achievements.length ? `${sc.achievements.length} choisi${sc.achievements.length > 1 ? 's' : ''}` : ''
+  $('#achEmpty').hidden = achList.length > 0
+  $('#achievements').innerHTML = achList.map(a => `<button aria-pressed="${sc.achievements.includes(a.id)}" data-id="${a.id}" ${a.rule ? '' : 'disabled'} title="${esc(a.desc + (a.rule ? '' : ' (règle pas encore gérée)'))}">${esc(a.name)}</button>`).join('')
+  $$('#achievements button').forEach(b => b.addEventListener('click', () => {
+    const id = Number(b.dataset.id)
+    sc.achievements = sc.achievements.includes(id) ? sc.achievements.filter(x => x !== id) : sc.achievements.length >= 4 ? (toast('4 succès au maximum.', true), sc.achievements) : [...sc.achievements, id]
+    changed(); renderAchievements()
+  }))
+}
+
 async function loadBreeds() {
   try {
     breeds = await api('breeds')
@@ -562,6 +579,7 @@ function renderRoster() {
   const ul = $('#roster')
   ul.innerHTML = ''
   $('#rosterEmpty').hidden = sc.monsters.length > 0
+  renderAchievements()
   $('#autoPlace').hidden = !sc.monsters.some(m => m.cell == null) && !sc.allies.some(a => a.cell == null)
   sc.monsters.forEach((m, i) => {
     const li = document.createElement('li')
@@ -677,7 +695,7 @@ async function applyPreset(p) {
   sc.monsters = p.monsters.map(m => ({ id: m.id, name: m.name, image: m.image, grades: m.grades, origin: m.origin, stats: m.stats,
     grade: m.grades[m.grades.length - 1].grade, cell: null, ai: null }))
   sc.monsters.forEach(portrait)
-  sc.name = p.name; nameInput.value = p.name
+  sc.name = p.name; nameInput.value = p.name; sc.achievements = []
   // ton personnage d'un côté de la salle, la salle du boss en face
   if (!sc.playerCells.length) {
     const cells = []
@@ -738,7 +756,7 @@ document.addEventListener('click', e => { if (!openMenu.contains(e.target)) open
 
 async function hydrate(raw, meta) {
   sc = { name: raw.name, mapId: raw.mapId, terrain: raw.terrain || {}, playerCells: raw.playerCells || [], monsters: [],
-    allies: (raw.allies || []).map(a => ({ ...a })), self: raw.self || {}, challenges: raw.challenges || [],
+    allies: (raw.allies || []).map(a => ({ ...a })), self: raw.self || {}, challenges: raw.challenges || [], achievements: raw.achievements || [],
     turnTime: raw.turnTime === undefined ? 30 : raw.turnTime }
   nameInput.value = sc.name
   turnTimeSel.value = String(sc.turnTime)

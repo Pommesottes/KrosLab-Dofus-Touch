@@ -124,6 +124,21 @@ async function listPresets(q) {
   }))
 }
 
+// succès de donjon possibles pour ces monstres : défis de la catégorie 3 dont le nom cite l'un d'eux
+async function listAchievements(ids) {
+  const want = String(ids || '').split(',').map(Number).filter(Boolean)
+  if (!want.length) return []
+  const [all, mons] = await Promise.all([X.getClass('Challenge').catch(() => ({})), X.getClass('Monsters')])
+  const names = [...new Set(want.map(id => mons[id] && norm(mons[id].nameId)).filter(n => n && n.length > 3))]
+  const rule = require('./fight').achievementRule
+  // « Harebourg et Klime » : chaque boss cité doit être dans le scénario ; sinon le nom avant la parenthèse
+  const has = part => names.some(n => n.includes(norm(part)))
+  const fits = c => { const name = String(c.nameId).replace(/\s*\([^)]*\)\s*$/, ''); return / et /.test(name) ? name.split(' et ').every(has) : has(name) }
+  return Object.values(all).filter(c => c.categoryId === 3 && fits(c))
+    .map(c => { const r = rule(c); return { id: c.id, name: c.nameId, desc: String(c.descriptionId || ''), rule: r ? r.text : null } })
+    .sort((a, b) => a.name.localeCompare(b.name))
+}
+
 async function listBreeds() {
   const breeds = await X.getClass('Breeds')
   return Object.values(breeds).filter(b => b.id > 0 && b.id < 50 && b.shortNameId).sort((a, b) => a.sortIndex - b.sortIndex || a.id - b.id)
@@ -291,6 +306,7 @@ function clean(sc) {
     playerCells: sc.playerCells.map(Number),
     self: build(sc.self || {}),
     challenges: (sc.challenges || []).map(Number).filter(id => require('./fight').CHALLENGES[id]).slice(0, 6),
+    achievements: [...new Set((sc.achievements || []).map(Number).filter(id => id > 0))].slice(0, 4),
     allies: (sc.allies || []).slice(0, 7).map(a => ({ name: String(a.name || '').slice(0, 30), breed: Number(a.breed) || 1, sex: !!a.sex,
       level: Math.max(1, Math.min(200, Number(a.level) || 1)), cell: a.cell == null ? null : Number(a.cell), ...build(a) })),
     monsters: sc.monsters.map(m => ({ id: Number(m.id), grade: Number(m.grade) || 1, cell: Number(m.cell),
@@ -338,6 +354,7 @@ exports.api = async function (method, route, q, body) {
   if (head === 'monsters') return searchMonsters(q.q)
   if (head === 'breeds') return listBreeds()
   if (head === 'presets') return listPresets(q.q)
+  if (head === 'succes') return listAchievements(q.monsters)
   if (head === 'challenges') { const C = require('./fight').CHALLENGES; const all = await X.getClass('Challenge').catch(() => ({}))
     return Object.keys(C).map(Number).map(id => ({ id, name: C[id], desc: String((all[id] || {}).descriptionId || '').replace(/<[^>]+>/g, '').split('\n')[0] })) }
   if (head === 'slots') return SLOTS.map(({ pos, key, name }) => ({ pos, key, name }))
