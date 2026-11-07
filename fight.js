@@ -476,30 +476,44 @@ function zoneCells(fight, caster, target, raw) {
 }
 
 function targetsFor(fight, caster, cells, mask) {
-  // masque Dofus : a/A alliés/ennemis, c/C lanceur, h/H personnages, m/M monstres, i/I s/S d/D invocations,
-  // E12/e12 cible avec/sans l'état 12, *E12/*e12 : condition sur le lanceur
-  const m = String(mask || 'a,A').split(',').map(x => x.trim()).filter(Boolean)
-  const st = (re) => m.filter(x => re.test(x)).map(x => Number(x.replace(/\D/g, '')))
+  // masque de cible, mêmes règles que le client (verifySpellEffectMask) :
+  // a : alliés, lanceur compris ; g : alliés sans le lanceur ; A : ennemis ; c/C : lanceur ; h/H personnages ; m/M monstres ;
+  // i/I invocations ; s/S invocations fixes ; j/J invocations des deux sortes ; l/L joueurs.
+  // Conditions : E12/e12 avec/sans l'état, *E12/*e12 sur le lanceur, F/f monstre, B/b classe, V/v seuil de PV, P/p lié ou non par invocation, K porté.
+  const parts = String(mask || 'a,A').split('#').join('').split(',').map(x => x.trim()).filter(Boolean)
+  const st = (re) => parts.filter(x => re.test(x)).map(x => Number(x.replace(/\D/g, '')))
   const need = st(/^E\d+$/), forbid = st(/^e\d+$/), cNeed = st(/^\*E\d+$/), cForbid = st(/^\*e\d+$/)
-  const only = st(/^F\d+$/), not = st(/^f\d+$/)
+  const only = st(/^F\d+$/), not = st(/^f\d+$/), breeds = st(/^B\d+$/), notBreeds = st(/^b\d+$/), lifeAbove = st(/^v\d+$/), lifeBelow = st(/^V\d+$/)
+  const related = parts.includes('P'), unrelated = parts.includes('p'), carried = parts.includes('K')
   const mid = f => f.monster ? f.monster.id : -1
   if (cNeed.some(s => !hasState(caster, s)) || cForbid.some(s => hasState(caster, s))) return []
-  const kinds = new Set(m.filter(x => /^[a-zA-Z]$/.test(x)))
-  if (!kinds.size) kinds.add('a').add('A')
-  const kindOf = f => f.isPlayer ? 'h' : f.summoner ? 'i' : 'm'
-  const hit = (f, lower) => {
-    const k = kindOf(f)
-    const t = c => kinds.has(lower ? c : c.toUpperCase())
-    return t('a') || t('g') || t(k) || (k === 'i' && (t('s') || t('d')))
+  const kinds = new Set(parts.filter(x => /^[a-zA-Z]$/.test(x) && !'PpK'.includes(x)))
+  // lanceur et cible liés : l'un a invoqué l'autre, ou même invocateur
+  const linked = f => f === caster || (!!(f.summoner || caster.summoner) && (f.summoner === caster.summoner || f.summoner === caster.id || caster.summoner === f.id))
+  const classes = f => {
+    if (f === caster) return 'caC'
+    const ally = f.team === caster.team
+    if (f.summoner && !f.isPlayer) return !f.maxMp ? (ally ? 'agsj' : 'ASJ') : (ally ? 'agij' : 'AIJ')
+    if (f.monster) return ally ? 'agm' : 'AM'
+    return ally ? 'gahl' : 'AHL'
   }
   // effet réservé au lanceur (masque « C ») : il le reçoit où qu'il soit
-  const onlyCaster = [...kinds].every(k => k === 'C' || k === 'c')
+  const onlyCaster = kinds.size > 0 && [...kinds].every(k => k === 'C' || k === 'c')
   return fight.fighters.filter(f => f.alive && (cells.includes(f.cell) || (onlyCaster && f === caster))).filter(f => {
+    if (f === caster && kinds.has('g')) return false
+    if (![...classes(f)].some(c => kinds.has(c))) return false
     if (need.some(s => !hasState(f, s)) || forbid.some(s => hasState(f, s))) return false
     if (only.length && !only.includes(mid(f))) return false
     if (not.includes(mid(f))) return false
-    if (f === caster) return kinds.has('C') || kinds.has('c') || (kinds.has('a') && kinds.size === 1)
-    return hit(f, f.team === caster.team)
+    const breed = f.character ? f.character.breed : 0
+    if (breeds.length && !breeds.includes(breed)) return false
+    if (notBreeds.includes(breed)) return false
+    const pct = f.life / f.maxLife * 100
+    if (lifeAbove.some(v => pct < v) || lifeBelow.some(v => pct >= v)) return false
+    if (related && !linked(f)) return false
+    if (unrelated && linked(f)) return false
+    if (carried && !f.carriedBy) return false
+    return true
   })
 }
 
@@ -631,10 +645,21 @@ function explodeBomb(fight, by, bomb) {
   if (!sb || !bomb.alive || bomb._exploding) return
   bomb._exploding = true
   const grade = bomb.monster.grade || 1
-  journal(fight, `  ${nameOf(bomb)} explose${bomb.carac.spellPct ? ` (combo +${bomb.carac.spellPct} %)` : ''}`)
-  castSub(fight, bomb, bomb.cell, sb.explodSpellId, grade)
-  if (bomb.alive) kill(fight, by, bomb)
-  castSub(fight, bomb, bomb.cell, sb.chainReactionSpellId, grade)
+  // toutes les bombes de la réaction en chaîne explosent avec le combo cumulé (client : getComboCoeffBomb)
+  const first = fight._chainCombo === undefined
+  if (first) fight._chainCombo = bombChain(fight, bomb).reduce((n, b) => n + (b.carac.spellPct || 0), 0)
+  const combo = fight._chainCombo, own = bomb.carac.spellPct
+  try {
+    journal(fight, `  ${nameOf(bomb)} explose${combo ? ` (combo +${combo} %)` : ''}`)
+    bomb.carac.spellPct = combo
+    castSub(fight, bomb, bomb.cell, sb.explodSpellId, grade)
+    bomb.carac.spellPct = own
+    if (bomb.alive) kill(fight, by, bomb)
+    castSub(fight, bomb, bomb.cell, sb.chainReactionSpellId, grade)
+  } finally {
+    bomb.carac.spellPct = own
+    if (first) delete fight._chainCombo
+  }
 }
 
 // ------------------------------------------------------------------ porter / lancer (Pandawa)
@@ -739,14 +764,42 @@ function advance(fight, f, cell, n) {
   f.cell = cur
 }
 
-function pushTarget(fight, source, target, cells, towardSource) {
-  if (UNMOVABLE.some(st => hasState(target, st))) return
-  const from = P(towardSource ? target.cell : source.cell), to = P(towardSource ? source.cell : target.cell)
-  let sx = Math.sign(to.x - from.x), sy = Math.sign(to.y - from.y)
-  if (!towardSource) { sx = Math.sign(P(target.cell).x - P(source.cell).x); sy = Math.sign(P(target.cell).y - P(source.cell).y) }
-  if (sx && sy) return // poussée seulement en ligne droite
+// direction de a vers b : diagonale si elle est exacte (2 de force par case), sinon l'axe le plus proche
+function dirBetween(a, b) {
+  const dx = b.x - a.x, dy = b.y - a.y
+  if (!dx && !dy) return null
+  if (Math.abs(dx) === Math.abs(dy)) return { sx: Math.sign(dx), sy: Math.sign(dy), step: 2 }
+  return Math.abs(dx) > Math.abs(dy) ? { sx: Math.sign(dx), sy: 0, step: 1 } : { sx: 0, sy: Math.sign(dy), step: 1 }
+}
+// directions du client (getNearestCellInDirection)
+const DIRECTIONS = [[1, 1], [1, 0], [1, -1], [0, -1], [-1, -1], [-1, 0], [-1, 1], [0, 1]]
+// zones dont la référence de poussée est la case visée (client : hasMinSize) ; pour les autres, c'est le lanceur
+const CENTERED_ZONES = 'XTCQ+#-UR'
+// direction d'une poussée ou attirance d'un sort (client : _pullPushEffects) ; diceSide : 1 depuis le lanceur,
+// 2 la case centrale ne bouge pas, 3 même sens pour tous (lanceur → centre), 4 sens fixe (poussée) ou arrêt au centre (attirance)
+function spellPushDir(caster, t, center, e, pull) {
+  const side = e.diceSide || 0
+  if ((side === 2 || (pull && side === 4)) && t.cell === center) return null
+  const R = P(t.cell), H = P(caster.cell), V = P(center)
+  if (side === 3) return pull ? dirBetween(V, H) : dirBetween(H, V)
+  if (side === 4 && !pull) { const [sx, sy] = DIRECTIONS[e.value] || []; return sx === undefined ? null : { sx, sy, step: sx && sy ? 2 : 1 } }
+  const shape = (e.rawZone || 'P')[0]
+  let ref = t.cell === center || !CENTERED_ZONES.includes(shape) ? caster.cell : center
+  if (side === 1) ref = caster.cell
+  if (ref === t.cell) ref = caster.cell
+  return pull ? dirBetween(R, P(ref)) : dirBetween(P(ref), R)
+}
+
+// o : dir (sens calculé par spellPushDir), noDamage (effet 1103), force (ignore Indéplaçable), stopAt (case d'arrêt)
+function pushTarget(fight, source, target, cells, towardSource, o = {}) {
+  if (!o.force && UNMOVABLE.some(st => hasState(target, st))) return
+  const S = P(source.cell), T = P(target.cell)
+  const dir = o.dir || (towardSource ? dirBetween(T, S) : dirBetween(S, T))
+  if (!dir) return
+  const { sx, sy, step } = dir
   let cur = target.cell, left = 0, hit = null, mark = null
-  for (let i = 0; i < cells; i++) {
+  for (let i = 0; i < cells; i += step) {
+    if (o.stopAt === cur) break
     const p = P(cur), nxt = cellAt(p.x + sx, p.y + sy)
     if (nxt < 0 || !fightWalkable(fight.map, nxt) || occupied(fight, nxt)) {
       left = cells - i
@@ -761,10 +814,11 @@ function pushTarget(fight, source, target, cells, towardSource) {
   if (cur !== target.cell) {
     fight.session.send('GameActionFightSlideMessage', { actionId: towardSource ? 6 : 5, sourceId: source.id, targetId: target.id, startCellId: target.cell, endCellId: cur })
     target.cell = cur
+    fireTriggers(fight, target, /^ML?$/) // « si la cible est déplacée » : combo d'Aimantation, de Croisement…
   }
   if (!towardSource) bossOnPush(fight, source, target, hit, left, sx, sy)
   // poussée bloquée (obstacle ou combattant) : dommages de poussée, seulement quand on repousse (pas quand on attire)
-  if (!towardSource && left > 0) {
+  if (!towardSource && left > 0 && !o.noDamage) {
     const base = (levelOf(source) / 2 + (source.carac.pushDamage || 0) + 32) * left / 4
     const dmg = Math.max(0, Math.floor(base) - (target.carac.pushResist || 0))
     if (dmg > 0) { journal(fight, `  ${nameOf(target)} est bloqué (${left} case${left > 1 ? 's' : ''} restante${left > 1 ? 's' : ''})`); loseLife(fight, source, target, dmg, 80) }
@@ -776,6 +830,7 @@ function pushTarget(fight, source, target, cells, towardSource) {
   if (mark) { triggerTrap(fight, target, mark); if (!fight.session._seqDepth) checkEnd(fight) }
 }
 
+const PUSH_EFFECTS = new Set([5, 6, 1021, 1022, 1103])
 const unhandled = new Set()
 const note = (id, why = 'pas encore géré') => { if (!unhandled.has(id)) { unhandled.add(id); G.log(`effet ${id} ${why}`) } }
 function applyEffect(fight, caster, cell, e, crit, spellId) {
@@ -805,7 +860,10 @@ function applyEffect(fight, caster, cell, e, crit, spellId) {
     for (const t of targets) if (t.alive) addBuff(fight, caster, t, e, spellId)
     return
   }
-  for (const t of targets) {
+  // poussée : du plus loin au plus près du centre, pour ne pas se bloquer ; attirance : l'inverse
+  const pulling = id === 6 || id === 1022
+  const order = PUSH_EFFECTS.has(id) ? [...targets].sort((a, b) => (G.dist(b.cell, cell) - G.dist(a.cell, cell)) * (pulling ? -1 : 1)) : targets
+  for (const t of order) {
     if (!t.alive) continue
     if (id >= 96 && id <= 100) loseLife(fight, caster, t, computeDamage(caster, t, { ...e, _spell: spellId }, crit), id)
     else if (id >= 91 && id <= 95) { const l = loseLife(fight, caster, t, computeDamage(caster, t, { ...e, _spell: spellId }, crit), id); gainLife(fight, caster, caster, Math.floor(l / 2), 108) }
@@ -843,7 +901,6 @@ function applyEffect(fight, caster, cell, e, crit, spellId) {
     else if (id === 1100 && t.prevCell != null) teleport(fight, caster, t, t.prevCell, 'revient à sa position précédente')
     else if (id === 1099 && t.turnStartCell != null) teleport(fight, caster, t, t.turnStartCell, 'revient à sa position de début de tour')
     else if (id === 1105) { const a = P(caster.cell), b = P(t.cell); teleport(fight, caster, t, cellAt(2 * a.x - b.x, 2 * a.y - b.y), 'est téléporté (symétrie)') }
-    else if (id === 1103) pushTarget(fight, caster, t, roll(e) || 1, false)
     else if (id === 1009) explodeBomb(fight, caster, t)
     else if (id === 2027) makeControllable(fight, caster, t)
     else if (id === 405) { const c = t.cell; kill(fight, caster, t); summon(fight, caster, c, e) } // tue et remplace par une invocation
@@ -874,8 +931,11 @@ function applyEffect(fight, caster, cell, e, crit, spellId) {
     else if (id === 108) gainLife(fight, caster, t, Math.floor(roll(e) * (100 + caster.carac.intelligence) / 100) + caster.carac.heal, id)
     else if (id === 101 || id === 168) removePoints(fight, caster, t, 'ap', roll(e), id === 101, e)
     else if (id === 127 || id === 169 || id === 77) removePoints(fight, caster, t, 'mp', roll(e), id !== 169, e)
-    else if (id === 5) pushTarget(fight, caster, t, roll(e) || 1, false)
-    else if (id === 6) pushTarget(fight, caster, t, roll(e) || 1, true)
+    else if (PUSH_EFFECTS.has(id)) { // diceSide n'est pas un dé ici : c'est le mode de la poussée
+      const pull = id === 6 || id === 1022
+      const dir = spellPushDir(caster, t, cell, e, pull)
+      if (dir) pushTarget(fight, caster, t, e.diceNum || 1, pull, { dir, noDamage: id === 1103, force: id === 1021 || id === 1022, stopAt: pull && e.diceSide === 4 ? cell : undefined })
+    }
     else note(id)
   }
   if (id === 51) throwCarried(fight, caster, cell) // lance l'entité portée
@@ -1513,7 +1573,9 @@ const STEAL = { 320: [116, 117], 266: [152, 123], 267: [153, 125], 268: [154, 11
 const STAT_FIELD = { strength: 'strength', intelligence: 'intelligence', chance: 'chance', agility: 'agility', wisdom: 'wisdom',
   allDamagesBonus: 'damages', damagesBonusPercent: 'power', healBonus: 'heal', criticalHit: 'crit', range: 'range', prospecting: 'prospecting' }
 const RES_EL = { earth: 'earth', water: 'water', air: 'air', fire: 'fire', neutral: 'neutral' }
-let nextBuffUid = 1
+// rechargement à chaud : chaque version du module prend une plage d'identifiants neuve, pour ne pas heurter le combat en cours
+const RELOADS = global.__laboReloads = (global.__laboReloads || 0) + 1
+let nextBuffUid = RELOADS * 100000
 
 const STAT_LABEL = { actionPoints: 'PA', movementPoints: 'PM', range: 'PO', strength: 'Force', intelligence: 'Intelligence', chance: 'Chance',
   agility: 'Agilité', wisdom: 'Sagesse', vitality: 'Vitalité', allDamagesBonus: 'Dommages', damagesBonusPercent: 'Puissance', criticalHit: 'Critique',
@@ -1665,7 +1727,7 @@ function addBuff(fight, caster, target, e, spellId) {
     return triggered(base.value, 0, base.value) // le client affiche param1
   }
   // autre effet déclenché (début/fin de tour, dommages subis) : rejoué tel quel au déclenchement
-  if (/TB|TE|D|E[Oo]\d+/.test(trig)) {
+  if (/TB|TE|D|E[Oo]\d+|^ML?$/.test(trig)) {
     base.kind = 'trigger'; base.trig = trig
     target.buffs.push(base)
     return triggered(e.diceNum || 0, e.diceSide || 0, e.value || 0)
@@ -1783,7 +1845,8 @@ function armorReduce(fight, source, target, amount) {
 }
 
 // =================================================================== DONNÉES COMMUNES
-let DATA = null
+// les données survivent au rechargement à chaud : un mur ou un glyphe peut se déclencher sans passer par loadData
+let DATA = global.__laboData || null
 async function loadData() {
   if (DATA) return DATA
   const [monsters, spells, levels, spellEffects, states, bombs] = await Promise.all(['Monsters', 'Spells', 'SpellLevels', 'SpellEffects', 'SpellStates', 'SpellBombs']
@@ -1795,7 +1858,7 @@ async function loadData() {
     ;(byLevel[k] = byLevel[k] || []).push(se.id)
   }
   for (const k in byLevel) byLevel[k].sort((a, b) => a - b)
-  DATA = { monsters, spells, levels, byLevel, spellEffects: spellEffects || {}, states: states || {}, bombs: bombs || {} }
+  DATA = global.__laboData = { monsters, spells, levels, byLevel, spellEffects: spellEffects || {}, states: states || {}, bombs: bombs || {} }
   return DATA
 }
 const effectUids = (levelId, crit) => (DATA && DATA.byLevel[`${levelId}:${crit ? 1 : 0}`]) || []
@@ -1841,7 +1904,7 @@ function summon(fight, caster, cell, e) {
 }
 
 // =================================================================== GLYPHES ET PIÈGES
-let nextMarkId = 1
+let nextMarkId = RELOADS * 10000
 function addMark(fight, caster, cell, e, castSpellId) {
   const spell = DATA && DATA.spells[e.diceNum]
   if (!spell) return note(e.effectId, `glyphe/piège : sort ${e.diceNum} inconnu`)
@@ -2473,4 +2536,7 @@ exports._glyphsAtTurnStart = glyphsAtTurnStart
 exports._moveFighter = moveFighter
 exports._endTurn = endTurn
 exports._pushTarget = pushTarget
+exports._explodeBomb = explodeBomb
+exports._targetsFor = targetsFor
+exports._spellPushDir = spellPushDir
 exports._boss = { bossStart, bossTurnStart, pushTarget, kill, loseLife, hasState, rotateCell, hareRapprochement }

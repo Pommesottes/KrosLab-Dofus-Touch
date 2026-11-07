@@ -66,9 +66,12 @@ Les fichiers sont à la racine de `dossier du projet`. Node.js, dépendances `pr
 - **Exports pour les tests** : `_monsterTurn`, `_aiProfile`, `_zoneCells`, `_updateWalls`, `_glyphsAtTurnStart`, `_moveFighter`, `_endTurn`, `_pushTarget`, `_boss`.
 
 ## Décisions déjà prises (à ne pas remettre en cause sans raison)
+- **Sorts classiques uniquement, pour l'instant.** Les versions de la fonctionnalité Dédale (« - Novice », « - Expert », « - Maître α/β », monstres β) sont exclues : ne pas s'y référer, leurs effets diffèrent. La référence, c'est `breedSpellsId` de la classe (`donnees/raw/fr/Breeds.json`).
 - **Le moteur suit les données du jeu.** Les effets sont lus dans SpellLevels. Les effets `isPreview` servent seulement à l'infobulle et ne sont jamais appliqués. Une durée de -1 veut dire permanent.
 - **Cibles figées au lancement d'un sort.** Les cibles sont calculées au début du sort (`_targets`), sinon les combos partent en cascade. `_targets` est retiré avant d'être stocké dans un buff, sinon les sauvegardes JSON cassent.
 - **Un masque qui ne contient que `C`** s'applique au lanceur, où qu'il soit.
+- **Masques de cible** : mêmes règles que le client (`verifySpellEffectMask`). `a` inclut le lanceur s'il est dans la zone, `g` l'exclut ; `P`/`p` = lié ou non par invocation.
+- **Poussées et attirances de sort** : comme le client (`_pullPushEffects`), dans `spellPushDir`. Référence : case visée pour les zones à taille minimale, sinon lanceur ; cible au centre : lanceur. `diceSide` n'est pas un dé mais un mode (1 à 4). Diagonale exacte : 2 de force par case ; sinon axe le plus proche.
 - **IA façon Araknemu.** Chaque lancer possible est simulé puis noté selon le profil du monstre. « Ramener un allié mort » passe en premier. Les ennemis invisibles sont ignorés.
 - **Rechargement d'un état** : il passe d'abord par le mode hors combat. Ordre : `labRestore` → CurrentMap → MapInformationsRequest → `fight.restore`. Ensuite :
   - le message de reprise doit contenir `spellCasts: []` et `slavesInfo: []`, sinon le client plante (`_restoreSpellInfos`) ;
@@ -115,6 +118,7 @@ Les fichiers sont à la racine de `dossier du projet`. Node.js, dépendances `pr
 - Invisibilité (Sram), interception et châtiment (Sacrieur), bombes du Roublard, porter et lancer du Pandawa.
 - Effets fréquents de monstres et de boss ; ramener un allié mort (Mamansot).
 - Défis, sauvegardes d'état sur disque, journal, édition des combattants.
+- Poussées et attirances de zone, Aimantation (combo compris), Botte : vérifiées en jeu par script le 7 novembre 2026. Rechargement à chaud en plein combat aussi. Combo cumulé des explosions et mort à la formation d'un mur : hors jeu seulement.
 - Murs de bombes : vérifiés en jeu le 5 novembre 2026 par script (bombes et mur visibles, dégâts à la formation, poussée et attirance arrêtées sur le mur, poussée arrêtée sur un piège, dégâts en début et fin de tour, combo d'une bombe). Cumul du combo de plusieurs bombes vérifié hors jeu seulement (`tests/walls.js`). Déplacer un combattant avec `states/edit` ne déclenche pas les murs ni les pièges.
 - Zones de sort ajoutées (Q, +, #, `*`, V, U, D, W, I, R, -, /, l, rayon minimal) et immunité à un sort (1044) : vérifiées hors jeu seulement.
 - Comte Harebourg : confusion (la case visée tourne) et Fuseau (l'attaquant tourne de π) vérifiés en jeu ; le reste hors jeu.
@@ -135,10 +139,12 @@ Les fichiers sont à la racine de `dossier du projet`. Node.js, dépendances `pr
 4. **Prise de contrôle (2027)** : à tester en jeu.
 5. **Effets au sens inconnu** : 1123 (Putsch, Insolence, Tranchaînement), 2945 (Ataraxie). Zones rares non gérées : `;`, Z, B (traitées comme une seule case). Effets d'apparence ou de couleur ignorés (cosmétiques).
 6. Orientation déduite, non confirmée, des zones cône (V), demi-cercle (U) et damier (D).
-7. **Murs de bombes, points à confirmer en jeu** : arrêt en marchant (supposé), limite d'activations par tour (guide), murs en diagonale des bombes β, retrait du Mur d'Air ou d'Eau sur le Roublard (masque `a,A`). `explodeBomb` n'additionne pas encore le combo de la chaîne, contrairement au client.
+7. **Murs de bombes, points à confirmer en jeu** : arrêt en marchant (supposé), limite d'activations par tour (guide).
+8. **Déclencheurs non gérés** dans les sorts classiques (509 sorts atteignables depuis les classes) : `MD`, `X`, `DT`, `DBE`, `TP`, `H`, `DP`, `DTB`, `DTE`, `A`, `DBA`, `mS`, `MDM`, `HC`, `MPC`, `HCP`, `CC`, `Y`, `R`, `DG`, `DS`. Gérés : `I`, `D`, `DM`, `DR`, `TB`, `TE`, `EO#`, `Eo#`, `M`, `ML`. Faire aussi l'inventaire des effets classiques non gérés.
 
 ## Pièges déjà rencontrés
 - Le client n'accepte pas n'importe quel message. Toujours vérifier dans `cache/client/script.js` ce qu'il lit, par exemple `addMark` lit `SpellEffects[effectId].rawZone`.
+- Un sort peut exiger une case occupée (`needTakenCell`, par exemple Aimantation) : sinon le serveur refuse le lancer sans rien écrire dans le journal de combat.
 - Dans les tests hors jeu, l'objet combat doit avoir `map`, sinon aucune case n'est praticable. La fin de combat appelle `G.setLife` et `G.xpPreview` : à simuler, ou quitter avec `process.exit`.
 - Liste des états : utiliser le sélecteur `[data-tab]`, il entrait en conflit avec un autre sélecteur.
 - PM négatifs en début de tour : valeur bornée à 0.
@@ -148,7 +154,7 @@ Les fichiers sont à la racine de `dossier du projet`. Node.js, dépendances `pr
 - Le Mansot Royal n'a pas le sort de résurrection. Pour tester la résurrection, prendre le Mamansot.
 - Le jet de Karcham doit être lancé en ligne (`castInLine`).
 - `labo.log` peut sembler figé si on le relit sans qu'il ait changé.
-- Recharger `fight.js` pendant un combat remet `DATA` à null : le prochain mur ou glyphe déclenché plante le tour (`fireMark`). Relancer un combat après une modification.
+- Recharger `fight.js` pendant un combat est sûr : `DATA` survit dans `global.__laboData` et chaque version prend une plage d'identifiants neuve. Si `loadData` change, redémarrer le serveur.
 - `parseLook` : beaucoup de monstres ont un look sans `|` (`{1562}`, 839 sur 2 540). Avant le correctif, ils prenaient l'os 1 et restaient invisibles.
 - Sur un profil de navigateur neuf, la connexion passe par « Jouer / Compte Ankama » (faux compte local) puis « Valider » pour enregistrer le compte. Le bouton invité échoue, et la redirection `/?code=local-code` perd `labo=1` : recharger l'iframe avec `/?labo=1`.
 - La classe Roublard est la 13 (18 = Ouginak).

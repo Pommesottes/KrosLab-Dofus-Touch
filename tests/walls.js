@@ -4,8 +4,9 @@ const CELL_POS = []; { let sx = 0, sy = 0, cell = 0; for (let a = 0; a < 20; a++
 const dist = (a, b) => { const p = CELL_POS[a], q = CELL_POS[b]; return Math.abs(p.x - q.x) + Math.abs(p.y - q.y) }
 const fight = require('../fight.js')
 const cellOf = (x, y) => CELL_POS.findIndex(p => p.x === x && p.y === y)
-fight.init({ T: (t, o) => ({ _type: t, ...o }), dist, cellPos: c => CELL_POS[c], coordToCell: (x, y) => cellOf(x, y),
-  getClass, log() {}, info() {}, statsMessage: async () => ({ stats: {} }), parseLook: () => ({}), setLife() {} })
+const OPTS = { T: (t, o) => ({ _type: t, ...o }), dist, cellPos: c => CELL_POS[c], coordToCell: (x, y) => cellOf(x, y),
+  getClass, log() {}, info() {}, statsMessage: async () => ({ stats: {} }), parseLook: () => ({}), setLife() {}, xpPreview: () => ({}), reward() {} }
+fight.init(OPTS)
 const map = { cells: Array.from({ length: 560 }, () => ({ l: 3 })) }
 const mk = (id, team, cell, extra) => ({ id, team, cell, dir: 1, alive: true, life: 500, maxLife: 500, ap: 6, maxAp: 6, mp: 6, maxMp: 6,
   res: { neutral: 0, earth: 0, water: 0, air: 0, fire: 0 }, fixedRes: { neutral: 0, earth: 0, water: 0, air: 0, fire: 0 },
@@ -39,7 +40,7 @@ const mk = (id, team, cell, extra) => ({ id, team, cell, dir: 1, alive: true, li
   const at = (dx, dy) => cellOf(p0.x + dx, p0.y + dy)
   const rel = c => [CELL_POS[c].x - p0.x, CELL_POS[c].y - p0.y].join()
   const bomb = (id, dx, dy, monsterId = 3112, combo = 0) => {
-    const b = mk(id, 0, at(dx, dy), { summoner: 1, monster: { id: monsterId, grade: 5, name: 'Bombe' } })
+    const b = mk(id, 0, at(dx, dy), { summoner: 1, maxMp: 0, monster: { id: monsterId, grade: 5, name: 'Bombe' } })
     b.carac.spellPct = combo
     return b
   }
@@ -118,4 +119,76 @@ const mk = (id, team, cell, extra) => ({ id, team, cell, dir: 1, alive: true, li
   t('combo : bombe du même type liée (+150 %)', hitBy(40, 60, [bomb(-12, 0, -2, 3112, 50)]) === Math.floor(base * 2.5))
   t('combo : autre type ignoré', hitBy(40, 60, [bomb(-12, 0, -2, 3113, 500)]) === Math.floor(base * 2))
   t('combo : bombe hors de la chaîne ignorée', hitBy(40, 60, [bomb(-12, 7, 3, 3112, 500)]) === Math.floor(base * 2))
+
+  { // explosion : toutes les bombes de la chaîne utilisent le combo cumulé
+    const boom = (c1, c2) => { const { ff, e, a } = scene(0, 2, c1, c2); fight._explodeBomb(ff, ff.fighters[0], a); return 500 - e.life }
+    const b0 = boom(0, 0)
+    t(`explosion sans combo (${b0})`, b0 > 0)
+    t('explosion : combo cumulé des bombes liées (+100 %)', boom(40, 60) === Math.floor(b0 * 2))
+    const { ff, a } = scene(0, 2, 40, 60)
+    fight._explodeBomb(ff, ff.fighters[0], a)
+    t('explosion : pas de combo résiduel', ff._chainCombo === undefined)
+  }
+
+  { // sens des poussées de sort (client : _pullPushEffects)
+    const fx = (dx, dy) => ({ cell: at(dx, dy) }), c0 = at(0, 0), r = fx(-3, 0)
+    const d = (x, zone, side, pull, extra) => { const v = fight._spellPushDir(r, x, c0, { rawZone: zone, diceSide: side, ...extra }, pull); return v ? [v.sx, v.sy, v.step].join() : null }
+    t('zone X : poussée depuis la case visée', d(fx(0, 2), 'X2', 0, false) === '0,1,1')
+    t('zone X, cible au centre : poussée depuis le lanceur', d(fx(0, 0), 'X2', 0, false) === '1,0,1')
+    t('zone L : poussée depuis le lanceur', d(fx(1, 0), 'L3', 0, false) === '1,0,1')
+    t('zone X : attirance vers la case visée', d(fx(0, 2), 'X2,1', 0, true) === '0,-1,1')
+    t('diagonale : 2 de force par case', d(fx(2, 2), 'C3', 0, false) === '1,1,2')
+    t('non alignée : axe le plus proche', d(fx(3, 1), 'C3', 0, false) === '1,0,1')
+    t('mode 1 : depuis le lanceur', d(fx(0, 2), 'X2', 1, false) === '1,0,1')
+    t('mode 2 : le centre ne bouge pas', d(fx(0, 0), 'X2', 2, false) === null)
+    t('mode 3 : même sens pour tous', d(fx(0, 2), 'T2', 3, false) === '1,0,1')
+    t('mode 4 : sens fixe', d(fx(0, 2), 'T2', 4, false, { value: 3 }) === '0,-1,1')
+  }
+  { // poussée diagonale réelle, et poussée sans dégâts
+    const { ff, e, r } = scene(6, 3)
+    r.cell = at(5, 2)
+    fight._pushTarget(ff, r, e, 4, false)
+    t('poussée diagonale : 4 de force = 2 cases', rel(e.cell) === '8,5')
+    const s2 = scene(6, 3)
+    s2.ff.map = { cells: map.cells.map((c, i) => i === at(6, 2) ? { l: 0 } : c) }
+    s2.r.cell = at(6, 4)
+    fight._pushTarget(s2.ff, s2.r, s2.e, 2, false, { noDamage: true })
+    t('poussée sans dégâts contre un obstacle', s2.e.life === 500)
+  }
+
+  { // mort à la formation d'un mur : le combat se termine sans erreur
+    const r = mk(1, 0, at(-2, 0), { isPlayer: true, character: { name: 'Roub', level: 200 } })
+    const e = mk(-1, 1, at(2, 0), { life: 1, monster: { id: 1, grade: 1, level: 50, name: 'Cible', spells: [] } })
+    const ss = { send() {}, character: r.character }
+    const ff = { id: 1, map, session: ss, phase: 'fighting', lab: true, fighters: [r, bomb(-10, 0, 0), bomb(-11, 4, 0), e], timeline: [r, e], turn: 0, round: 1, cells: [[], []], marks: [], log: [] }
+    ss.fight = ff
+    let err = null
+    try { fight._updateWalls(ff) } catch (x) { err = x }
+    t('mort à la formation : cible morte, combat fini' + (err ? ' — ' + err.message : ''), !err && !e.alive && ff.phase !== 'fighting')
+  }
+
+  { // masques de cible (client : verifySpellEffectMask)
+    const { ff, a, b, e, r } = scene(2, 0)
+    const who = (c, m) => fight._targetsFor(ff, c, ff.fighters.map(f => f.cell), m).map(f => f.id).sort((x, y) => x - y).join()
+    t('a : alliés et lanceur', who(r, 'a') === [a.id, b.id, r.id].sort((x, y) => x - y).join())
+    t('g : alliés sans le lanceur', who(r, 'g') === [a.id, b.id].sort((x, y) => x - y).join())
+    t('A : ennemis', who(r, 'A') === String(e.id))
+    t('# ignoré en tête de masque', who(r, '#A') === String(e.id))
+    t('s : invocations fixes', who(r, 's') === [a.id, b.id].sort((x, y) => x - y).join())
+    t('bombe sur elle-même avec a,P,F', who(a, 'a,P,F3112').includes(String(a.id)))
+    t('P : lié par invocation', who(a, 'a,P').split(',').length === 3)
+    const other = bomb(-12, 8, 3); other.summoner = 99; ff.fighters.push(other)
+    t('p : pas lié par invocation', who(r, 'a,p') === String(other.id))
+    t('masque sans cible : personne', who(r, 'e92') === '')
+  }
+
+  { // rechargement à chaud : un mur se déclenche sans repasser par loadData
+    const { ff, e } = scene(2, 0)
+    delete require.cache[require.resolve('../fight.js')]
+    const neuf = require('../fight.js')
+    neuf.init(OPTS)
+    let err = null
+    try { neuf._glyphsAtTurnStart(ff, e) } catch (x) { err = x }
+    t('rechargement à chaud : le mur fonctionne' + (err ? ' — ' + err.message : ''), !err && e.life < 500)
+  }
 })().then(() => process.exit(process.exitCode || 0)) // la fin de combat lance des minuteries côté moteur
