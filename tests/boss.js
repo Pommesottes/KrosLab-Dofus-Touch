@@ -248,4 +248,26 @@ function setup(fighters) { const s = { send() {} }; const f = { id: 1, map, sess
     B.bossTurnStart(f2, a2); B.loseLife(f2, a2, v2, 1, 99)
     t('compteur remis à zéro à chaque tour', !B.hasState(v2, 1020))
   }
+
+  { // illusions (Multicomte, Roublardise)
+    const a = pl(1, at(0, 0)), h = mon(-1, 3416, at(0, 4), 'Comte'); const f = setup([a, h])
+    F._mirrorImages(f, a, at(2, 0), 3)
+    const ill = f.fighters.filter(x => x.illusion)
+    t('trois illusions', ill.length === 3)
+    const pos = [a, ...ill].map(x => rel(x.cell)).sort().join(' ')
+    t('le vrai et ses illusions sur les quatre cases tournées', pos === ['-2,0', '0,-2', '0,2', '2,0'].sort().join(' '))
+    t('les illusions ne gênent pas la fin du combat', ill.every(x => x.summoner === a.id))
+    B.loseLife(f, h, ill[0], 500, 99); t('un coup dissipe une illusion', !ill[0].alive && a.life === 5000)
+    F._startOfTurn(f, a); B.bossTurnStart(f, a)
+  }
+  { // Ul'Khan
+    const a = pl(1, at(0, 5)), u = mon(-1, 3647, at(0, 0), 'Ul\'Khan'); const f = setup([a, u])
+    t('Ul\'Khan : Lourd et Enraciné au premier tour', (F._startOfTurn(f, u), B.hasState(u, 63) && B.hasState(u, 6)))
+    t('Shushen invoqué au tour 1', f.fighters.some(x => x.monster && x.monster.id === 3655))
+    F._startOfTurn(f, u); t('Shushkebab au tour 2', f.fighters.some(x => x.monster && x.monster.id === 3653))
+    F._startOfTurn(f, u); t('Shushuaïa au tour 3', f.fighters.some(x => x.monster && x.monster.id === 3654))
+    a.cell = at(3, 5); F._castSub(f, u, u.cell, 4253, 1)
+    t('Shulshok : retour aux positions de départ', rel(a.cell) === '0,5')
+    t('Shulshok : invulnérable', B.hasState(u, 56))
+  }
 })().then(() => process.exit(process.exitCode || 0)) // la fin de combat lance des minuteries côté moteur

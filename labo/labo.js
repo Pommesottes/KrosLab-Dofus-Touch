@@ -649,6 +649,46 @@ $('#autoPlace').addEventListener('click', () => {
   renderTeams(); draw(); changed(); updateHint()
 })
 
+// ------------------------------------------------------------------ préconfigurations de donjon
+// salle du boss et monstres présents ; tout reste modifiable ensuite
+const presetList = $('#presetResults')
+async function searchPresets(q) {
+  try {
+    const list = await api('presets?q=' + encodeURIComponent(q || ''))
+    presetList.innerHTML = ''
+    presetList.hidden = false
+    if (!list.length) { presetList.innerHTML = '<li class="empty">Aucun donjon ne correspond.</li>'; return }
+    for (const p of list) {
+      const li = document.createElement('li')
+      const boss = p.monsters.find(m => m.boss) || p.monsters[0]
+      const names = p.monsters.map(m => m.name)
+      li.innerHTML = `<button title="${p.source === 'données' ? 'Boss seul : salle absente de Papycha' : 'Salle du boss d\'après Papycha'}"><img alt="" loading="lazy" src="${boss ? boss.image : ''}" onerror="this.style.visibility='hidden'"><span><strong>${esc(p.name)}</strong><small>Niv. ${p.level}${p.source === 'données' ? ', boss seul' : ''}</small><small>${esc(names.join(', '))}</small></span></button>`
+      li.querySelector('button').addEventListener('click', () => applyPreset(p))
+      presetList.append(li)
+    }
+  } catch (e) { toast(e.message, true) }
+}
+$('#presetSearch').addEventListener('focus', e => { if (presetList.hidden) searchPresets(e.target.value.trim()) })
+$('#presetSearch').addEventListener('input', debounce(e => searchPresets(e.target.value.trim()), 220))
+$('#presetSearch').addEventListener('keydown', e => { if (e.key === 'Escape') { e.target.value = ''; presetList.hidden = true } })
+async function applyPreset(p) {
+  await selectMap(p.mapId)
+  if (sc.mapId !== p.mapId) return
+  sc.monsters = p.monsters.map(m => ({ id: m.id, name: m.name, image: m.image, grades: m.grades, origin: m.origin, stats: m.stats,
+    grade: m.grades[m.grades.length - 1].grade, cell: null, ai: null }))
+  sc.monsters.forEach(portrait)
+  sc.name = p.name; nameInput.value = p.name
+  // ton personnage d'un côté de la salle, la salle du boss en face
+  if (!sc.playerCells.length) {
+    const cells = []
+    for (let c = 0; c < 560; c++) if (walk(c)) cells.push(c)
+    if (cells.length) sc.playerCells = [cells[Math.floor(cells.length * 0.85)]]
+  }
+  presetList.hidden = true
+  $('#autoPlace').click()
+  toast(`${p.name} : carte et ${p.monsters.length} monstre(s) en place. Tout reste modifiable.`)
+}
+
 // ------------------------------------------------------------------ terrain
 $$('.brush').forEach(b => b.addEventListener('click', () => {
   brush = b.dataset.brush

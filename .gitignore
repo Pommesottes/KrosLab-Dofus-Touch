@@ -17,3 +17,5 @@ restart.flag
 Thumbs.db
 Desktop.ini
 .DS_Store
+/outils/papycha/pages/
+/outils/papycha/*.json

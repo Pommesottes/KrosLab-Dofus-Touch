@@ -63,7 +63,7 @@ function fighterInfos(f) {
     disposition: G.T('FightEntityDispositionInformations', { cellId: f.alive ? f.cell : -1, direction: f.dir, carryingCharacterId: 0 }),
     teamId: f.team, wave: 0, alive: f.alive, stats: minimalStats(f), previousPositions: [],
   }
-  if (f.isPlayer) {
+  if (f.isPlayer || (f.illusion && f.character)) {
     const c = f.character
     return G.T('GameFightCharacterInformations', { ...base, name: c.name, status: G.T('PlayerStatus', { statusId: 1 }),
       level: c.level, breed: c.breed, sex: c.sex,
@@ -271,6 +271,7 @@ async function startTurn(fight, f) {
   f.castsOn = {}
   f.perTargetBonus = {}
   f.mp = Math.max(0, f.maxMp)
+  for (const x of fight.fighters.filter(x => x.alive && x.illusion && x.summoner === f.id)) kill(fight, f, x)
   // buffs : décompte (ceux lancés par ce combattant), puis poisons du combattant qui commence
   tickBuffs(fight, f)
   journal(fight, `— Tour ${fight.round} : ${nameOf(f)} (${f.life}/${f.maxLife} PV) —`)
@@ -495,7 +496,7 @@ function zoneCells(fight, caster, target, raw) {
       case 'R': ok = Math.abs(dx) <= size && Math.abs(dy) <= (params[1] || size); break // rectangle
       case '-': ok = d <= size && (ax ? dx === 0 : dy === 0); break // ligne perpendiculaire
       case '/': case 'l': ok = d <= size && perp === 0 && along >= 0; break // ligne
-      case 'G': ok = Math.max(Math.abs(dx), Math.abs(dy)) <= size; break
+      case 'G': case 'B': ok = Math.max(Math.abs(dx), Math.abs(dy)) <= size; break
       case 'L': // ligne qui part de la cible en s'éloignant du lanceur
         ok = d <= size && ((dirX !== 0 && dy === 0 && Math.sign(dx) !== -dirX) || (dirY !== 0 && dx === 0 && Math.sign(dy) !== -dirY))
         break
@@ -606,6 +607,7 @@ function computeDamage(caster, target, e, crit) {
 
 function loseLife(fight, source, target, amount, effectId) {
   const s = fight.session
+  if (target.illusion) { if (target.alive) { journal(fight, `  ${nameOf(target)} était une illusion`); kill(fight, source, target) } return 0 }
   // interception (Sacrifice) : le protecteur encaisse à la place de la cible
   const icp = !fight._intercepting && (target.buffs || []).find(b => b.kind === 'intercept')
   const guard = icp && byId(fight, icp.sourceId)
@@ -891,6 +893,30 @@ function spellPushDir(caster, t, center, e, pull) {
 }
 
 // o : dir (sens calculé par spellPushDir), noDamage (effet 1103), force (ignore Indéplaçable), stopAt (case d'arrêt)
+// Illusions (1097, Roublardise, Multicomte) : la case visée est tournée de 0, 90, 180 et 270° autour du lanceur.
+// Le lanceur se téléporte au hasard sur l'une d'elles, ses illusions occupent les autres. Une illusion n'a qu'1 PV,
+// ne joue pas, et disparaît au début du tour suivant de son lanceur.
+function mirrorImages(fight, caster, cell, n) {
+  for (const x of fight.fighters.filter(x => x.alive && x.illusion && x.summoner === caster.id)) kill(fight, caster, x)
+  const spots = [0, 2, 4, 6].map(k => rotateCell(caster.cell, cell, k))
+    .filter(c => c >= 0 && (c === caster.cell || (!occupied(fight, c) && fightWalkable(fight.map, c))))
+  if (!spots.length) return
+  const real = spots[Math.floor(Math.random() * spots.length)]
+  if (real !== caster.cell) teleport(fight, caster, caster, real, 'se dédouble')
+  for (const c of spots.filter(c => c !== real).slice(0, n)) {
+    if (occupied(fight, c)) continue
+    fight.summonCount = (fight.summonCount || 0) + 1
+    const f = { id: -(fight.id * 100 + 50 + fight.summonCount), team: caster.team, isPlayer: false, illusion: true, summoner: caster.id,
+      character: caster.character, monster: caster.monster, look: caster.look, cell: c, dir: caster.dir, alive: true,
+      life: 1, maxLife: 1, ap: 0, maxAp: 0, mp: 0, maxMp: 0, initiative: 0, dodgeAp: 0, dodgeMp: 0,
+      res: { neutral: 0, earth: 0, water: 0, air: 0, fire: 0 }, fixedRes: { neutral: 0, earth: 0, water: 0, air: 0, fire: 0 },
+      carac: { strength: 0, intelligence: 0, chance: 0, agility: 0, wisdom: 0, power: 0, damages: 0, heal: 0, crit: 0, range: 0 }, buffs: [] }
+    fight.fighters.push(f)
+    fight.session.send('GameActionFightSummonMessage', { actionId: 1097, sourceId: caster.id, summon: fighterInfos(f) })
+  }
+  journal(fight, `  ${nameOf(caster)} crée des illusions`)
+}
+
 // Peur (783) : l'entité collée au lanceur, dans la direction visée, est poussée jusqu'à la case visée (client : PUSH_UP_TO)
 function pushUpTo(fight, caster, cell) {
   const C = P(caster.cell), V = P(cell), dir = dirBetween(C, V)
@@ -950,7 +976,7 @@ const DIRECT_EFFECTS = new Set([...PUSH_EFFECTS, 4, 8, 78, 120, 141, 406, 1009, 
 // pur affichage ou sans effet
 const COSMETIC_EFFECTS = new Set([149, 335, 666, 2905])
 // traités après la boucle des cibles, qui n'a donc rien à signaler
-const AFTER_TARGETS = new Set([4, 51, 780, 783, 1026, 1034, 1041, 1042, 1099, 1100])
+const AFTER_TARGETS = new Set([4, 51, 780, 783, 1026, 1034, 1097, 1041, 1042, 1099, 1100])
 const unhandled = new Set()
 const note = (id, why = 'pas encore géré') => { if (!unhandled.has(id)) { unhandled.add(id); G.log(`effet ${id} ${why}`) } }
 function applyEffect(fight, caster, cell, e, crit, spellId) {
@@ -1080,6 +1106,7 @@ function applyEffect(fight, caster, cell, e, crit, spellId) {
       if (dir) pushTarget(fight, caster, t, e.diceNum || 1, pull, { dir, noDamage: id === 1103, force: id === 1021 || id === 1022, stopAt: pull && e.diceSide === 4 ? cell : undefined })
     }
     else if (id === 78) { const v = roll(e); t.mp += v; fight.session.send('GameActionFightPointsVariationMessage', { actionId: 78, sourceId: caster.id, targetId: t.id, delta: v }) } // PM pour le tour
+    else if (id === 784 && t.startCell != null) teleport(fight, caster, t, t.startCell, 'revient à sa position de départ')
     else if (id === 2913) t.carac.moveResist = (t.carac.moveResist || 0) + (e.value || 1) // déplacements subis réduits
     else if (id === 1033) addBuff(fight, caster, t, { ...e, duration: e.duration || 2 }, spellId) // % de vitalité
     else if (id === 291) { t.perTargetBonus = t.perTargetBonus || {}; t.perTargetBonus[e.diceNum] = (t.perTargetBonus[e.diceNum] || 0) + (e.value || 1) } // Félintion
@@ -1095,6 +1122,7 @@ function applyEffect(fight, caster, cell, e, crit, spellId) {
     else if (!AFTER_TARGETS.has(id)) note(id)
   }
   if (id === 783) pushUpTo(fight, caster, cell)
+  if (id === 1097) mirrorImages(fight, caster, cell, e.diceNum || 3)
   if (id === 1034) reviveZombie(fight, caster, cell, e)
   if (id === 1026 && targetsFor(fight, caster, [caster.cell], e.targetMask).length) forceGlyphs(fight, caster, cell)
   if (id === 51) throwCarried(fight, caster, cell) // lance l'entité portée
@@ -2273,7 +2301,7 @@ function wallsAtTurnEnd(fight, f) {
 const BOSSES = {
   klime: [3384, 4835], frizz: [3391, 4751], nileza: [3397, 4837], sylargh: [3409], harebourg: [3416],
   glourseleste: [2864, 4347, 4745], coeur: [4062, 4090, 4106, 4116], dojo: [3924, 3932],
-  damadrya: [3972], belladone: [4247], mucane: [3652, 3685, 3699], vlad: [4631],
+  damadrya: [3972], belladone: [4247], mucane: [3652, 3685, 3699], vlad: [4631], ulkhan: [3647],
 }
 const bossKind = f => f && f.monster && Object.keys(BOSSES).find(k => BOSSES[k].includes(f.monster.id))
 const controllerOf = (fight, f) => (f.summoner && byId(fight, f.summoner)) || f
@@ -2293,7 +2321,7 @@ function makeVulnerable(fight, f, by, why, turns = 1) {
 }
 // sorts passifs des boss : ils sont dans les données mais n'appartiennent à aucun monstre (comme ceux de Harebourg)
 const BOSS_PASSIVES = { klime: [3485], frizz: [3517], nileza: [3545], sylargh: [3606],
-  coeur: [6140], damadrya: [6112], belladone: [10833], mucane: [4208], vlad: [9219] }
+  coeur: [6140], damadrya: [6112], belladone: [10833], mucane: [4208], vlad: [9219], ulkhan: [4254] }
 // Glourséleste : un passif par version du boss, chacun visant son propre identifiant
 const GLOURS_PASSIVES = { 2864: 2511, 4347: 8285, 4745: 9617 }
 const passivesOf = f => { const k = bossKind(f); return k === 'glourseleste' ? [GLOURS_PASSIVES[f.monster.id]] : BOSS_PASSIVES[k] || null }
@@ -2301,6 +2329,7 @@ const passivesOf = f => { const k = bossKind(f); return k === 'glourseleste' ? [
 // échange sa place à des tours précis, lève l'invulnérabilité de l'âme à 2 cases à son tour
 const SUMMON_PASSIVES = { 4072: 6146, 4074: 6142, 4076: 6148, 4078: 6150 }
 function bossStart(fight) {
+  for (const f of fight.fighters) f.startCell = f.cell // effet 784 : retour à la position de début de combat
   const kinds = new Set(fight.fighters.map(bossKind).filter(Boolean))
   for (const f of fight.fighters.filter(f => f.alive && f.monster)) {
     const k = bossKind(f)
@@ -2836,6 +2865,7 @@ exports._pushTarget = pushTarget
 exports._applyEffect = applyEffect
 exports._explodeBomb = explodeBomb
 exports._trigMatches = trigMatches
+exports._mirrorImages = mirrorImages
 exports._tickMarks = tickMarks
 exports._scriptParams = scriptParams
 exports._turnList = turnList

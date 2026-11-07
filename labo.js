@@ -107,6 +107,23 @@ async function searchMonsters(q) {
   }))
 }
 
+// préconfigurations de donjon : salle du boss et monstres présents (donnees/presets_donjons.json, d'après Papycha)
+let presetRows = null
+async function listPresets(q) {
+  if (!presetRows) { try { presetRows = JSON.parse(fs.readFileSync(path.join(__dirname, 'donnees', 'presets_donjons.json'), 'utf8')).presets } catch { presetRows = [] } }
+  const all = await X.getClass('Monsters')
+  const races = await X.getClass('MonsterRaces').catch(() => ({}))
+  const v = await X.assetsVersion()
+  const n = norm(q)
+  return presetRows.filter(p => !n || norm(p.name).includes(n) || p.monsters.some(id => all[id] && norm(all[id].nameId).includes(n))).map(p => ({
+    id: p.id, name: p.name, level: p.level, mapId: p.mapId, source: p.source === 'données' ? 'données' : 'papycha',
+    monsters: p.monsters.map(id => all[id]).filter(m => m && (m.grades || []).length).map(m => ({
+      id: m.id, name: m.nameId, boss: !!m.isBoss, origin: originOf(m, races), stats: statSource(m.id),
+      grades: m.grades.map(g => ({ grade: g.grade, level: g.level, life: g.lifePoints, ap: g.actionPoints, mp: g.movementPoints })),
+      image: `/assets/${v}/gfx/monsters/${m.id}.png` })),
+  }))
+}
+
 async function listBreeds() {
   const breeds = await X.getClass('Breeds')
   return Object.values(breeds).filter(b => b.id > 0 && b.id < 50 && b.shortNameId).sort((a, b) => a.sortIndex - b.sortIndex || a.id - b.id)
@@ -320,6 +337,7 @@ exports.api = async function (method, route, q, body) {
   if (head === 'map') return mapDetail(Number(arg))
   if (head === 'monsters') return searchMonsters(q.q)
   if (head === 'breeds') return listBreeds()
+  if (head === 'presets') return listPresets(q.q)
   if (head === 'challenges') { const C = require('./fight').CHALLENGES; const all = await X.getClass('Challenge').catch(() => ({}))
     return Object.keys(C).map(Number).map(id => ({ id, name: C[id], desc: String((all[id] || {}).descriptionId || '').replace(/<[^>]+>/g, '').split('\n')[0] })) }
   if (head === 'slots') return SLOTS.map(({ pos, key, name }) => ({ pos, key, name }))
