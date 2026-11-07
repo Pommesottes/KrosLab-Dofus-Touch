@@ -663,6 +663,7 @@ function kill(fight, source, target) {
   fight.session.send('GameActionFightDeathMessage', { actionId: 103, sourceId: source.id, targetId: target.id })
   for (const m of [...(fight.marks || [])].filter(m => m.author === target.id)) removeMark(fight, m)
   for (const f of fight.fighters.filter(x => x.alive && x.summoner === target.id)) kill(fight, source, f)
+  if (source !== target) fireTriggers(fight, source, { kind: 'kill', ally: source.team === target.team })
 }
 
 // Retire d'une cible les effets d'un sort donné (« Enlève les effets du sort »)
@@ -765,7 +766,7 @@ function painFor(fight, f, on, used) {
 // Téléportation d'un combattant sur une case (si elle est libre et qu'il peut être déplacé)
 function teleport(fight, source, f, cell, why) {
   if (cell == null || cell < 0 || cell === f.cell || occupied(fight, cell) || !fightWalkable(fight.map, cell)) return
-  if (UNMOVABLE.some(st => hasState(f, st))) return
+  if (UNTELEPORTABLE.some(st => hasState(f, st))) return
   fight.session.send('GameActionFightTeleportOnSameMapMessage', { actionId: 4, sourceId: source.id, targetId: f.id, cellId: cell })
   journal(fight, `  ${nameOf(f)} ${why} : case ${f.cell} → ${cell}`)
   f.prevCell = f.cell
@@ -804,7 +805,7 @@ function effLevel(caster, level, spellId) {
 
 // Échange de positions (Osamodas : Substitution)
 function swapPositions(fight, a, b) {
-  if (a === b || UNMOVABLE.some(st => hasState(a, st) || hasState(b, st))) return
+  if (a === b || UNTELEPORTABLE.some(st => hasState(a, st) || hasState(b, st))) return
   const ca = a.cell, cb = b.cell
   fight.session.send('GameActionFightExchangePositionsMessage', { actionId: 8, sourceId: a.id, targetId: b.id, casterCellId: cb, targetCellId: ca })
   a.prevCell = ca; b.prevCell = cb
@@ -889,7 +890,7 @@ function pushTarget(fight, source, target, cells, towardSource, o = {}) {
   if (cur !== target.cell) {
     fight.session.send('GameActionFightSlideMessage', { actionId: towardSource ? 6 : 5, sourceId: source.id, targetId: target.id, startCellId: target.cell, endCellId: cur })
     target.cell = cur
-    fireTriggers(fight, target, { kind: 'moved', direct: !fight._depth }) // combo d'Aimantation, poussée en chaîne de Frizz…
+    fireTriggers(fight, target, { kind: 'moved', direct: !fight._depth, enemy: source.team !== target.team }) // combo d'Aimantation, poussée en chaîne de Frizz…
     if (o.noDamage) fireTriggers(fight, target, { kind: 'pushed' })
   }
   if (!towardSource) bossOnPush(fight, source, target, hit, left, sx, sy)
@@ -933,7 +934,7 @@ function applyEffect(fight, caster, cell, e, crit, spellId) {
     for (const t of targets) {
       if (!t.alive) continue
       if (id === 952 && Number(e.value) === 56) { // vulnérabilité d'un boss : jusqu'au prochain tour de celui qui joue
-        if (bossKind(t) !== 'klime') makeVulnerable(fight, t, fight.timeline[fight.turn] || caster, spellName(spellId))
+        if (bossKind(t) !== 'klime') makeVulnerable(fight, t, fight.timeline[fight.turn] || caster, spellName(spellId), e.duration > 1 ? e.duration : 1)
         continue
       }
       if (id === 950) addState(fight, caster, t, e, spellId)
@@ -948,10 +949,19 @@ function applyEffect(fight, caster, cell, e, crit, spellId) {
     if (!targets.length && !e.targetMask && !byTarget) castSub(fight, caster, cell, e.diceNum, e.diceSide || 1)
     return
   }
-  if (SUMMON_EFFECTS.has(id)) return summon(fight, caster, cell, e)
+  if (SUMMON_EFFECTS.has(id)) {
+    const count = fight.fighters.length
+    summon(fight, caster, String(e.rawZone || '')[0] === ';' ? nearestFree(fight, Number(e.rawZone.slice(1))) : cell, e)
+    const born = fight.fighters.length > count && fight.fighters[fight.fighters.length - 1]
+    if (born && born.monster && SUMMON_PASSIVES[born.monster.id]) castSub(fight, born, born.cell, SUMMON_PASSIVES[born.monster.id], 1)
+    return
+  }
   if (id === 401 || id === 1091 || id === 400 || id === 402) return addMark(fight, caster, cell, e, spellId)
   if (trig !== 'I' || ((e.duration > 0 || e.duration < 0) && !ELEMENT[id] && !DIRECT_EFFECTS.has(id))) { // effet à durée ou déclenché
-    for (const t of targets) if (t.alive) addBuff(fight, caster, t, e, spellId)
+    for (const t of targets) if (t.alive) {
+      addBuff(fight, caster, t, e, spellId)
+      if (trig === 'I' && (id === 116 || id === 320)) fireTriggers(fight, t, { kind: 'range' }, caster)
+    }
     return
   }
   // poussée : du plus loin au plus près du centre, pour ne pas se bloquer ; attirance : l'inverse
@@ -1860,7 +1870,9 @@ const EXTRA_STAT = { 418: ['critDamage', 1, 'dommages critiques'], 1027: ['spell
 
 // ------------------------------------------------------------------ états
 // 6 Enraciné, 7 Pesanteur, 97 Indéplaçable, 157 Inébranlable : ne peuvent être ni poussés ni attirés
-const UNMOVABLE = [6, 7, 97, 157]
+// client : isMovableEntity et isTeleportableEntity. L'état 7 (Pesanteur) empêche la téléportation, pas la poussée
+const UNMOVABLE = [6, 97, 157]
+const UNTELEPORTABLE = [6, 7, 97]
 const hasState = (f, st) => !!(f.buffs || []).some(b => b.kind === 'state' && b.state === Number(st))
 function addState(fight, caster, target, e, spellId) {
   const st = Number(e.value) || Number(e.diceSide) || Number(e.diceNum)
@@ -1935,6 +1947,13 @@ function trigToken(tok, ev) {
     case 'MD': case 'MDM': return ev.kind === 'pushDamage'
     case 'MDP': return ev.kind === 'pushed'
     case 'M': case 'ML': return ev.kind === 'moved'
+    case 'ME': return ev.kind === 'moved' && !!ev.enemy
+    case 'R': return ev.kind === 'range' // retrait de portée
+    case 'K': return ev.kind === 'kill'
+    case 'KE': return ev.kind === 'kill' && !ev.ally
+    case 'KA': return ev.kind === 'kill' && !!ev.ally
+    case 'AD': return dmg
+    case 'DD': return dmg && !ev.phase && !ev.glyph && !ev.trap
     case 'MP': return ev.kind === 'moved' && !!ev.direct // pas de poussée en chaîne : seulement au premier niveau
     case 'm': case 'mS': return ev.kind === 'mp'
     case 'A': return ev.kind === 'ap'
@@ -2057,6 +2076,18 @@ const effectUids = (levelId, crit) => (DATA && DATA.byLevel[`${levelId}:${crit ?
 // =================================================================== INVOCATIONS
 const SUMMON_EFFECTS = new Set([181, 1011, 1008, 180])
 const MAX_SUMMONS_MONSTER = 4
+
+// zone « ;356 » : une case précise de la carte ; si elle est prise ou impraticable sur la carte choisie, la plus proche
+function nearestFree(fight, cell) {
+  if (cell >= 0 && cell < 560 && !occupied(fight, cell) && fightWalkable(fight.map, cell)) return cell
+  let best = -1, bestD = Infinity
+  for (let c = 0; c < 560; c++) {
+    if (occupied(fight, c) || !fightWalkable(fight.map, c)) continue
+    const d = G.dist(c, cell)
+    if (d < bestD) { best = c; bestD = d }
+  }
+  return best
+}
 
 function summon(fight, caster, cell, e) {
   if (!DATA || occupied(fight, cell) || !fightWalkable(fight.map, cell)) return
@@ -2193,6 +2224,7 @@ function wallsAtTurnEnd(fight, f) {
 // D'après les guides Dofus Touch (dofustouchatlas.com) ; les « Répliques » suivent les mêmes règles.
 const BOSSES = {
   klime: [3384, 4835], frizz: [3391, 4751], nileza: [3397, 4837], sylargh: [3409], harebourg: [3416],
+  glourseleste: [2864, 4347, 4745], coeur: [4062, 4090, 4106, 4116], dojo: [3924, 3932],
 }
 const bossKind = f => f && f.monster && Object.keys(BOSSES).find(k => BOSSES[k].includes(f.monster.id))
 const controllerOf = (fight, f) => (f.summoner && byId(fight, f.summoner)) || f
@@ -2202,26 +2234,35 @@ function setInvulnerable(fight, f) {
   const b = (f.buffs || []).find(b => b.kind === 'state' && b.state === 56)
   if (b) b.boss = true
 }
-function makeVulnerable(fight, f, by, why) {
+function makeVulnerable(fight, f, by, why, turns = 1) {
   if (!f.alive || !hasState(f, 56)) return false
   removeState(fight, f, f, 56)
   f.vulnUntil = controllerOf(fight, by).id
+  f.vulnTurns = turns
   journal(fight, `  ★ ${nameOf(f)} devient vulnérable (${why}) jusqu'au prochain tour de ${nameOf(controllerOf(fight, by))}`)
   return true
 }
 // sorts passifs des boss : ils sont dans les données mais n'appartiennent à aucun monstre (comme ceux de Harebourg)
-const BOSS_PASSIVES = { klime: 3485, frizz: 3517, nileza: 3545, sylargh: 3606 }
+const BOSS_PASSIVES = { klime: [3485], frizz: [3517], nileza: [3545], sylargh: [3606],
+  coeur: [6140] }
+// Glourséleste : un passif par version du boss, chacun visant son propre identifiant
+const GLOURS_PASSIVES = { 2864: 2511, 4347: 8285, 4745: 9617 }
+const passivesOf = f => { const k = bossKind(f); return k === 'glourseleste' ? [GLOURS_PASSIVES[f.monster.id]] : BOSS_PASSIVES[k] || null }
+// passif de chaque cœur élémentaire, lancé quand il apparaît : attire l'âme s'il est frappé dans son élément,
+// échange sa place à des tours précis, lève l'invulnérabilité de l'âme à 2 cases à son tour
+const SUMMON_PASSIVES = { 4072: 6146, 4074: 6142, 4076: 6148, 4078: 6150 }
 function bossStart(fight) {
   const kinds = new Set(fight.fighters.map(bossKind).filter(Boolean))
   for (const f of fight.fighters.filter(f => f.alive && f.monster)) {
     const k = bossKind(f)
-    if (k && !BOSS_PASSIVES[k]) setInvulnerable(fight, f)
+    if (k && !passivesOf(f)) setInvulnerable(fight, f)
+    if (k === 'dojo') for (const st of [435, 446]) addState(fight, f, f, { value: st, duration: -1 }, 0) // jauges Wukin et Wukang
     if (k === 'harebourg') addState(fight, f, f, { value: 97, duration: -1 }, 0)
   }
-  for (const f of fight.fighters.filter(f => f.alive && BOSS_PASSIVES[bossKind(f)])) {
-    castSub(fight, f, f.cell, BOSS_PASSIVES[bossKind(f)], 1)
+  for (const f of fight.fighters.filter(f => f.alive && passivesOf(f))) {
+    for (const id of passivesOf(f)) castSub(fight, f, f.cell, id, 1)
     // le sort est posé avant le premier tour : le retardement ne compte pas ce tour-là
-    for (const b of (f.buffs || []).filter(b => b.kind === 'delayed')) b.left++
+    for (const x of fight.fighters) for (const b of (x.buffs || []).filter(b => b.kind === 'delayed' && b.sourceId === f.id)) b.left++
   }
   for (const f of fight.fighters) for (const b of (f.buffs || []).filter(b => b.kind === 'state' && b.state === 56)) b.boss = true
   if (kinds.size) journal(fight, `Mécaniques de boss actives : ${[...kinds].join(', ')}`)
@@ -2229,6 +2270,7 @@ function bossStart(fight) {
 function bossTurnStart(fight, f) {
   hareTurnStart(fight, f)
   for (const x of fight.fighters.filter(x => x.vulnUntil === f.id)) {
+    if (--x.vulnTurns > 0) continue
     x.vulnUntil = null
     if (x.alive) { setInvulnerable(fight, x); journal(fight, `  ★ ${nameOf(x)} redevient invulnérable`) }
   }
@@ -2721,6 +2763,7 @@ exports._pushTarget = pushTarget
 exports._applyEffect = applyEffect
 exports._explodeBomb = explodeBomb
 exports._trigMatches = trigMatches
+exports._castSub = castSub
 exports._zoneEfficiency = zoneEfficiency
 exports._fireTriggers = fireTriggers
 exports._startOfTurn = (fight, f) => triggerTurnStart(fight, f)

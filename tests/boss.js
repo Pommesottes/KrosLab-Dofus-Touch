@@ -12,7 +12,7 @@ const mk = (id, team, cell, extra) => ({ id, team, cell, dir: 1, alive: true, li
 const p0 = CELL_POS[300], at = (dx, dy) => cellOf(p0.x + dx, p0.y + dy)
 const pl = (id, cell) => mk(id, 0, cell, { isPlayer: true, character: { name: 'J' + id, level: 200 } })
 const mon = (id, mid, cell, name) => mk(id, 1, cell, { monster: { id: mid, grade: 5, level: 220, name, spells: [] } })
-function setup(fighters) { const s = { send() {} }; const f = { map, session: s, phase: 'fighting', fighters, timeline: fighters, turn: 0, round: 1, cells: [[], []], marks: [], log: [] }; s.fight = f; B.bossStart(f); return f }
+function setup(fighters) { const s = { send() {} }; const f = { id: 1, map, session: s, phase: 'fighting', fighters, timeline: [...fighters], turn: 0, round: 1, cells: [[], []], marks: [], log: [] }; s.fight = f; B.bossStart(f); return f }
 ;(async () => {
   await F._aiProfile({ fighters: [] }, { monster: { id: 1, spells: [] } }).catch(() => {})
   const t = (name, ok) => { console.log(ok ? 'OK ' : 'ÉCHEC', name); if (!ok) process.exitCode = 1 }
@@ -148,5 +148,56 @@ function setup(fighters) { const s = { send() {} }; const f = { map, session: s,
     const f = setup([a, s, m]); a.life = 1000
     B.kill(f, a, m); F._startOfTurn(f, s); m.cell = at(2, 0); B.kill(f, a, m)
     t('zombie tué à 2 cases : Sylargh invulnérable', B.hasState(s, 56))
+  }
+
+  { // Glourséleste
+    const a = pl(1, at(1, 0)), b = pl(2, at(0, 3)), g = mon(-1, 2864, at(0, 0), 'Glourséleste')
+    const f = setup([a, b, g])
+    F._startOfTurn(f, a); t('Glourséleste invulnérable au tour du joueur', B.hasState(g, 56))
+    B.loseLife(f, a, g, 100, 99)
+    t('premier coup au corps à corps absorbé', g.life === 5000)
+    t('il perd son invulnérabilité', !B.hasState(g, 56))
+    t('il pousse de 4 cases ceux en ligne', rel(b.cell) === '0,7')
+    a.cell = at(1, 0)
+    B.loseLife(f, a, g, 100, 99); t('coup suivant : dégâts', g.life < 5000)
+    const c = pl(1, at(0, 4)), g2 = mon(-1, 2864, at(0, 0), 'Glourséleste'), f2 = setup([c, g2])
+    F._startOfTurn(f2, c); B.loseLife(f2, c, g2, 100, 99)
+    t('à distance : toujours invulnérable', B.hasState(g2, 56))
+    B.pushTarget(f2, g2, g2, 0, false)
+    const d = pl(1, at(1, 0)), w = mon(-2, 999, at(3, 0), 'Mob'), g3 = mon(-1, 2864, at(0, 3), 'Glourséleste'), f3 = setup([d, w, g3])
+    B.pushTarget(f3, g3, d, 3, false, { dir: { sx: 1, sy: 0, step: 1 } })
+    t('dommages de poussée : mort', !d.alive)
+  }
+  { // Cœur élémentaire
+    const a = pl(1, at(0, 6)), m = mon(-1, 4106, at(0, 0), 'Âme incandescente')
+    const f = setup([a, m]); f.id = 1
+    const hearts = f.fighters.filter(x => x.monster && [4072, 4074, 4076, 4078].includes(x.monster.id))
+    t('quatre cœurs différents invoqués', new Set(hearts.map(x => x.monster.id)).size === 4)
+    t('l\'âme est invulnérable', B.hasState(m, 56))
+    const fire = hearts.find(x => x.monster.id === 4072), water = hearts.find(x => x.monster.id === 4078)
+    t('échange programmé sur chaque cœur', hearts.every(x => x.buffs.some(b => b.kind === 'delayed')))
+    fire.cell = at(5, 5); water.cell = at(1, 1)
+    F._startOfTurn(f, water); t('cœur d\'un autre élément à 2 cases : rien', B.hasState(m, 56))
+    fire.cell = at(1, 0)
+    f.timeline = [a, m, ...hearts]; f.turn = f.timeline.indexOf(fire)
+    F._startOfTurn(f, fire); t('cœur de son élément à 2 cases : vulnérable', !B.hasState(m, 56))
+    fire.cell = at(5, 0); m.cell = at(0, 0)
+    B.loseLife(f, a, fire, 10, 99); t('frapper le cœur dans son élément attire l\'âme', rel(m.cell) === '3,0')
+    m.cell = at(0, 0)
+    B.loseLife(f, a, fire, 10, 96); t('autre élément : l\'âme ne bouge pas', rel(m.cell) === '0,0')
+  }
+  { // Dojo du Vent
+    const a = pl(1, at(0, 6)), h = mon(-1, 3924, at(0, 0), 'Hanshi'), s = mon(-2, 3932, at(3, 0), 'Shihan')
+    const f = setup([a, h, s])
+    t('Hanshi et Shihan invulnérables', B.hasState(h, 56) && B.hasState(s, 56))
+    t('jauges de départ', B.hasState(h, 435) && B.hasState(h, 446))
+    f.timeline = [a, h, s]; f.turn = 0
+    F._castSub(f, h, h.cell, 4725, 2)
+    t('Souffles Jumeaux : l\'autre devient vulnérable', !B.hasState(s, 56) && B.hasState(h, 56))
+    t('vulnérable 3 tours', s.vulnTurns === 3)
+    B.bossTurnStart(f, a); B.bossTurnStart(f, a)
+    t('encore vulnérable après 2 tours', !B.hasState(s, 56))
+    B.bossTurnStart(f, a)
+    t('invulnérable après 3 tours', B.hasState(s, 56))
   }
 })().then(() => process.exit(process.exitCode || 0)) // la fin de combat lance des minuteries côté moteur
