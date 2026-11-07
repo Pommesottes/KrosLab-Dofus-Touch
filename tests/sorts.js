@@ -1,0 +1,146 @@
+// Tests hors jeu des mécaniques de sorts : déclencheurs, effets à retardement, effets directs, téléportations.
+const { getClass } = require('./donnees')
+const CELL_POS = []; { let sx = 0, sy = 0, cell = 0; for (let a = 0; a < 20; a++) { for (let b = 0; b < 14; b++) CELL_POS[cell++] = { x: sx + b, y: sy + b }; sx++; for (let b = 0; b < 14; b++) CELL_POS[cell++] = { x: sx + b, y: sy + b }; sy-- } }
+const cellOf = (x, y) => CELL_POS.findIndex(p => p.x === x && p.y === y)
+const dist = (a, b) => { const p = CELL_POS[a], q = CELL_POS[b]; return Math.abs(p.x - q.x) + Math.abs(p.y - q.y) }
+const fight = require('../fight.js')
+fight.init({ T: (t, o) => ({ _type: t, ...o }), dist, cellPos: c => CELL_POS[c], coordToCell: cellOf, getClass, log() {}, info() {},
+  statsMessage: async () => ({ stats: {} }), parseLook: () => ({}), setLife() {}, xpPreview: () => ({}), reward() {} })
+const map = { cells: Array.from({ length: 560 }, () => ({ l: 3 })) }
+const p0 = CELL_POS[300], at = (dx, dy) => cellOf(p0.x + dx, p0.y + dy), rel = c => [CELL_POS[c].x - p0.x, CELL_POS[c].y - p0.y].join()
+const mk = (id, team, cell, extra) => ({ id, team, cell, dir: 1, alive: true, life: 500, maxLife: 500, ap: 6, maxAp: 6, mp: 6, maxMp: 6,
+  res: { neutral: 0, earth: 0, water: 0, air: 0, fire: 0 }, fixedRes: { neutral: 0, earth: 0, water: 0, air: 0, fire: 0 },
+  carac: { strength: 0, intelligence: 0, chance: 0, agility: 0, wisdom: 0, power: 0, damages: 0, heal: 0, crit: 0, range: 0 }, buffs: [], ...extra })
+const scene = () => {
+  const r = mk(1, 0, at(0, 0), { isPlayer: true, character: { name: 'R', level: 200, breed: 1 } })
+  const a = mk(2, 0, at(-3, 0), { isPlayer: true, character: { name: 'A', level: 200, breed: 1 } })
+  const e = mk(-1, 1, at(3, 0), { monster: { id: 1, grade: 1, level: 50, name: 'Cible', spells: [] } })
+  const e2 = mk(-2, 1, at(3, 4), { monster: { id: 1, grade: 1, level: 50, name: 'Cible 2', spells: [] } })
+  const s = { send() {}, character: r.character }
+  const f = { id: 1, map, session: s, phase: 'fighting', lab: true, fighters: [r, a, e, e2], timeline: [r, e], turn: 0, round: 1, cells: [[], []], marks: [], log: [] }
+  s.fight = f
+  return { f, r, a, e, e2 }
+}
+const fx = (effectId, diceNum, more) => ({ effectId, diceNum, diceSide: 0, value: 0, duration: 0, delay: 0, triggers: 'I', targetMask: 'a,A', rawZone: 'P', ...more })
+const cast = (f, c, t, e) => fight._applyEffect(f, c, t.cell, e, false, 0)
+const t = (name, ok) => { console.log(ok ? 'OK ' : 'ÉCHEC', name); if (!ok) process.exitCode = 1 }
+
+;(async () => {
+  await fight._aiProfile({ fighters: [] }, { monster: { id: 1, spells: [] } }).catch(() => {}) // charge les données
+  Math.random = () => 0
+  const m = fight._trigMatches
+
+  // ---- table des déclencheurs
+  const dmg = { kind: 'damage', el: 'fire', melee: true, ally: false }
+  t('D, DM, DF, DBE sur un coup de mêlée Feu ennemi', ['D', 'DM', 'DF', 'DBE'].every(k => m(k, dmg)))
+  t('DR, DW, DBA ne répondent pas', !['DR', 'DW', 'DBA'].some(k => m(k, dmg)))
+  t('DBE avec élément', m('DBE2', dmg) && !m('DBE4', dmg))
+  t('DS&DBE : les deux conditions', m('DS&DBE', dmg) && !m('DS&DBE', { ...dmg, weapon: true }))
+  t('a|b : une seule suffit', m('DR|DM', dmg))
+  t('DC seulement à l\'arme', m('DC', { ...dmg, weapon: true }) && !m('DC', dmg))
+  t('DG et DP selon la source', m('DG', { ...dmg, glyph: true }) && m('DP', { ...dmg, trap: true }) && !m('DP', dmg))
+  t('DTB et DTE selon la phase', m('DTB', { ...dmg, phase: 'start' }) && m('DTE', { ...dmg, phase: 'end' }) && !m('DTB', dmg))
+  t('H, HA, HE', m('H', { kind: 'heal' }) && m('HA', { kind: 'heal', ally: true }) && !m('HE', { kind: 'heal', ally: true }))
+  t('code inconnu : jamais', !m('R', dmg))
+
+  // ---- déclenchements réels
+  { const { f, r, e } = scene(); r.life = 400
+    cast(f, r, e, fx(108, 10, { triggers: 'X', duration: 2, targetMask: 'A' }))
+    t('X posé comme déclencheur', e.buffs.some(b => b.kind === 'trigger'))
+    e.buffs[0].e = fx(108, 10, { targetMask: 'C' })
+    fight._boss.kill(f, r, e)
+    t('X : l\'effet part à la mort de la cible', r.life > 400 && !e.alive) }
+  { const { f, r, e } = scene(); e.life = 300
+    cast(f, r, e, fx(141, 1, { triggers: 'H', duration: 2, targetMask: 'A' }))
+    fight._gainLife(f, r, e, 10, 108)
+    t('H : Sentence tue la cible soignée', !e.alive) }
+  { const { f, r, e } = scene()
+    cast(f, r, e, fx(100, 10, { triggers: 'mS', duration: 2, targetMask: 'A' }))
+    fight._removePoints(f, r, e, 'mp', 1, false, {})
+    t('mS : retrait de PM', e.life < 500)
+    const b = scene()
+    cast(b.f, b.r, b.e, fx(100, 10, { triggers: 'A', duration: 2, targetMask: 'A' }))
+    fight._removePoints(b.f, b.r, b.e, 'ap', 1, false, {})
+    t('A : retrait de PA', b.e.life < 500)
+    fight._removePoints(b.f, b.r, b.e, 'mp', 1, false, {}) }
+  { const { f, r, e } = scene()
+    cast(f, r, e, fx(100, 10, { triggers: 'TP', duration: 2, targetMask: 'A' }))
+    fight._teleport(f, r, e, at(3, 2), 'test')
+    t('TP : téléportation', e.life < 500) }
+  { const { f, r, e } = scene()
+    cast(f, r, e, fx(100, 10, { triggers: 'MD', duration: 2, targetMask: 'A' }))
+    f.map = { cells: map.cells.map((c, i) => i === at(4, 0) ? { l: 0 } : c) }
+    fight._pushTarget(f, r, e, 2, false)
+    const hurt = 500 - e.life
+    t('MD : dommages de poussée', hurt > 0)
+    const b = scene()
+    cast(b.f, b.r, b.e, fx(100, 10, { triggers: 'MD', duration: 2, targetMask: 'A' }))
+    fight._pushTarget(b.f, b.r, b.e, 2, false)
+    t('MD : rien si la poussée n\'est pas bloquée', b.e.life === 500) }
+  { const { f, r, e } = scene()
+    cast(f, r, e, fx(100, 10, { triggers: 'DR', duration: 2, targetMask: 'A' }))
+    fight._boss.loseLife(f, r, e, 1, 99)
+    const after = e.life
+    t('DR : coup à distance', after < 499)
+    r.cell = at(2, 0); e.life = 500
+    fight._boss.loseLife(f, r, e, 1, 99)
+    t('DR : rien au corps à corps', e.life === 499) }
+
+  // ---- DT est direct, pas un déclencheur
+  { const { f, r, e } = scene()
+    cast(f, r, e, fx(100, 10, { triggers: 'DT', targetMask: 'A' }))
+    t('DT : effet immédiat', e.life < 500 && !e.buffs.length) }
+
+  // ---- effets à retardement
+  { const { f, r, e } = scene()
+    cast(f, r, e, fx(100, 10, { delay: 2, targetMask: 'A' }))
+    t('retardement : rien au lancer', e.life === 500)
+    fight._delayedEffects(f, e)
+    t('retardement : le tour de la cible ne compte pas', e.life === 500)
+    fight._delayedEffects(f, r)
+    t('retardement : 1 tour sur 2, rien', e.life === 500)
+    fight._delayedEffects(f, r)
+    t('retardement : parti au 2e tour du lanceur', e.life < 500 && !e.buffs.some(b => b.kind === 'delayed'))
+    const life = e.life
+    fight._delayedEffects(f, r)
+    t('retardement : une seule fois', e.life === life) }
+  { const { f, r, e } = scene()
+    cast(f, r, e, fx(100, 10, { delay: 1, targetMask: 'A' }))
+    t('retardement : sauvegarde JSON possible', (() => { try { JSON.stringify(f.fighters); return true } catch (x) { return false } })()) }
+
+  // ---- effets directs malgré la durée
+  { const { f, r, e } = scene()
+    cast(f, r, e, fx(5, 2, { duration: 1, targetMask: 'A' }))
+    t('poussée avec durée : Flèche de Barrage, Écume', rel(e.cell) === '5,0') }
+  { const { f, r, e } = scene()
+    cast(f, r, e, fx(141, 1, { duration: 1, targetMask: 'A' }))
+    t('141 tue la cible', !e.alive) }
+  { const { f, r, e } = scene()
+    cast(f, r, e, fx(666, 0, {})); cast(f, r, e, fx(335, 0, { duration: 2 }))
+    t('effets d\'affichage ignorés', e.life === 500 && !e.buffs.length) }
+  { const { f, r } = scene(); const ap = r.ap
+    cast(f, r, r, fx(111, 2, { targetMask: 'C' }))
+    t('111 sans durée : +PA tout de suite', r.ap === ap + 2) }
+
+  // ---- téléportations
+  { const { f, r, e } = scene()
+    fight._applyEffect(f, r, at(4, 0), fx(1106, 0, { targetMask: 'A', _targets: [e] }), false, 0)
+    t('1106 : symétrie par rapport à la case visée', rel(e.cell) === '5,0') }
+  { const { f, r, e, e2 } = scene(); e2.cell = at(5, 0)
+    cast(f, r, e2, fx(100, 10, { triggers: 'Y', duration: 2, targetMask: 'A' }))
+    fight._applyEffect(f, r, at(4, 0), fx(1106, 0, { targetMask: 'A', _targets: [e] }), false, 0)
+    t('1106 sur une case prise : téléfrag', rel(e.cell) === '5,0' && rel(e2.cell) === '3,0')
+    t('Y : déclenché par le téléfrag', e2.life < 500) }
+  { const { f, r, e } = scene(); e.cell = at(1, 0)
+    fight._applyEffect(f, r, at(4, 0), fx(783, 0, { targetMask: 'a,A' }), false, 0)
+    t('783 : pousse jusqu\'à la case visée', rel(e.cell) === '4,0' && e.life === 500) }
+
+  // ---- données réelles
+  { const sp = await getClass('Spells'), lv = await getClass('SpellLevels')
+    const lvl = id => lv[sp[id].spellLevels[sp[id].spellLevels.length - 1]]
+    const { f, r, e } = scene()
+    lvl(5755).effects.forEach(x => fight._applyEffect(f, r, e.cell, x, false, 5755))
+    t('Flèche de Barrage repousse sa cible', rel(e.cell) !== '3,0') }
+
+  process.exit(process.exitCode || 0)
+})().catch(e => { console.error(e); process.exit(1) })

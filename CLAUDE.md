@@ -52,7 +52,9 @@ Les fichiers sont à la racine de `dossier du projet`. Node.js, dépendances `pr
   - Masques de cible complets dans `targetsFor` : `a`/`A`, `c`/`C`, `E#`, `*E#`, `F#`…
   - Zones dans `zoneCells`.
   - Sous-sorts : `castSub` (profondeur ≤ 14).
-  - Déclencheurs : `TB`, `TE`, `D`, `EO#`…
+  - Déclencheurs : `fireTriggers` et `trigToken`, mêmes codes que le client (`verifyEffectTrigger`). `damageEvent` et `withCtx` décrivent le coup en cours (arme, glyphe, piège, début ou fin de tour).
+  - Effets à retardement (`e.delay`) : buff `delayed`, décompté au début des tours du lanceur (`delayedEffects`).
+  - `DIRECT_EFFECTS` : effets appliqués tout de suite même si les données leur donnent une durée.
 - **Mécaniques** :
   - dégâts et soins : `computeDamage`, `loseLife` (érosion, renvoi, interception, bouclier…), `gainLife` ;
   - poussée : `pushTarget` (dommages de poussée) ;
@@ -63,13 +65,14 @@ Les fichiers sont à la racine de `dossier du projet`. Node.js, dépendances `pr
 - **Défis** : `CHALLENGES` (29 défis), fonctions `chStart`…`chKill`.
 - **IA des monstres** (inspirée d'Araknemu) : `simulate`, `AI_RATE`, `bestCast`, `aiGenerators`, `aiPlan`, `monsterTurn`. Profils : agressif, tactique, soutien, frappe-puis-fuit, bloqueur, immobile.
 - **Boss** : bloc `MÉCANIQUES DE BOSS` (`BOSSES`, `bossStart`, `bossTurnStart`, `bossOnPush`, `bossOnHit`, `bossOnKill`) et Harebourg (`hareTurnStart`, `hareMove`, `rotateCell`, `hareRapprochement`).
-- **Exports pour les tests** : `_monsterTurn`, `_aiProfile`, `_zoneCells`, `_updateWalls`, `_glyphsAtTurnStart`, `_moveFighter`, `_endTurn`, `_pushTarget`, `_boss`.
+- **Exports pour les tests** : `_monsterTurn`, `_aiProfile`, `_zoneCells`, `_updateWalls`, `_glyphsAtTurnStart`, `_moveFighter`, `_endTurn`, `_pushTarget`, `_applyEffect`, `_explodeBomb`, `_spellPushDir`, `_targetsFor`, `_trigMatches`, `_delayedEffects`, `_gainLife`, `_removePoints`, `_teleport`, `_boss`.
 
 ## Décisions déjà prises (à ne pas remettre en cause sans raison)
 - **Sorts classiques uniquement, pour l'instant.** Les versions de la fonctionnalité Dédale (« - Novice », « - Expert », « - Maître α/β », monstres β) sont exclues : ne pas s'y référer, leurs effets diffèrent. La référence, c'est `breedSpellsId` de la classe (`donnees/raw/fr/Breeds.json`).
 - **Le moteur suit les données du jeu.** Les effets sont lus dans SpellLevels. Les effets `isPreview` servent seulement à l'infobulle et ne sont jamais appliqués. Une durée de -1 veut dire permanent.
 - **Cibles figées au lancement d'un sort.** Les cibles sont calculées au début du sort (`_targets`), sinon les combos partent en cascade. `_targets` est retiré avant d'être stocké dans un buff, sinon les sauvegardes JSON cassent.
 - **Un masque qui ne contient que `C`** s'applique au lanceur, où qu'il soit.
+- **`DT` n'est pas un déclencheur** : pour le client, c'est un effet direct, comme `I`.
 - **Masques de cible** : mêmes règles que le client (`verifySpellEffectMask`). `a` inclut le lanceur s'il est dans la zone, `g` l'exclut ; `P`/`p` = lié ou non par invocation.
 - **Poussées et attirances de sort** : comme le client (`_pullPushEffects`), dans `spellPushDir`. Référence : case visée pour les zones à taille minimale, sinon lanceur ; cible au centre : lanceur. `diceSide` n'est pas un dé mais un mode (1 à 4). Diagonale exacte : 2 de force par case ; sinon axe le plus proche.
 - **IA façon Araknemu.** Chaque lancer possible est simulé puis noté selon le profil du monstre. « Ramener un allié mort » passe en premier. Les ennemis invisibles sont ignorés.
@@ -83,6 +86,7 @@ Les fichiers sont à la racine de `dossier du projet`. Node.js, dépendances `pr
   - l'invulnérabilité est l'état 56 (déjà géré par les dégâts et l'IA), avec `b.boss = true` pour qu'un désenvoûtement (132) ne la retire pas ;
   - une vulnérabilité dure jusqu'au début du prochain tour du joueur qui l'a déclenchée (`vulnUntil`).
 - **Murs de bombes.** Le client dessine une marque d'après la zone de son effet. `markType 3` a donc besoin d'un `effectId` dont la zone est une liste de cases (Z ou ;), d'où `wallEffect()`. Avec `effectId 0`, le client plante.
+- **Batterie de tests à la fin.** L'utilisateur veut une batterie de tests en jeu une fois la majorité des tâches faites : ne pas tester chaque ajout en jeu d'ici là, sauf besoin pour comprendre un bug.
 - **Prise de contrôle (2027).** L'invocation est marquée `controllable` et non `isPlayer`, pour ne pas casser les 19 endroits qui supposent un `character`.
 
 ## Lancer et tester
@@ -96,11 +100,12 @@ Les fichiers sont à la racine de `dossier du projet`. Node.js, dépendances `pr
 - **Tests hors jeu** (Node seul, sans serveur), depuis la racine :
   - `node tests/hare.js` : Comte Harebourg ;
   - `node tests/boss.js` : Klime, Frizz, Nileza, Sylargh ;
-  - `node tests/walls.js` : murs de bombes ;
+  - `node tests/walls.js` : murs de bombes, poussées, masques ;
+  - `node tests/sorts.js` : déclencheurs, effets à retardement, effets directs, téléportations ;
   - `node tests/zones.js` : dessin des zones ;
   - `node tests/run.js "Nom du monstre" ["Monstre 2"]` : tour d'IA d'un monstre.
 
-  `tests/donnees.js` lit `donnees/raw/fr` puis `cache/data/map`. Ces tests tournent depuis ce dossier Windows (vérifié le 5 novembre 2026, Node 24). ⚠ `hare.js` et `boss.js` renvoient le code de sortie 0 même en cas d'échec : chercher les lignes `ÉCHEC` dans la sortie. `walls.js` signale ses `ÉCHEC` et renvoie 1. `zones.js` et `run.js` n'ont pas de vérification automatique, leur sortie se lit à la main.
+  `tests/donnees.js` lit `donnees/raw/fr` puis `cache/data/map`. Ces tests tournent depuis ce dossier Windows (vérifié le 5 novembre 2026, Node 24). ⚠ `hare.js` et `boss.js` renvoient le code de sortie 0 même en cas d'échec : chercher les lignes `ÉCHEC` dans la sortie. `walls.js` et `sorts.js` signalent leurs `ÉCHEC` et renvoient 1. `zones.js` et `run.js` n'ont pas de vérification automatique, leur sortie se lit à la main.
 - **Tester en jeu par script** : dans la console de la page `/labo`, des globales existent : `sc` (scénario courant), `api(path, {method, body})`, `launch()`, `gameFrame`. Exemples :
   - `gameFrame.contentWindow.dofus.sendMessage('GameFightReadyMessage', {isReady:true})` ;
   - `GameFightTurnFinishMessage` `{isAfk:false}` ;
@@ -137,10 +142,10 @@ Les fichiers sont à la racine de `dossier du projet`. Node.js, dépendances `pr
    - Sylargh : fréquence de résurrection supposée, un monstre mort par tour.
 3. **Autres boss niveau 200**, à traiter un par un (méthode : arbre de sorts depuis les données, puis guides Dofus Touch) : Glourséleste, Damadrya, Dark Vlad, Belladone Exaltée, Silhouette d'Ombre, Dojo du Vent, Cœur élémentaire. Les ids de monstres sont à retrouver dans `Monsters.json` (`isBoss`).
 4. **Prise de contrôle (2027)** : à tester en jeu.
-5. **Effets au sens inconnu** : 1123 (Putsch, Insolence, Tranchaînement), 2945 (Ataraxie). Zones rares non gérées : `;`, Z, B (traitées comme une seule case). Effets d'apparence ou de couleur ignorés (cosmétiques).
+5. **Effets au sens inconnu** : 2945 (Ataraxie). Zones rares non gérées : `;`, Z, B (traitées comme une seule case). Effets d'apparence ou de couleur ignorés (cosmétiques).
 6. Orientation déduite, non confirmée, des zones cône (V), demi-cercle (U) et damier (D).
 7. **Murs de bombes, points à confirmer en jeu** : arrêt en marchant (supposé), limite d'activations par tour (guide).
-8. **Déclencheurs non gérés** dans les sorts classiques (509 sorts atteignables depuis les classes) : `MD`, `X`, `DT`, `DBE`, `TP`, `H`, `DP`, `DTB`, `DTE`, `A`, `DBA`, `mS`, `MDM`, `HC`, `MPC`, `HCP`, `CC`, `Y`, `R`, `DG`, `DS`. Gérés : `I`, `D`, `DM`, `DR`, `TB`, `TE`, `EO#`, `Eo#`, `M`, `ML`. Faire aussi l'inventaire des effets classiques non gérés.
+8. **Sorts classiques, ce qui manque encore** (509 sorts atteignables depuis les classes ; inventaire fait en passant chaque effet dans le moteur) : effet 1123 (dégâts de zone proportionnels, Sacrifice poupesque, Putsch), 2947 (Fanfaronnade), 291 (lancers par cible, Félintion) ; déclencheurs `R`, `HC`, `HCP`, `MPC` (Pelle Aveuglante, Fanfaronnade), absents de la table du client. « Géré » veut dire que le moteur le traite, pas que chaque sort est vérifié en jeu : c'est le rôle de la batterie de tests prévue à la fin.
 
 ## Pièges déjà rencontrés
 - Le client n'accepte pas n'importe quel message. Toujours vérifier dans `cache/client/script.js` ce qu'il lit, par exemple `addMark` lit `SpellEffects[effectId].rawZone`.

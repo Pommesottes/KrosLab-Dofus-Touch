@@ -532,6 +532,7 @@ function computeDamage(caster, target, e, crit) {
   // « augmente les dégâts de base du sort » (Iop : Épée du Jugement, Colère…)
   if (e._spell != null) for (const b of (caster.buffs || []).filter(b => b.kind === 'spellBoost' && b.spell === e._spell)) v += b.value
   v = Math.floor(v * (100 + Math.max(0, caster.carac[stat]) + caster.carac.power) / 100) + caster.carac.damages
+  if (crit) v += caster.carac.critDamage || 0
   if (e._center !== undefined && target.cell !== e._center) v = Math.floor(v * 0.75)
   if (e._center === undefined && caster.carac.spellPct) v = Math.floor(v * (100 + caster.carac.spellPct) / 100) // % dommages aux sorts
   if (e._combo) v = Math.floor(v * (100 + e._combo) / 100) // mur de bombes : combo de sa chaîne de bombes
@@ -606,7 +607,7 @@ function loseLife(fight, source, target, amount, effectId) {
     addBuff(fight, target, target, { effectId: b.statEffect, diceNum: gain, diceSide: 0, duration: b.gainTurns, triggers: 'I', targetMask: 'C' }, b.spellId)
   }
   if (target.life <= 0) kill(fight, source, target)
-  else if (loss > 0) fireTriggers(fight, target, G.dist(source.cell, target.cell) <= 1 ? /D(?!R)/ : /D(?!M)/, source)
+  else if (loss > 0) fireTriggers(fight, target, damageEvent(fight, source, target, effectId), source)
   return loss
 }
 function gainLife(fight, source, target, amount, effectId) {
@@ -617,9 +618,12 @@ function gainLife(fight, source, target, amount, effectId) {
   chHeal(fight, source, target, gain)
   journal(fight, `  ${nameOf(target)} : +${gain} PV → ${target.life}/${target.maxLife}`)
   fight.session.send('GameActionFightLifePointsGainMessage', { actionId: effectId, effectId, sourceId: source.id, targetId: target.id, delta: gain })
+  fireTriggers(fight, target, { kind: 'heal', ally: source.team === target.team }, source)
   return gain
 }
 function kill(fight, source, target) {
+  if (!target._exploding) fireTriggers(fight, target, { kind: 'death' }, source) // Poudre, Contrat… : sauf bombe déjà en train d'exploser
+  if (!target.alive) return
   target.alive = false
   bossOnKill(fight, source, target)
   ;(fight.deaths = fight.deaths || []).push(target.id)
@@ -714,6 +718,14 @@ function teleport(fight, source, f, cell, why) {
   journal(fight, `  ${nameOf(f)} ${why} : case ${f.cell} → ${cell}`)
   f.prevCell = f.cell
   f.cell = cell
+  fireTriggers(fight, f, { kind: 'teleport' })
+}
+// téléportation sur une case prise : les deux échangent leur place, c'est un téléfrag
+function teleportOrSwap(fight, source, f, cell, why) {
+  const other = cell >= 0 && fight.fighters.find(x => x.alive && x.cell === cell && x !== f && !x.carriedBy)
+  if (!other) return teleport(fight, source, f, cell, why)
+  swapPositions(fight, f, other)
+  for (const x of fight.fighters.filter(x => x.alive)) fireTriggers(fight, x, { kind: 'telefrag' })
 }
 // Durée des effets d'une cible : +/− n tours (les effets qui tombent à 0 disparaissent)
 function modifyDurations(fight, caster, t, n) {
@@ -746,6 +758,7 @@ function swapPositions(fight, a, b) {
   a.prevCell = ca; b.prevCell = cb
   a.cell = cb; b.cell = ca
   journal(fight, `  ${nameOf(a)} et ${nameOf(b)} échangent leurs places`)
+  fireTriggers(fight, a, { kind: 'teleport' }); fireTriggers(fight, b, { kind: 'teleport' })
 }
 // Avance le lanceur de n cases en ligne droite vers la case visée (Iop : Poursuite, Concentration)
 function advance(fight, f, cell, n) {
@@ -791,6 +804,16 @@ function spellPushDir(caster, t, center, e, pull) {
 }
 
 // o : dir (sens calculé par spellPushDir), noDamage (effet 1103), force (ignore Indéplaçable), stopAt (case d'arrêt)
+// Peur (783) : l'entité collée au lanceur, dans la direction visée, est poussée jusqu'à la case visée (client : PUSH_UP_TO)
+function pushUpTo(fight, caster, cell) {
+  const C = P(caster.cell), V = P(cell), dir = dirBetween(C, V)
+  if (!dir) return
+  const near = cellAt(C.x + dir.sx, C.y + dir.sy)
+  const t = fight.fighters.find(f => f.alive && f.cell === near)
+  const force = Math.abs(V.x - C.x) + Math.abs(V.y - C.y) - 1
+  if (t && force > 0) pushTarget(fight, caster, t, force, false, { dir, noDamage: true })
+}
+
 function pushTarget(fight, source, target, cells, towardSource, o = {}) {
   if (!o.force && UNMOVABLE.some(st => hasState(target, st))) return
   const S = P(source.cell), T = P(target.cell)
@@ -814,14 +837,15 @@ function pushTarget(fight, source, target, cells, towardSource, o = {}) {
   if (cur !== target.cell) {
     fight.session.send('GameActionFightSlideMessage', { actionId: towardSource ? 6 : 5, sourceId: source.id, targetId: target.id, startCellId: target.cell, endCellId: cur })
     target.cell = cur
-    fireTriggers(fight, target, /^ML?$/) // « si la cible est déplacée » : combo d'Aimantation, de Croisement…
+    fireTriggers(fight, target, { kind: 'moved' }) // combo d'Aimantation, de Croisement…
+    if (o.noDamage) fireTriggers(fight, target, { kind: 'pushed' })
   }
   if (!towardSource) bossOnPush(fight, source, target, hit, left, sx, sy)
   // poussée bloquée (obstacle ou combattant) : dommages de poussée, seulement quand on repousse (pas quand on attire)
   if (!towardSource && left > 0 && !o.noDamage) {
     const base = (levelOf(source) / 2 + (source.carac.pushDamage || 0) + 32) * left / 4
     const dmg = Math.max(0, Math.floor(base) - (target.carac.pushResist || 0))
-    if (dmg > 0) { journal(fight, `  ${nameOf(target)} est bloqué (${left} case${left > 1 ? 's' : ''} restante${left > 1 ? 's' : ''})`); loseLife(fight, source, target, dmg, 80) }
+    if (dmg > 0) { journal(fight, `  ${nameOf(target)} est bloqué (${left} case${left > 1 ? 's' : ''} restante${left > 1 ? 's' : ''})`); loseLife(fight, source, target, dmg, 80); fireTriggers(fight, target, { kind: 'pushDamage' }, source) }
     if (hit && hit !== source && hit.alive) {
       const d2 = Math.max(0, Math.floor(base / 2) - (hit.carac.pushResist || 0))
       if (d2 > 0) loseLife(fight, source, hit, d2, 80)
@@ -831,32 +855,41 @@ function pushTarget(fight, source, target, cells, towardSource, o = {}) {
 }
 
 const PUSH_EFFECTS = new Set([5, 6, 1021, 1022, 1103])
+// effets qui s'appliquent tout de suite même si les données leur donnent une durée
+const DIRECT_EFFECTS = new Set([...PUSH_EFFECTS, 4, 8, 120, 141, 406, 1009, 1094, 2027])
+// pur affichage ou sans effet
+const COSMETIC_EFFECTS = new Set([335, 666])
+// traités après la boucle des cibles, qui n'a donc rien à signaler
+const AFTER_TARGETS = new Set([4, 51, 780, 783, 1026, 1041, 1042, 1099, 1100])
 const unhandled = new Set()
 const note = (id, why = 'pas encore géré') => { if (!unhandled.has(id)) { unhandled.add(id); G.log(`effet ${id} ${why}`) } }
 function applyEffect(fight, caster, cell, e, crit, spellId) {
-  if (e.isPreview) return // effet d'aperçu (infobulle du client), pas un vrai effet
+  if (e.isPreview || COSMETIC_EFFECTS.has(e.effectId)) return // aperçu d'infobulle ou pur affichage : pas un vrai effet
   // cibles calculées au début du sort (les conditions d'état se lisent avant que le sort ne les change)
   const targets = e._targets ? e._targets.filter(t => t.alive) : targetsFor(fight, caster, zoneCells(fight, caster, cell, e.rawZone), e.targetMask)
   if (e._targets) { e = { ...e }; delete e._targets } // pas de références vers les combattants dans les buffs (sauvegardes JSON)
   // immunité (1044) : la cible ignore les effets de ce sort
   for (let i = targets.length - 1; i >= 0; i--) if ((targets[i].buffs || []).some(b => b.kind === 'immune' && b.spell === spellId)) targets.splice(i, 1)
   const id = e.effectId
-  const trig = e.triggers || 'I'
+  const trig = !e.triggers || e.triggers === 'DT' ? 'I' : e.triggers // DT : effet direct pour le client
   if ((id === 950 || id === 951 || id === 952) && trig === 'I') {
     for (const t of targets) if (t.alive) id === 950 ? addState(fight, caster, t, e, spellId) : removeState(fight, caster, t, e.value)
     return
   }
   if (CAST_EFFECTS.has(id) && trig === 'I') { // lance un autre sort (diceNum, rang diceSide) sur chaque cible
     // 792 / 1018 / 1019 / 2160 : c'est la cible qui lance le sort (sur sa propre case) ; 1160… : le lanceur le lance sur la cible
-    const byTarget = [792, 1018, 1019, 2160].includes(id)
+    const byTarget = [792, 793, 1018, 1019, 2160].includes(id)
     for (const t of targets) if (t.alive) castSub(fight, byTarget ? t : caster, t.cell, e.diceNum, e.diceSide || 1)
     if (!targets.length && !e.targetMask && !byTarget) castSub(fight, caster, cell, e.diceNum, e.diceSide || 1)
     return
   }
   if (SUMMON_EFFECTS.has(id)) return summon(fight, caster, cell, e)
   if (id === 401 || id === 1091 || id === 400 || id === 402) return addMark(fight, caster, cell, e, spellId)
-  if (e.delay > 0) return note(id, 'effet différé')
-  if (trig !== 'I' || ((e.duration > 0 || e.duration < 0) && !ELEMENT[id])) { // effet à durée ou déclenché
+  if (e.delay > 0) { // effet à retardement : il part au début d'un prochain tour du lanceur
+    for (const t of targets) if (t.alive) (t.buffs = t.buffs || []).push({ uid: nextBuffUid++, sourceId: caster.id, targetId: t.id, turns: 999, spellId, effectId: id, kind: 'delayed', left: e.delay, e: { ...e, delay: 0, rawZone: 'P' }, crit })
+    return
+  }
+  if (trig !== 'I' || ((e.duration > 0 || e.duration < 0) && !ELEMENT[id] && !DIRECT_EFFECTS.has(id))) { // effet à durée ou déclenché
     for (const t of targets) if (t.alive) addBuff(fight, caster, t, e, spellId)
     return
   }
@@ -877,10 +910,10 @@ function applyEffect(fight, caster, cell, e, crit, spellId) {
       loseLife(fight, caster, t, dmg, 99)
     }
     else if (id === 1048 && !(e.duration > 0)) loseLife(fight, caster, t, Math.floor(t.life * roll(e) / 100), 100) // −% PV actuels
-    else if ([85, 86, 87, 88, 89, 672, 275, 276, 277, 278, 279, 1121, 1093].includes(id)) { // dégâts basés sur les PV du lanceur ou l'érosion
+    else if ([85, 86, 87, 88, 89, 672, 275, 276, 277, 278, 279, 1121, 1093, 1094].includes(id)) { // dégâts basés sur les PV du lanceur ou l'érosion
       const missing = id >= 275 && id <= 279
-      const base = missing ? caster.maxLife - caster.life : id === 1121 ? caster.eroded || 0 : id === 1093 ? t.eroded || 0 : caster.life
-      const el = { 85: 'water', 86: 'earth', 87: 'air', 88: 'fire', 89: 'neutral', 672: 'neutral', 275: 'water', 276: 'earth', 277: 'air', 278: 'fire', 279: 'neutral', 1121: 'water', 1093: 'air' }[id]
+      const base = missing ? caster.maxLife - caster.life : id === 1121 ? caster.eroded || 0 : id === 1093 || id === 1094 ? t.eroded || 0 : caster.life
+      const el = { 85: 'water', 86: 'earth', 87: 'air', 88: 'fire', 89: 'neutral', 672: 'neutral', 275: 'water', 276: 'earth', 277: 'air', 278: 'fire', 279: 'neutral', 1121: 'water', 1093: 'air', 1094: 'fire' }[id]
       const v = Math.floor(base * roll(e) / 100)
       loseLife(fight, caster, t, Math.max(0, Math.floor(v * (100 - Math.min(100, t.res[el] || 0)) / 100) - (t.fixedRes[el] || 0)), { neutral: 100, air: 98, water: 96 }[el])
     }
@@ -900,7 +933,7 @@ function applyEffect(fight, caster, cell, e, crit, spellId) {
     }
     else if (id === 1100 && t.prevCell != null) teleport(fight, caster, t, t.prevCell, 'revient à sa position précédente')
     else if (id === 1099 && t.turnStartCell != null) teleport(fight, caster, t, t.turnStartCell, 'revient à sa position de début de tour')
-    else if (id === 1105) { const a = P(caster.cell), b = P(t.cell); teleport(fight, caster, t, cellAt(2 * a.x - b.x, 2 * a.y - b.y), 'est téléporté (symétrie)') }
+    else if (id === 1105) { const a = P(caster.cell), b = P(t.cell); teleportOrSwap(fight, caster, t, cellAt(2 * a.x - b.x, 2 * a.y - b.y), 'est téléporté (symétrie)') }
     else if (id === 1009) explodeBomb(fight, caster, t)
     else if (id === 2027) makeControllable(fight, caster, t)
     else if (id === 405) { const c = t.cell; kill(fight, caster, t); summon(fight, caster, c, e) } // tue et remplace par une invocation
@@ -918,7 +951,7 @@ function applyEffect(fight, caster, cell, e, crit, spellId) {
     else if (id === 2020) gainLife(fight, caster, t, Math.floor((caster.lastDamage || 0) * roll(e) / 100), 108) // splash de soin : x % des derniers dégâts subis par le lanceur
     else if (id === 50) carry(fight, caster, t)
     else if (id === 1109) gainLife(fight, caster, t, Math.floor(t.maxLife * roll(e) / 100), 108) // soin en % des PV max
-    else if (id === 120) { const v = roll(e); t.ap += v; fight.session.send('GameActionFightPointsVariationMessage', { actionId: 120, sourceId: caster.id, targetId: t.id, delta: v }); journal(fight, `  ${nameOf(t)} : +${v} PA`) }
+    else if (id === 120 || id === 111) { const v = roll(e); t.ap += v; fight.session.send('GameActionFightPointsVariationMessage', { actionId: 120, sourceId: caster.id, targetId: t.id, delta: v }); journal(fight, `  ${nameOf(t)} : +${v} PA`) }
     else if (id === 406) removeSpellEffects(fight, caster, t, e.value)
     else if (id === 1036) { // réduit le temps de relance d'un sort
       const sp = e.diceNum, n = e.value || roll(e) || 1
@@ -926,7 +959,7 @@ function applyEffect(fight, caster, cell, e, crit, spellId) {
       fight.session.send('GameActionFightSpellCooldownVariationMessage', { actionId: 1036, sourceId: caster.id, targetId: t.id, spellId: sp, value: -n })
     }
     else if (id === 2018) for (const m of [...(fight.marks || [])].filter(m => m.author === t.id)) removeMark(fight, m) // dissipe les glyphes de la cible
-    else if (id === 141) { if (t.summoner === caster.id) kill(fight, caster, t) } // remplace une invocation
+    else if (id === 141) kill(fight, caster, t)
     else if (id === 8) swapPositions(fight, caster, t)
     else if (id === 108) gainLife(fight, caster, t, Math.floor(roll(e) * (100 + caster.carac.intelligence) / 100) + caster.carac.heal, id)
     else if (id === 101 || id === 168) removePoints(fight, caster, t, 'ap', roll(e), id === 101, e)
@@ -936,8 +969,15 @@ function applyEffect(fight, caster, cell, e, crit, spellId) {
       const dir = spellPushDir(caster, t, cell, e, pull)
       if (dir) pushTarget(fight, caster, t, e.diceNum || 1, pull, { dir, noDamage: id === 1103, force: id === 1021 || id === 1022, stopAt: pull && e.diceSide === 4 ? cell : undefined })
     }
-    else note(id)
+    else if (id === 2873) { // sort rejoué symétriquement à travers le Cadran
+      const a = P(caster.cell), b = P(t.cell), c = cellAt(2 * b.x - a.x, 2 * b.y - a.y)
+      if (c >= 0) castSub(fight, caster, c, e.diceNum, e.diceSide || 1)
+    }
+    else if (id === 1106) { const a = P(cell), b = P(t.cell); teleportOrSwap(fight, caster, t, cellAt(2 * a.x - b.x, 2 * a.y - b.y), 'est téléporté (symétrie)') }
+    else if (!AFTER_TARGETS.has(id)) note(id)
   }
+  if (id === 783) pushUpTo(fight, caster, cell)
+  if (id === 1026 && targetsFor(fight, caster, [caster.cell], e.targetMask).length) forceGlyphs(fight, caster, cell)
   if (id === 51) throwCarried(fight, caster, cell) // lance l'entité portée
   if (id === 780) revive(fight, caster, cell, roll(e) || 10) // ramène le dernier allié mort
   if (id === 1042 && !hasState(caster, 7) && !hasState(caster, 6)) advance(fight, caster, cell, roll(e) || 1) // avance vers la cible
@@ -1017,6 +1057,7 @@ async function castSpell(fight, caster, spellId, cell) {
     const uids = effectUids(level.id, crit && effects === level.criticalEffect)
     const pre = effects.map(e => targetsFor(fight, caster, zoneCells(fight, caster, cell, e.rawZone), e.targetMask))
     effects.forEach((e, i) => applyEffect(fight, caster, cell, { ...e, _uid: uids[i], _grade: grade, _targets: pre[i] }, crit, spellId))
+    if (crit) fireTriggers(fight, caster, { kind: 'crit' })
     const cost = effLevel(caster, level, spellId).apCost
     caster.ap -= cost
     painFor(fight, caster, 'ap', cost)
@@ -1167,6 +1208,7 @@ function removePoints(fight, caster, t, k, n, dodgeable, e) {
   if (lost) {
     if (k === 'ap') t.ap -= lost; else t.mp -= lost
     s.send('GameActionFightPointsVariationMessage', { actionId: k === 'ap' ? 101 : 127, sourceId: caster.id, targetId: t.id, delta: -lost })
+    fireTriggers(fight, t, { kind: k }, caster)
   }
   return lost
 }
@@ -1569,7 +1611,7 @@ async function rollLoot(fight, prospecting) {
 // Le client applique lui-même les buffs reçus (stats, boucliers) et les fait expirer au début du tour
 // du lanceur : le serveur fait exactement la même chose de son côté.
 const STAT = {"101":["actionPoints",0],"110":["lifePoints",1],"111":["actionPoints",1],"112":["allDamagesBonus",1],"115":["criticalHit",1],"116":["range",0],"117":["range",1],"118":["strength",1],"119":["agility",1],"121":["allDamagesBonus",1],"123":["chance",1],"124":["wisdom",1],"125":["vitality",1],"126":["intelligence",1],"127":["movementPoints",0],"128":["movementPoints",1],"138":["damagesBonusPercent",1],"145":["allDamagesBonus",0],"152":["chance",0],"153":["vitality",0],"154":["agility",0],"155":["intelligence",0],"156":["wisdom",0],"157":["strength",0],"160":["dodgePALostProbability",1],"161":["dodgePMLostProbability",1],"162":["dodgePALostProbability",0],"163":["dodgePMLostProbability",0],"168":["actionPoints",0],"169":["movementPoints",0],"171":["criticalHit",0],"174":["initiative",1],"175":["initiative",0],"176":["prospecting",1],"177":["prospecting",0],"178":["healBonus",1],"186":["damagesBonusPercent",0],"210":["earthElementResistPercent",1],"211":["waterElementResistPercent",1],"212":["airElementResistPercent",1],"213":["fireElementResistPercent",1],"214":["neutralElementResistPercent",1],"215":["earthElementResistPercent",0],"216":["waterElementResistPercent",0],"217":["airElementResistPercent",0],"218":["fireElementResistPercent",0],"219":["neutralElementResistPercent",0],"240":["earthElementReduction",1],"241":["waterElementReduction",1],"242":["airElementReduction",1],"243":["fireElementReduction",1],"244":["neutralElementReduction",1],"245":["earthElementReduction",0],"246":["waterElementReduction",0],"247":["airElementReduction",0],"248":["fireElementReduction",0],"249":["neutralElementReduction",0],"752":["tackleEvade",1],"753":["tackleBlock",1],"754":["tackleEvade",0],"755":["tackleBlock",0],"1040":["shieldPoints",1],"1076":["globalResistPercentBonus",1],"1077":["globalResistPercentMalus",1]}
-const STEAL = { 320: [116, 117], 266: [152, 123], 267: [153, 125], 268: [154, 119], 269: [155, 126], 270: [156, 124], 271: [157, 118] } // vol -> [malus, bonus]
+const STEAL = { 77: [169, 128], 320: [116, 117], 266: [152, 123], 267: [153, 125], 268: [154, 119], 269: [155, 126], 270: [156, 124], 271: [157, 118] } // vol -> [malus, bonus]
 const STAT_FIELD = { strength: 'strength', intelligence: 'intelligence', chance: 'chance', agility: 'agility', wisdom: 'wisdom',
   allDamagesBonus: 'damages', damagesBonusPercent: 'power', healBonus: 'heal', criticalHit: 'crit', range: 'range', prospecting: 'prospecting' }
 const RES_EL = { earth: 'earth', water: 'water', air: 'air', fire: 'fire', neutral: 'neutral' }
@@ -1601,7 +1643,7 @@ function applyStat(f, stat, delta, sign) {
   }
   else if (stat === 'dodgePALostProbability') f.dodgeAp = (f.dodgeAp || 0) + d
   else if (stat === 'dodgePMLostProbability') f.dodgeMp = (f.dodgeMp || 0) + d
-  else if (['tackleBlock', 'tackleEvade', 'spellPct', 'erosion', 'pushResist', 'pushDamage', 'meleePct', 'rangePct', 'weaponPct', 'meleeResist',
+  else if (['critDamage', 'tackleBlock', 'tackleEvade', 'spellPct', 'erosion', 'pushResist', 'pushDamage', 'meleePct', 'rangePct', 'weaponPct', 'meleeResist',
     'finalMalus', 'apAttack', 'mpAttack'].includes(stat)) f.carac[stat] = (f.carac[stat] || 0) + d
   // autres stats (initiative…) : affichées par le client, sans effet côté serveur pour l'instant
 }
@@ -1721,22 +1763,23 @@ function addBuff(fight, caster, target, e, spellId) {
     target.buffs.push(base)
     return triggered(e.diceNum || 0, e.diceSide || 0, e.value || 0)
   }
-  if (id === 265 && /D/.test(trig)) { // armure : dommages réduits (Féca) — DM : mêlée, DR : distance
+  if (id === 265) { // armure : dommages réduits (Féca) — DM : mêlée, DR : distance
     base.kind = 'armor'; base.only = trig === 'DM' ? 'melee' : trig === 'DR' ? 'range' : null; base.value = Math.floor(roll(e) * (100 + 5 * levelOf(caster)) / 100)
     target.buffs.push(base)
     return triggered(base.value, 0, base.value) // le client affiche param1
   }
   // autre effet déclenché (début/fin de tour, dommages subis) : rejoué tel quel au déclenchement
-  if (/TB|TE|D|E[Oo]\d+|^ML?$/.test(trig)) {
+  if (id === 1159 && trig === 'H') { base.kind = 'healMult'; base.value = e.diceNum || 100; target.buffs.push(base); return triggered(base.value, 0, 0) }
+  if (trig !== 'I') {
     base.kind = 'trigger'; base.trig = trig
     target.buffs.push(base)
     return triggered(e.diceNum || 0, e.diceSide || 0, e.value || 0)
   }
-  note(id, `déclenché (${trig}) pas encore géré`)
+  note(id, 'à durée pas encore géré')
 }
 
 // effets de stats propres au labo : effectId -> [stat, signe, libellé]
-const EXTRA_STAT = { 1027: ['spellPct', 1, '% dommages combo'], 776: ['erosion', 1, '% érosion'], 417: ['pushResist', -1, 'résistance aux poussées'], 414: ['pushDamage', 1, 'dommages de poussée'],
+const EXTRA_STAT = { 418: ['critDamage', 1, 'dommages critiques'], 1027: ['spellPct', 1, '% dommages combo'], 776: ['erosion', 1, '% érosion'], 417: ['pushResist', -1, 'résistance aux poussées'], 414: ['pushDamage', 1, 'dommages de poussée'],
   2800: ['meleePct', 1, '% dommages en mêlée'], 2804: ['rangePct', 1, '% dommages à distance'], 2808: ['weaponPct', 1, '% dommages d\'armes'],
   2803: ['meleeResist', 1, '% résistance mêlée'], 1172: ['finalMalus', 1, '% dommages finaux réduits'],
   410: ['apAttack', 1, 'retrait PA'], 411: ['apAttack', -1, 'retrait PA'], 412: ['mpAttack', 1, 'retrait PM'] }
@@ -1773,7 +1816,7 @@ function removeState(fight, caster, target, st) {
 }
 
 // ------------------------------------------------------------------ sorts lancés par des effets (792, 1160…) et déclencheurs
-const CAST_EFFECTS = new Set([792, 1017, 1018, 1019, 1160, 2160, 2792, 2794])
+const CAST_EFFECTS = new Set([792, 793, 1017, 1018, 1019, 1160, 2160, 2792, 2794])
 function castSub(fight, caster, cell, spellId, grade) {
   if ((fight._depth || 0) > 14 || !DATA) return
   const sp = DATA.spells[spellId]
@@ -1786,9 +1829,62 @@ function castSub(fight, caster, cell, spellId, grade) {
     lvl.effects.forEach((e, i) => applyEffect(fight, caster, cell, { ...e, _uid: uids[i], _grade: grade, _targets: pre[i] }, false, spellId))
   } finally { fight._depth-- }
 }
+// déclencheurs d'effets, mêmes codes que le client (verifyEffectTrigger) ; ev décrit ce qui vient d'arriver à la cible.
+// Une chaîne se lit « a&b|c » : (a et b) ou c. DT n'est pas un déclencheur : l'effet est direct (voir applyEffect).
+const ELEMENT_CODES = { neutral: 0, earth: 1, fire: 2, water: 3, air: 4 }
+function trigToken(tok, ev) {
+  const k = tok.slice(0, 3), dmg = ev.kind === 'damage', heal = ev.kind === 'heal'
+  switch (k) {
+    case 'D': return dmg
+    case 'DA': return dmg && ev.el === 'air'
+    case 'DE': return dmg && ev.el === 'earth'
+    case 'DF': return dmg && ev.el === 'fire'
+    case 'DW': return dmg && ev.el === 'water'
+    case 'DN': return dmg && ev.el === 'neutral'
+    case 'DBA': case 'DBE': {
+      const n = parseInt(tok.slice(3, 4), 10)
+      return dmg && (k === 'DBA') === !!ev.ally && (!n || ELEMENT_CODES[ev.el] === n)
+    }
+    case 'DC': return dmg && !!ev.weapon
+    case 'DS': return dmg && !ev.weapon
+    case 'DG': return dmg && !!ev.glyph
+    case 'DP': return dmg && !!ev.trap
+    case 'DI': return dmg && !!ev.summon
+    case 'DM': return dmg && !!ev.melee
+    case 'DR': return dmg && !ev.melee
+    case 'DTB': return dmg && ev.phase === 'start'
+    case 'DTE': return dmg && ev.phase === 'end'
+    case 'H': return heal
+    case 'HA': return heal && !!ev.ally
+    case 'HE': return heal && !ev.ally
+    case 'MD': case 'MDM': return ev.kind === 'pushDamage'
+    case 'MDP': return ev.kind === 'pushed'
+    case 'M': case 'ML': case 'MP': return ev.kind === 'moved'
+    case 'm': case 'mS': return ev.kind === 'mp'
+    case 'A': return ev.kind === 'ap'
+    case 'X': return ev.kind === 'death'
+    case 'TP': return ev.kind === 'teleport'
+    case 'CC': return ev.kind === 'crit'
+    case 'Y': return ev.kind === 'telefrag'
+    default: return false
+  }
+}
+const trigMatches = (trig, ev) => String(trig).split('|').some(alt => alt.split('&').every(tok => trigToken(tok, ev)))
+// contexte du coup en cours : arme, glyphe, piège, début ou fin de tour
+function damageEvent(fight, source, target, effectId) {
+  const c = fight._ctx || {}
+  return { kind: 'damage', el: (ELEMENT[effectId] || [])[0], ally: source.team === target.team, melee: G.dist(source.cell, target.cell) <= 1,
+    weapon: !!fight._weaponHit, glyph: !!c.glyph, trap: !!c.trap, phase: c.phase, summon: !!source.summoner }
+}
+function withCtx(fight, ctx, fn) {
+  const before = fight._ctx
+  fight._ctx = ctx
+  try { fn() } finally { fight._ctx = before }
+}
 function fireTriggers(fight, f, re, source) {
   if (!f.alive || (fight._depth || 0) > 4) return
-  for (const b of [...(f.buffs || [])].filter(b => b.kind === 'trigger' && re.test(b.trig))) {
+  const hit = b => re instanceof RegExp ? re.test(b.trig) : trigMatches(b.trig, re)
+  for (const b of [...(f.buffs || [])].filter(b => b.kind === 'trigger' && hit(b))) {
     const src = byId(fight, b.sourceId) || f
     fight._depth = (fight._depth || 0) + 1
     try {
@@ -1820,7 +1916,15 @@ function tickBuffs(fight, who) {
   }
 }
 
-const triggerTurnStart = (fight, f) => { triggerPoisons(fight, f, 'start'); fireTriggers(fight, f, /TB/) }
+// effets à retardement : décomptés au début des tours de leur lanceur
+function delayedEffects(fight, who) {
+  for (const f of fight.fighters) for (const b of [...(f.buffs || [])].filter(b => b.kind === 'delayed' && b.sourceId === who.id)) {
+    if (--b.left > 0) continue
+    f.buffs = f.buffs.filter(x => x !== b)
+    if (f.alive) applyEffect(fight, who, f.cell, { ...b.e, _targets: [f] }, b.crit, b.spellId)
+  }
+}
+const triggerTurnStart = (fight, f) => { delayedEffects(fight, f); triggerPoisons(fight, f, 'start'); fireTriggers(fight, f, /TB/) }
 function triggerPoisons(fight, f, at) {
   for (const b of [...(f.buffs || [])].filter(b => b.kind === 'poison' && b.at === at)) {
     if (!f.alive) break
@@ -1828,7 +1932,7 @@ function triggerPoisons(fight, f, at) {
     journal(fight, `  ${nameOf(f)} subit un poison de ${nameOf(src)}`)
     sequence(fight.session, src.id, 1, 0, () => {
       fight.session.send('GameActionFightTriggerEffectMessage', { actionId: b.effectId, sourceId: src.id, targetId: f.id, effectId: b.effectId })
-      loseLife(fight, src, f, computeDamage(src, f, b.e, false), b.effectId)
+      withCtx(fight, { phase: at }, () => loseLife(fight, src, f, computeDamage(src, f, b.e, false), b.effectId))
     })
   }
 }
@@ -1955,7 +2059,8 @@ function fireMark(fight, m, f) {
     s.send('GameActionFightTriggerGlyphTrapMessage', { actionId: m.trap ? 306 : 307, sourceId: author.id, markId: m.id,
       triggeringCharacterId: f.id, triggeredSpellId: m.spellId })
     const uids = effectUids(lvl.id, false)
-    lvl.effects.forEach((e, i) => applyEffect(fight, author, m.trap ? m.center : f.cell, { ...e, _uid: uids[i], _grade: m.grade, _combo: combo }, false, m.spellId))
+    withCtx(fight, m.trap ? { trap: true } : { glyph: !m.wall }, () =>
+      lvl.effects.forEach((e, i) => applyEffect(fight, author, m.trap ? m.center : f.cell, { ...e, _uid: uids[i], _grade: m.grade, _combo: combo }, false, m.spellId)))
   })
 }
 
@@ -1974,6 +2079,12 @@ function glyphsAtTurnStart(fight, f) {
     if (!f.alive) break
     fireMark(fight, m, f)
   }
+}
+
+// Téléglyphe (1026) : déclenche les glyphes du lanceur sur la case visée, pour ceux qui s'y trouvent
+function forceGlyphs(fight, caster, cell) {
+  for (const m of [...(fight.marks || [])].filter(m => !m.trap && !m.wall && m.author === caster.id && m.cells.includes(cell)))
+    for (const f of fight.fighters.filter(f => f.alive && m.cells.includes(f.cell) && concerns(m, f))) fireMark(fight, m, f)
 }
 
 // un mur frappe aussi qui finit son tour dedans (description des bombes) ; les glyphes, eux, ne frappent qu'en début de tour
@@ -2536,7 +2647,13 @@ exports._glyphsAtTurnStart = glyphsAtTurnStart
 exports._moveFighter = moveFighter
 exports._endTurn = endTurn
 exports._pushTarget = pushTarget
+exports._applyEffect = applyEffect
 exports._explodeBomb = explodeBomb
+exports._trigMatches = trigMatches
+exports._delayedEffects = delayedEffects
+exports._gainLife = gainLife
+exports._removePoints = removePoints
+exports._teleport = teleport
 exports._targetsFor = targetsFor
 exports._spellPushDir = spellPushDir
 exports._boss = { bossStart, bossTurnStart, pushTarget, kill, loseLife, hasState, rotateCell, hareRapprochement }
