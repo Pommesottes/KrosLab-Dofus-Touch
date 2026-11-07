@@ -1811,10 +1811,10 @@ function addBuff(fight, caster, target, e, spellId) {
   const base = { uid: nextBuffUid++, sourceId: caster.id, targetId: target.id, turns, spellId, effectId: id, e }
   // le message est gardé sur le buff : il resservira pour remettre le client à jour lors d'un rechargement d'état
   const boost = (actionId, effectId, delta) => s.send('GameActionFightDispellableEffectMessage', base.msg = { actionId, sourceId: caster.id,
-    effect: G.T('FightTemporaryBoostEffect', { uid: base.uid, targetId: target.id, turnDuration: turns, dispelable: 1, spellId,
+    effect: G.T('FightTemporaryBoostEffect', { uid: base.uid, targetId: target.id, turnDuration: turns >= 999 ? -1 : turns, dispelable: 1, spellId,
       effectId, parentBoostUid: 0, delta }) })
   const triggered = (p1, p2, p3) => s.send('GameActionFightDispellableEffectMessage', base.msg = { actionId: id, sourceId: caster.id,
-    effect: G.T('FightTriggeredEffect', { uid: base.uid, targetId: target.id, turnDuration: turns, dispelable: 1, spellId,
+    effect: G.T('FightTriggeredEffect', { uid: base.uid, targetId: target.id, turnDuration: turns >= 999 ? -1 : turns, dispelable: 1, spellId,
       effectId: id, parentBoostUid: 0, param1: p1, param2: p2, param3: p3, delay: 0 }) })
   target.buffs = target.buffs || []
 
@@ -1954,7 +1954,7 @@ function addState(fight, caster, target, e, spellId) {
   const turns = e.duration > 0 ? e.duration : e.duration < 0 ? 999 : 1
   const b = { uid: nextBuffUid++, sourceId: caster.id, targetId: target.id, turns, spellId, effectId: 950, kind: 'state', state: st, e }
   b.msg = { actionId: 950, sourceId: caster.id,
-    effect: G.T('FightTemporaryBoostStateEffect', { uid: b.uid, targetId: target.id, turnDuration: turns, dispelable: 1, spellId,
+    effect: G.T('FightTemporaryBoostStateEffect', { uid: b.uid, targetId: target.id, turnDuration: turns >= 999 ? -1 : turns, dispelable: 1, spellId,
       effectId: 950, parentBoostUid: 0, delta: 1, stateId: st }) }
   target.buffs.push(b)
   // état lié à un sort (diceNum) : le sort s'applique tant que l'état dure (combos de bombes, poisons…)

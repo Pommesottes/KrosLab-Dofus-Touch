@@ -124,6 +124,8 @@ async function patchedScript() {
     // téléportation hors d'un lancer de sort (édition d'un combattant, début de tour) : le client lisait U.rollback sans sort
     // en cours, l'exception bloquait sa file de messages de combat (fin de combat comprise)
     [/e\.targetId,e\.cellId,(\w)\.rollback\]/g, 'e.targetId,e.cellId,$1&&$1.rollback]'],
+    // état permanent dans le journal : pas de « (Infini) »
+    [/var S=u\[2\]\?"<\/b> \("\+u\[2\]\+"\)<b>":""/g, 'var S=u[2]&&!/^infini/i.test(u[2])?"</b> ("+u[2]+")<b>":""'],
     // barre de menu : seulement ce qui sert au labo (caractéristiques, sorts, inventaire, bestiaire)
     [/(\w)=\["Carac","Spell","Bag","Book","Map","Help","BidHouse"[^\]]*"Labyrinth"\]/g, '$1=["Carac","Spell","Bag","Bestiary"]'],
   ]

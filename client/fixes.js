@@ -93,3 +93,61 @@ for (var id in events) {
     if (bad && eq && eq.offsetParent) tap(eq)
   }, 400)
 })()
+
+// Labo : bouton « fenêtre de fin de combat » dans la colonne de boutons, à la place du bouton spectateur.
+// Allumé : la fenêtre s'affiche ; éteint : elle se ferme d'elle-même. Réglage gardé dans le navigateur.
+;(function () {
+  var KEY = 'labo:finDeCombat'
+  function shown() { try { return localStorage.getItem(KEY) !== '0' } catch (e) { return true } }
+  function tap(el) {
+    var r = el.getBoundingClientRect(), o = { bubbles: true, cancelable: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, view: window }
+    el.dispatchEvent(new MouseEvent('mousedown', o)); el.dispatchEvent(new MouseEvent('mouseup', o))
+  }
+  function paint(btn) {
+    var ref = document.querySelector('.buttonBox .creatureModeButton')
+    var bg = ref ? getComputedStyle(ref).backgroundImage : ''
+    if (bg && bg !== 'none') btn.style.backgroundImage = bg.replace(/btn_creature_frame\d/, 'btn_show_frame' + (shown() ? '2' : '0'))
+    btn.classList.toggle('on', shown())
+    btn.title = shown() ? 'Fenêtre de fin de combat : affichée' : 'Fenêtre de fin de combat : masquée'
+  }
+  setInterval(function () {
+    var box = document.querySelector('.buttonBox .leaveButton') && document.querySelector('.buttonBox .leaveButton').parentElement
+    if (box && !box.querySelector('.laboEndFightButton')) {
+      var b = document.createElement('div')
+      b.className = 'laboEndFightButton alwaysShowButton controlsButton Button scaleOnPress'
+      var toggle = function (e) {
+        e.stopPropagation(); e.preventDefault()
+        if (Date.now() - (b._last || 0) < 400) return // toucher puis souris : une seule bascule
+        b._last = Date.now()
+        try { localStorage.setItem(KEY, shown() ? '0' : '1') } catch (err) {}
+        paint(b)
+        try { window.gui.chat.logMsg(shown() ? 'Fenêtre de fin de combat affichée.' : 'Fenêtre de fin de combat masquée.') } catch (err) {}
+      }
+      b.addEventListener('mouseup', toggle); b.addEventListener('touchend', toggle)
+      b.addEventListener('mousedown', function (e) { e.stopPropagation() }); b.addEventListener('touchstart', function (e) { e.stopPropagation() })
+      box.insertBefore(b, box.querySelector('.leaveButton'))
+      paint(b)
+    }
+    var lb = document.querySelector('.laboEndFightButton')
+    if (lb && !lb.style.backgroundImage) paint(lb)
+    // fenêtre de fin de combat refermée si le bouton est éteint
+    var w = document.querySelector('.FightEndWindow')
+    if (w && w.offsetParent && !shown()) { var c = w.querySelector('.closeButton'); if (c) tap(c) }
+  }, 300)
+})()
+
+// Labo : un combat relancé (Recommencer, rechargement d'un état) ne passe pas par la fin de combat : l'encart des défis
+// gardait ceux du combat précédent. On le vide au début de chaque combat ; les défis du nouveau combat arrivent ensuite.
+;(function () {
+  var hooked = false
+  setInterval(function () {
+    var cm = window.dofus && window.dofus.connectionManager
+    if (hooked || !cm) return
+    hooked = true
+    var clear = function () {
+      try { var ci = window.gui.challengeIndicator; ci.reset(); ci.hide() } catch (e) {}
+    }
+    cm.on('GameFightStartingMessage', clear)
+    cm.on('GameFightResumeMessage', clear)
+  }, 500)
+})()

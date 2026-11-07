@@ -38,3 +38,12 @@ body, html {
 .EquipmentWindow .filter.resources, .EquipmentWindow .filter.quest,
 .bidHouseActionButton, .bidHouseSearchButton, .recipeButton,
 .window .helpButton, .characteristics .barWrapper, .formChat .statusButton { display: none !important; }
+
+/* Labo : grimoire réduit aux sorts et au bestiaire ; en combat, pas de blocage, de demande d'aide, de mode secret,
+   d'émoticônes ni d'indicateur réseau ; chat réduit aux profils Général et Combat */
+.GrimoireWindow .tab.quests, .GrimoireWindow .tab.alignment, .GrimoireWindow .tab.jobs, .GrimoireWindow .tab.achievements,
+.GrimoireWindow .tab.ornaments, .GrimoireWindow .tab.ladders,
+.fightLockButton, .buttonBox .helpButton, .secretButton, .smileysButton, .attitudesButton, .networkIndicator,
+.presetButtons .presetButton:nth-child(n+3) { display: none !important; }
+/* bouton du labo : afficher ou non la fenêtre de fin de combat (icône « œil » du client) */
+.buttonBox .laboEndFightButton { display: block !important; }
