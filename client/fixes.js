@@ -124,7 +124,12 @@ for (var id in events) {
         try { window.gui.chat.logMsg(shown() ? 'Fenêtre de fin de combat affichée.' : 'Fenêtre de fin de combat masquée.') } catch (err) {}
       }
       b.addEventListener('mouseup', toggle); b.addEventListener('touchend', toggle)
-      b.addEventListener('mousedown', function (e) { e.stopPropagation() }); b.addEventListener('touchstart', function (e) { e.stopPropagation() })
+      // effet enfoncé pendant l'appui, comme les boutons du client (classe pressed)
+      var press = function (e) { e.stopPropagation(); b.classList.add('pressed') }
+      var release = function () { b.classList.remove('pressed') }
+      b.addEventListener('mousedown', press); b.addEventListener('touchstart', press)
+      ;['mouseup', 'mouseleave', 'touchend', 'touchcancel'].forEach(function (n) { b.addEventListener(n, release) })
+      document.addEventListener('mouseup', release, true)
       box.insertBefore(b, box.querySelector('.leaveButton'))
       paint(b)
     }
