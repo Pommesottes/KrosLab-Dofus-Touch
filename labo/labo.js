@@ -995,3 +995,65 @@ setInterval(pollStatus, 4000)
   else { renderTeams(); updateHint() }
   layout()
 })()
+
+// ------------------------------------------------------------------ raccourcis clavier du combat
+// Réglages partagés avec le jeu (même origine) : localStorage « labo:raccourcis » = { code de touche: action }.
+const KEY_ACTIONS = [...Array.from({ length: 30 }, (_, i) => 'slot:' + i), 'weapon', 'endTurn', 'cancel']
+const KEY_NAMES = { weapon: 'Arme ou coup de poing', endTurn: 'Fin du tour / Prêt', cancel: 'Annuler le sort choisi' }
+function keyBindings() {
+  try { const b = JSON.parse(localStorage.getItem('labo:raccourcis')); if (b && typeof b === 'object') return b } catch {}
+  try { return gameFrame.contentWindow.laboDefaultKeys() } catch { return {} }
+}
+let keyLayout = null
+try { navigator.keyboard.getLayoutMap().then(m => { keyLayout = m; renderKeys() }) } catch {}
+const keyLabel = code => /^Digit/.test(code) ? code.slice(5) : ({ Space: 'Espace', Escape: 'Échap', Backquote: '²', Enter: 'Entrée', Tab: 'Tab' })[code] ||
+  ((keyLayout && keyLayout.get(code)) || code.replace(/^Key/, '').replace(/^Numpad/, 'Pavé ')).toUpperCase()
+let keyWait = null
+const keySpellNames = {}
+async function renderKeys() {
+  const ul = $('#keys'); if (!ul) return
+  const b = keyBindings(), byAction = {}
+  for (const [code, a] of Object.entries(b)) byAction[a] = code
+  // nom des sorts de la page affichée dans la barre du jeu
+  const slots = {}
+  try {
+    const sp = gameFrame.contentWindow.gui.shortcutBarManager.shortcutBars.playerBar._panels.spell
+    for (let i = 0; i < 30; i++) { const s = sp.slotList[(sp.index || 0) * 30 + i]; if (s && !s.isEmpty() && s.shortcut) slots[i] = s.shortcut.spellId }
+    const missing = Object.values(slots).filter(id => !keySpellNames[id])
+    if (missing.length) {
+      const r = await fetch('/data/map?lang=fr', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ class: 'Spells', ids: missing }) })
+      const d = await r.json()
+      for (const id of missing) keySpellNames[id] = (d[id] || {}).nameId || 'Sort ' + id
+    }
+  } catch {}
+  ul.innerHTML = KEY_ACTIONS.map(a => {
+    const i = a.startsWith('slot:') ? Number(a.slice(5)) : null
+    const name = i === null ? KEY_NAMES[a] : `Emplacement ${i + 1} <small>${slots[i] != null ? esc(keySpellNames[slots[i]] || '') : '(vide)'}</small>`
+    const code = byAction[a]
+    return `<li><span>${name}</span><button data-act="${a}" class="${keyWait === a ? 'wait' : ''}">${keyWait === a ? '…' : code ? esc(keyLabel(code)) : '—'}</button></li>`
+  }).join('')
+  $$('#keys button').forEach(btn => btn.addEventListener('click', () => { keyWait = btn.dataset.act; renderKeys() }))
+}
+function saveKeys(b) { try { localStorage.setItem('labo:raccourcis', JSON.stringify(b)) } catch {} renderKeys() }
+$('#keysReset').addEventListener('click', () => {
+  keyWait = null
+  try { saveKeys(gameFrame.contentWindow.laboDefaultKeys()) } catch { saveKeys({}) }
+  toast('Touches par défaut remises.')
+})
+$$('[data-ftab]').forEach(b => b.addEventListener('click', () => { keyWait = null; if (b.dataset.ftab === 'keys') renderKeys() }))
+document.addEventListener('keydown', e => {
+  // une touche à attribuer : elle remplace l'ancienne de cette action ; Retour arrière ou Suppr retire la touche
+  if (keyWait) {
+    e.preventDefault()
+    const b = {}
+    for (const [code, a] of Object.entries(keyBindings())) if (a !== keyWait && code !== e.code) b[code] = a
+    if (e.code !== 'Backspace' && e.code !== 'Delete') b[e.code] = keyWait
+    keyWait = null; saveKeys(b); return
+  }
+  // en mode Combat, les touches tapées hors du jeu lui sont transmises
+  const t = e.target, typing = t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable)
+  if (mode !== 'fight' || typing || e.repeat || e.ctrlKey || e.altKey || e.metaKey) return
+  if (!keyBindings()[e.code]) return
+  e.preventDefault()
+  try { gameFrame.contentWindow.postMessage({ laboKey: e.code }, location.origin) } catch {}
+})

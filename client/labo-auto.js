@@ -50,3 +50,93 @@
   }, 400)
   tell('loading')
 })()
+
+// ------------------------------------------------------------------ raccourcis clavier (combat)
+// Touches physiques (event.code) : indépendantes de la disposition AZERTY/QWERTY. Réglables depuis le labo
+// (onglet Raccourcis du panneau Combat), gardées dans localStorage « labo:raccourcis » (même origine que le labo).
+;(function () {
+  var ROWS = [
+    ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8', 'Digit9', 'Digit0'],
+    ['KeyQ', 'KeyW', 'KeyE', 'KeyR', 'KeyT', 'KeyY', 'KeyU', 'KeyI', 'KeyO', 'KeyP'],
+    ['KeyA', 'KeyS', 'KeyD', 'KeyF', 'KeyG', 'KeyH', 'KeyJ', 'KeyK', 'KeyL', 'Semicolon']
+  ]
+  function defaults() {
+    var m = {}
+    ROWS.forEach(function (row, r) { row.forEach(function (code, c) { m[code] = 'slot:' + (r * 10 + c) }) })
+    m.Backquote = 'weapon'; m.Space = 'endTurn'; m.Escape = 'cancel'
+    return m
+  }
+  function bindings() {
+    try { var b = JSON.parse(localStorage.getItem('labo:raccourcis')); if (b && typeof b === 'object') return b } catch (e) {}
+    return defaults()
+  }
+  window.laboDefaultKeys = defaults
+  function spellPanel() {
+    try { return window.gui.shortcutBarManager.shortcutBars.playerBar._panels.spell } catch (e) { return null }
+  }
+  function visible(el) { return el && el.offsetParent }
+  function tap(el) {
+    var r = el.getBoundingClientRect(), o = { bubbles: true, cancelable: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, view: window }
+    el.dispatchEvent(new MouseEvent('mousedown', o)); el.dispatchEvent(new MouseEvent('mouseup', o))
+  }
+  function act(a) {
+    var gui = window.gui
+    if (!gui || !gui.playerData || !gui.playerData.isFighting) return false
+    if (a.indexOf('slot:') === 0) {
+      var sp = spellPanel(); if (!sp) return false
+      var slot = sp.slotList[(sp.index || 0) * 30 + Number(a.slice(5))]
+      if (!slot || slot.isEmpty()) return false
+      slot.tap(); return true
+    }
+    if (a === 'weapon') {
+      gui.emit('spellSlotSelected', gui.playerData.characters.controlledCharacterId, 0); return true
+    }
+    if (a === 'cancel') { gui.emit('spellSlotDeselected'); return true }
+    if (a === 'endTurn') {
+      var btns = document.querySelectorAll('.fightControlButtons .fightBtn')
+      for (var i = 0; i < btns.length; i++) if (visible(btns[i])) { tap(btns[i]); return true }
+    }
+    return false
+  }
+  function typing(e) {
+    var t = e.target, n = t && t.tagName
+    return n === 'INPUT' || n === 'TEXTAREA' || n === 'SELECT' || (t && t.isContentEditable)
+  }
+  function onKey(code, e) {
+    var a = bindings()[code]
+    if (!a) return false
+    var done = act(a)
+    if (done && e) { e.preventDefault(); e.stopPropagation() }
+    return done
+  }
+  document.addEventListener('keydown', function (e) {
+    if (e.repeat || e.ctrlKey || e.altKey || e.metaKey || typing(e)) return
+    onKey(e.code, e)
+  }, true)
+  // touches reçues par la page du labo (le focus n'est pas toujours dans le jeu)
+  window.addEventListener('message', function (e) {
+    if (e.origin === location.origin && e.data && e.data.laboKey) onKey(e.data.laboKey)
+  })
+  // étiquette de la touche sur chaque emplacement de la page affichée
+  var layout = null
+  try { navigator.keyboard.getLayoutMap().then(function (m) { layout = m }) } catch (e) {}
+  function label(code) {
+    if (/^Digit/.test(code)) return code.slice(5) // chiffres même en AZERTY (sinon « & », « é »…)
+    var k = layout && layout.get(code)
+    if (k) return k.toUpperCase()
+    return code.replace(/^Digit/, '').replace(/^Key/, '').replace('Semicolon', ';').replace('Backquote', '²')
+  }
+  setInterval(function () {
+    var sp = spellPanel(); if (!sp) return
+    var byAction = {}, b = bindings()
+    for (var code in b) byAction[b[code]] = code
+    sp.slotList.forEach(function (s, i) {
+      var el = s.rootElement, tag = el.querySelector('.laboKey')
+      var code = byAction['slot:' + (i % 30)]
+      var txt = code && !s.isEmpty() ? label(code) : ''
+      if (!txt) { if (tag) tag.remove(); return }
+      if (!tag) { tag = document.createElement('span'); tag.className = 'laboKey'; el.appendChild(tag) }
+      if (tag.textContent !== txt) tag.textContent = txt
+    })
+  }, 700)
+})()

@@ -165,8 +165,14 @@
         <button role="tab" data-ftab="states" aria-selected="true">États</button>
         <button role="tab" data-ftab="log" aria-selected="false">Journal</button>
         <button role="tab" data-ftab="fighters" aria-selected="false">Combattants</button>
+        <button role="tab" data-ftab="keys" aria-selected="false">Raccourcis</button>
       </nav>
       <div class="fpanel" data-fpanel="log" hidden><ol id="log" class="log"></ol><p id="logEmpty" class="empty pad">Le journal du combat s'affichera ici.</p></div>
+      <div class="fpanel" data-fpanel="keys" hidden>
+        <p class="note pad">Une touche sélectionne le sort de la barre (page affichée) ; clique ensuite sa cible. Clique une touche ci-dessous puis appuie sur la nouvelle ; Retour arrière la retire.</p>
+        <ul id="keys" class="keys"></ul>
+        <button id="keysReset" class="ghost wide">Remettre les touches par défaut</button>
+      </div>
       <div class="fpanel" data-fpanel="fighters" hidden>
         <p class="note pad">Modifie un combattant en plein combat (un état est sauvegardé juste après).</p>
         <ul id="fighters" class="fighters"></ul>
