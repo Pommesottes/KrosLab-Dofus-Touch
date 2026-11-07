@@ -305,6 +305,9 @@ const HANDLERS = {
   GameFightPlacementPositionRequestMessage(s, d) { fight.placement(s, d.cellId) },
   GameFightReadyMessage(s, d) { fight.ready(s, !!d.isReady) },
   GameFightTurnFinishMessage(s) { fight.finishTurn(s) },
+  // retour au premier plan ou statut « absent » : rien à faire en local (le client les envoie souvent)
+  PlayerFightActiveRequestMessage() {},
+  PlayerStatusUpdateRequestMessage() {},
   GameActionFightCastRequestMessage(s, d) { return fight.cast(s, d.spellId, d.cellId) },
   GameActionFightCastOnTargetRequestMessage(s, d) { return fight.castOnTarget(s, d.spellId, d.targetId) },
   GameFightTurnReadyMessage(s) { fight.turnReady(s) },

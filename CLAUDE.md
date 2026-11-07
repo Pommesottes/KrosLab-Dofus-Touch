@@ -141,6 +141,11 @@ Les fichiers sont à la racine de `dossier du projet`. Node.js, dépendances `pr
 - Damadrya, Belladone Exaltée, Mucane, Dark Vlad, Glourséleste, Cœur élémentaire, Dojo du Vent : passifs lancés sans plantage en jeu, mécaniques vérifiées hors jeu (`tests/boss.js`). Effet 1190 (Flamme éternelle) non géré.
 - Klime, Missiz Frizz, Nileza, Sylargh : passifs lancés au début du combat sans plantage en jeu ; congères, glyphes et poussée en chaîne vus en jeu, le reste vérifié hors jeu (`tests/boss.js`).
 - IA : profils vérifiés hors jeu (`tests/run.js`).
+- **Batterie en jeu du 7 novembre 2026** (par script dans la page, client réel) :
+  - les 100 préconfigurations de donjon lancées, 2 tours de monstres chacune, puis fin du combat : aucune erreur serveur ni client. Ul'Khan (5 tours) et Mucane (3 tours) aussi ;
+  - sorts de classe : chacune des 15 classes lance ses 22 sorts. Tous partent sauf ceux qu'une règle du jeu bloque (états requis ou interdits : Hypoglyphe, Momification, Duel, porter du Pandawa, masques du Zobal ; relance initiale de Téléportation) ou que le placement du test empêchait (portée, ligne de vue) ;
+  - rechargement d'un état (PV revenus, le joueur rejoue aussitôt), Recommencer, 6 défis, terrain retouché, allié, arme, enregistrement et relecture d'un scénario ;
+  - morts instantanées vues en jeu, toutes conformes : Poupée Mortelle (Festin), Paître des Tanières du Bouftou, Congère, glyphe du Comte (effet 141 « Tue la cible », confirmé par Papycha).
 
 ## Reste à faire (par priorité)
 1. **Comte Harebourg** : faire valider par l'utilisateur en jeu. Points incertains :
@@ -168,6 +173,11 @@ Les fichiers sont à la racine de `dossier du projet`. Node.js, dépendances `pr
 - `labo.log` peut sembler figé si on le relit sans qu'il ait changé.
 - Recharger `fight.js` pendant un combat est sûr : `DATA` survit dans `global.__laboData` et chaque version prend une plage d'identifiants neuve. Si `loadData` change, redémarrer le serveur.
 - `parseLook` : beaucoup de monstres ont un look sans `|` (`{1562}`, 839 sur 2 540). Avant le correctif, ils prenaient l'os 1 et restaient invisibles.
+- Le client se déconnectait seul après 10 min sans clic dans le jeu (`disconnect("INACTIVITY")`) : retiré par un correctif de `server.js`. Il se recharge aussi parfois seul (redimensionnement) ; `labo-auto.js` refait alors la connexion (« JOUER / COMPTE ANKAMA » puis « VALIDER »), et `client/index.html` le charge dès que le client tourne dans la page du labo, même sans `labo=1`.
+- `fs.watch` signale parfois `game.js` modifié sans écriture : le rechargement n'a lieu que si la date de modification change.
+- Une arme ne touche jamais son porteur (masque `g`) : le marteau, en croix, le touchait au corps à corps.
+- Sans arme, le coup de poing (sort 0) n'existe pas : « Sort inconnu ».
+- `keymaster2.js` (client) télécharge `/icon.png` toutes les 10 min : 404 sans conséquence.
 - Sur un profil de navigateur neuf, la connexion passe par « Jouer / Compte Ankama » (faux compte local) puis « Valider » pour enregistrer le compte. Le bouton invité échoue, et la redirection `/?code=local-code` perd `labo=1` : recharger l'iframe avec `/?labo=1`.
 - La classe Roublard est la 13 (18 = Ouginak).
 - Les identifiants de `SpellEffects` sont triés par numéro, pas dans l'ordre du sort : ne pas se fier à l'index pour la zone (`addMark` cherche celui qui a la bonne zone).

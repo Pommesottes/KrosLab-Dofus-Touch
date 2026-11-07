@@ -43,6 +43,7 @@
     <script src="build/script.js"></script>
     <script src="fixes.js"></script>
     <script src="keymaster2.js"></script>
-    <script>if (/[?&]labo=1/.test(location.search)) document.write('<script src="labo-auto.js"><\/script>')</script>
+    <script>var inLabo = /[?&]labo=1/.test(location.search); try { inLabo = inLabo || (parent !== window && /^\/labo/.test(parent.location.pathname)) } catch (e) {}
+    if (inLabo) document.write('<script src="labo-auto.js"><\/script>')</script>
   </body>
 </html>

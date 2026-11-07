@@ -3,7 +3,7 @@
 (function () {
   var params = new URLSearchParams(location.search)
   var want = Number(params.get('perso')) || 0
-  var hooked = false, lastTap = 0
+  var hooked = false, lastTap = 0, inGame = false
   function tap(el) {
     var r = el.getBoundingClientRect()
     var o = { bubbles: true, cancelable: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, view: window }
@@ -31,7 +31,7 @@
         if (c) setTimeout(function () { d.sendMessage('CharacterSelectionMessage', { id: c.id }) }, 200)
         else tell('no-character')
       })
-      cm.on('CharacterSelectedSuccessMessage', function () { tell('ready') })
+      cm.on('CharacterSelectedSuccessMessage', function () { inGame = true; tell('ready') })
       cm.on('GameFightStartingMessage', function () { tell('fight'); spellBar() })
       // en combat, la barre affiche les sorts du personnage joué (pas l'onglet objets, vide dans le labo)
       ;['GameFightTurnStartMessage', 'GameFightTurnResumeMessage', 'SlaveSwitchContextMessage', 'GameFightJoinMessage'].forEach(function (t) { cm.on(t, spellBar) })
@@ -39,6 +39,14 @@
     // écran « Continuer en tant que … »
     var b = document.querySelector('.continueButton.bigWhiteButton')
     if (b && b.offsetParent && !b.classList.contains('disabled') && Date.now() - lastTap > 4000) { lastTap = Date.now(); tap(b) }
+    // après un rechargement du client (il se recharge seul quand la fenêtre change de taille) : écran de connexion,
+    // « JOUER / COMPTE ANKAMA » (faux compte local) puis « VALIDER » pour enregistrer le compte
+    if (!inGame && !(b && b.offsetParent) && Date.now() - lastTap > 4000) {
+      var yes = document.querySelector('.yesButton')
+      var play = document.querySelector('.smallWhiteButton')
+      if (yes && yes.offsetParent) { lastTap = Date.now(); tap(yes) }
+      else if (play && play.offsetParent && !play.classList.contains('disabled') && /JOUER/i.test(play.textContent)) { lastTap = Date.now(); tap(play) }
+    }
   }, 400)
   tell('loading')
 })()

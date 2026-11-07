@@ -117,6 +117,8 @@ async function patchedScript() {
     [/Math\.min\(Math\.max\((\w),\s*(\w)\),\s*this\.maxZoom\)/g, 'Math.max($1,$2)'],
     [/=\s*\w\.viewport(Width|Height)\s*\|\|/g, '='],
     [/new (\w)\(document\.getElementsByClassName\("dofusBody"\)\[0\]\)/g, 'new $1(document.getElementById("dofusBody"))'],
+    // pas de déconnexion après 10 min sans clic dans le jeu : on prépare souvent le combat dans la page du labo
+    [/window\.dofus\.disconnect\("INACTIVITY"\)/g, 'void 0'],
   ]
   for (const [re, rep] of patches) {
     const before = js
@@ -352,7 +354,9 @@ function reloadGame(file) {
 for (const f of ['game.js', 'fight.js']) {
   const p = path.join(ROOT, f)
   if (!fs.existsSync(p)) fs.writeFileSync(p, '')
-  fs.watch(p, () => reloadGame(f))
+  // Windows signale parfois un changement sans écriture (antivirus, indexation) : on compare la date de modification
+  let mtime = fs.statSync(p).mtimeMs
+  fs.watch(p, () => { let m = 0; try { m = fs.statSync(p).mtimeMs } catch {} if (m && m !== mtime) { mtime = m; reloadGame(f) } })
 }
 
 server.listen(PORT, () => {

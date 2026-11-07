@@ -1145,8 +1145,8 @@ function applyEffect(fight, caster, cell, e, crit, spellId) {
 async function castWeapon(fight, caster, cell) {
   const s = fight.session
   const w = caster.weapon
-  // zone : 100 % sur la case visée, 75 % sur les autres cases touchées
-  const effects = w.dmg.map(d => ({ effectId: d.e, diceNum: d.min, diceSide: d.max, rawZone: w.zone, targetMask: 'A,a', triggers: 'I', duration: 0, _center: cell }))
+  // zone : 100 % sur la case visée, 75 % sur les autres cases touchées ; une arme ne touche jamais son porteur (masque g)
+  const effects = w.dmg.map(d => ({ effectId: d.e, diceNum: d.min, diceSide: d.max, rawZone: w.zone, targetMask: 'A,g', triggers: 'I', duration: 0, _center: cell }))
   const level = { id: 0, apCost: w.apCost, minRange: w.minRange, range: w.range, castInLine: w.castInLine, castInDiagonal: w.castInDiagonal,
     castTestLos: w.castTestLos, maxCastPerTurn: w.maxCastPerTurn, criticalHitProbability: w.criticalHitProbability,
     effects, criticalEffect: effects.map(e => ({ ...e, diceNum: e.diceNum + w.criticalHitBonus, diceSide: e.diceSide + w.criticalHitBonus })) }
@@ -2631,7 +2631,8 @@ exports.labEdit = async function (s, b) {
     s.send('CharacterStatsListMessage', { stats: { ...stats, lifePoints: p.life, maxLifePoints: p.maxLife, effectiveMaxLifePoints: p.maxLife,
       actionPointsCurrent: p.ap, movementPointsCurrent: p.mp } })
   } else if (f.ally && fight.timeline[fight.turn] === f) await refreshAlly(fight, f)
-  journal(fight, `✎ ${nameOf(f)} modifié : ${changes.join(', ') || 'rien'}`)
+  if (!changes.length) return null // rien n'a changé : ni journal ni sauvegarde d'état
+  journal(fight, `✎ ${nameOf(f)} modifié : ${changes.join(', ')}`)
   checkEnd(fight)
   if (fight.phase === 'fighting') snapshot(fight, `Tour ${fight.round} : ${nameOf(f)} modifié (${changes.join(', ')})`, 'manuel')
   return null
