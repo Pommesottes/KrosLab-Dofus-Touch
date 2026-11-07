@@ -135,6 +135,35 @@ const t = (name, ok) => { console.log(ok ? 'OK ' : 'ÉCHEC', name); if (!ok) pro
     fight._applyEffect(f, r, at(4, 0), fx(783, 0, { targetMask: 'a,A' }), false, 0)
     t('783 : pousse jusqu\'à la case visée', rel(e.cell) === '4,0' && e.life === 500) }
 
+  // ---- limites et éclaboussure
+  { const { f, r, e } = scene()
+    const lvl = { apCost: 1, minRange: 0, range: 63, maxCastPerTarget: 1, effects: [] }
+    r.castsOn = { '7:-1': 1 }
+    t('lancers par cible : limite atteinte', !!fight._canCast(f, r, lvl, r.cell, e.cell, 7))
+    t('lancers par cible : autre cible libre', !fight._canCast(f, r, lvl, r.cell, f.fighters[3].cell, 7))
+    fight._applyEffect(f, r, r.cell, fx(291, 7, { value: 1, targetMask: 'C' }), false, 7)
+    t('291 : un lancer de plus par cible', !fight._canCast(f, r, lvl, r.cell, e.cell, 7)) }
+  { const { f, r, e, e2 } = scene()
+    fight._boss.loseLife(f, r, e, 100, 99)
+    fight._applyEffect(f, r, e2.cell, fx(1123, 50, { targetMask: 'A' }), false, 0)
+    t('1123 : moitié des derniers dégâts', e2.life === 450) }
+
+  // ---- réduction de zone (client : getShapeEfficiency)
+  { const z = (raw, dx, dy) => fight._zoneEfficiency(raw, at(0, 0), at(dx, dy))
+    t('zone : 100 % au centre', z('C2', 0, 0) === 100)
+    t('zone : -10 % par case', z('C3', 1, 0) === 90 && z('C3', 2, 0) === 80 && z('C3', 3, 0) === 70)
+    t('zone : plafond à 4 cases', z('C6', 6, 0) === 60)
+    t('zone : perte précisée', z('C5,1,20', 3, 0) === 60)
+    t('zone : perte nulle', z('C2,0,0,0', 2, 0) === 100)
+    t('zone : taille minimale', z('X3,1', 1, 0) === 100 && z('X3,1', 2, 0) === 90)
+    t('zone : sans réduction pour P, A, O', z('P', 0, 0) === 100 && z('A', 5, 0) === 100 && z('O2', 2, 0) === 100)
+    t('zone : carré en distance de carré', z('G2', 1, 1) === 90)
+    t('zone : + compte double', z('+2', 2, 0) === 90)
+    const { f, r, e } = scene()
+    e.cell = at(0, 2)
+    fight._applyEffect(f, r, at(0, 0), fx(100, 100, { rawZone: 'C3', targetMask: 'A', _targets: [e] }), false, 0)
+    t('zone : dégâts réduits sur la cible', e.life === 500 - 80) }
+
   // ---- données réelles
   { const sp = await getClass('Spells'), lv = await getClass('SpellLevels')
     const lvl = id => lv[sp[id].spellLevels[sp[id].spellLevels.length - 1]]

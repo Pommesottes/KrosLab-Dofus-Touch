@@ -65,13 +65,14 @@ Les fichiers sont à la racine de `dossier du projet`. Node.js, dépendances `pr
 - **Défis** : `CHALLENGES` (29 défis), fonctions `chStart`…`chKill`.
 - **IA des monstres** (inspirée d'Araknemu) : `simulate`, `AI_RATE`, `bestCast`, `aiGenerators`, `aiPlan`, `monsterTurn`. Profils : agressif, tactique, soutien, frappe-puis-fuit, bloqueur, immobile.
 - **Boss** : bloc `MÉCANIQUES DE BOSS` (`BOSSES`, `bossStart`, `bossTurnStart`, `bossOnPush`, `bossOnHit`, `bossOnKill`) et Harebourg (`hareTurnStart`, `hareMove`, `rotateCell`, `hareRapprochement`).
-- **Exports pour les tests** : `_monsterTurn`, `_aiProfile`, `_zoneCells`, `_updateWalls`, `_glyphsAtTurnStart`, `_moveFighter`, `_endTurn`, `_pushTarget`, `_applyEffect`, `_explodeBomb`, `_spellPushDir`, `_targetsFor`, `_trigMatches`, `_delayedEffects`, `_gainLife`, `_removePoints`, `_teleport`, `_boss`.
+- **Exports pour les tests** : `_monsterTurn`, `_aiProfile`, `_zoneCells`, `_updateWalls`, `_glyphsAtTurnStart`, `_moveFighter`, `_endTurn`, `_pushTarget`, `_applyEffect`, `_explodeBomb`, `_spellPushDir`, `_targetsFor`, `_trigMatches`, `_delayedEffects`, `_zoneEfficiency`, `_canCast`, `_fireTriggers`, `_startOfTurn`, `_gainLife`, `_removePoints`, `_teleport`, `_boss`.
 
 ## Décisions déjà prises (à ne pas remettre en cause sans raison)
 - **Sorts classiques uniquement, pour l'instant.** Les versions de la fonctionnalité Dédale (« - Novice », « - Expert », « - Maître α/β », monstres β) sont exclues : ne pas s'y référer, leurs effets diffèrent. La référence, c'est `breedSpellsId` de la classe (`donnees/raw/fr/Breeds.json`).
 - **Le moteur suit les données du jeu.** Les effets sont lus dans SpellLevels. Les effets `isPreview` servent seulement à l'infobulle et ne sont jamais appliqués. Une durée de -1 veut dire permanent.
 - **Cibles figées au lancement d'un sort.** Les cibles sont calculées au début du sort (`_targets`), sinon les combos partent en cascade. `_targets` est retiré avant d'être stocké dans un buff, sinon les sauvegardes JSON cassent.
 - **Un masque qui ne contient que `C`** s'applique au lanceur, où qu'il soit.
+- **Réduction de zone** : `zoneEfficiency`, comme `getShapeEfficiency` du client. 10 % par case sur 4 cases par défaut, précisé par la zone (`C5,1,20`). Appliquée après les caractéristiques et avant le combo.
 - **`DT` n'est pas un déclencheur** : pour le client, c'est un effet direct, comme `I`.
 - **Masques de cible** : mêmes règles que le client (`verifySpellEffectMask`). `a` inclut le lanceur s'il est dans la zone, `g` l'exclut ; `P`/`p` = lié ou non par invocation.
 - **Poussées et attirances de sort** : comme le client (`_pullPushEffects`), dans `spellPushDir`. Référence : case visée pour les zones à taille minimale, sinon lanceur ; cible au centre : lanceur. `diceSide` n'est pas un dé mais un mode (1 à 4). Diagonale exacte : 2 de force par case ; sinon axe le plus proche.
@@ -81,10 +82,12 @@ Les fichiers sont à la racine de `dossier du projet`. Node.js, dépendances `pr
   - `TurnResume` est envoyé 1,5 s plus tard, sinon le joueur ne peut plus agir.
 - **Alliés = invocations contrôlables pour le client** (`SlaveSwitchContextMessage`). La barre de sorts vise le personnage principal (`entityType 0`).
 - **Boss** :
-  - les données ne contiennent pas leurs mécaniques passives : elles sont codées à la main d'après les guides Dofus Touch ;
-  - **exception, le Comte Harebourg** : codé d'après ses sorts passifs présents dans les données (4338 Confusion, 3648 Mi-temps, 3647 Alternance, 3657 Gousset, 3649 Fuseau, 4337 Dérèglement, 4346 Rapprochement) ;
+  - leurs mécaniques passives **sont dans les données**, dans des sorts qui n'appartiennent à aucun monstre. `BOSS_PASSIVES` les lance sur le boss au début du combat : Galuchat 3485 (Klime), Congère 3517 (Frizz), Cohobation 3545 (Nileza), Chambranle 3606 (Sylargh). Pour un nouveau boss, chercher ce sort racine (`Spells.json`, sorts proches de ceux du boss) avant tout guide ;
+  - **le Comte Harebourg** reste codé à la main d'après ses sorts passifs (4338 Confusion, 3648 Mi-temps, 3647 Alternance, 3657 Gousset, 3649 Fuseau, 4337 Dérèglement, 4346 Rapprochement) ;
   - l'invulnérabilité est l'état 56 (déjà géré par les dégâts et l'IA), avec `b.boss = true` pour qu'un désenvoûtement (132) ne la retire pas ;
-  - une vulnérabilité dure jusqu'au début du prochain tour du joueur qui l'a déclenchée (`vulnUntil`).
+  - une vulnérabilité dure jusqu'au début du prochain tour du joueur qui l'a déclenchée (`vulnUntil`). L'effet 952 sur l'état 56 passe par `makeVulnerable` ;
+  - Klime fait exception : le passif dit « poussé sans dégâts », les guides « un allié poussé contre lui », et Papycha précise que pousser Klime ne marche pas. `bossOnPush` suit les guides, à partir du tour 3 (retardement de 2 dans Galuchat) ;
+  - sources, par ordre de confiance : les données, le client, Papycha (dédié à Touch), Atlas, puis DPLN (plateforme non indiquée, il contredit parfois les données).
 - **Murs de bombes.** Le client dessine une marque d'après la zone de son effet. `markType 3` a donc besoin d'un `effectId` dont la zone est une liste de cases (Z ou ;), d'où `wallEffect()`. Avec `effectId 0`, le client plante.
 - **Batterie de tests à la fin.** L'utilisateur veut une batterie de tests en jeu une fois la majorité des tâches faites : ne pas tester chaque ajout en jeu d'ici là, sauf besoin pour comprendre un bug.
 - **Prise de contrôle (2027).** L'invocation est marquée `controllable` et non `isPlayer`, pour ne pas casser les 19 endroits qui supposent un `character`.
@@ -99,13 +102,13 @@ Les fichiers sont à la racine de `dossier du projet`. Node.js, dépendances `pr
 - **Logs** : `labo.log`.
 - **Tests hors jeu** (Node seul, sans serveur), depuis la racine :
   - `node tests/hare.js` : Comte Harebourg ;
-  - `node tests/boss.js` : Klime, Frizz, Nileza, Sylargh ;
+  - `node tests/boss.js` : Klime, Frizz, Nileza, Sylargh (signale ses `ÉCHEC` et renvoie 1) ;
   - `node tests/walls.js` : murs de bombes, poussées, masques ;
   - `node tests/sorts.js` : déclencheurs, effets à retardement, effets directs, téléportations ;
   - `node tests/zones.js` : dessin des zones ;
   - `node tests/run.js "Nom du monstre" ["Monstre 2"]` : tour d'IA d'un monstre.
 
-  `tests/donnees.js` lit `donnees/raw/fr` puis `cache/data/map`. Ces tests tournent depuis ce dossier Windows (vérifié le 5 novembre 2026, Node 24). ⚠ `hare.js` et `boss.js` renvoient le code de sortie 0 même en cas d'échec : chercher les lignes `ÉCHEC` dans la sortie. `walls.js` et `sorts.js` signalent leurs `ÉCHEC` et renvoient 1. `zones.js` et `run.js` n'ont pas de vérification automatique, leur sortie se lit à la main.
+  `tests/donnees.js` lit `donnees/raw/fr` puis `cache/data/map`. Ces tests tournent depuis ce dossier Windows (vérifié le 5 novembre 2026, Node 24). ⚠ `hare.js` renvoie le code de sortie 0 même en cas d'échec : chercher les lignes `ÉCHEC` dans la sortie. `walls.js` et `sorts.js` signalent leurs `ÉCHEC` et renvoient 1. `zones.js` et `run.js` n'ont pas de vérification automatique, leur sortie se lit à la main.
 - **Tester en jeu par script** : dans la console de la page `/labo`, des globales existent : `sc` (scénario courant), `api(path, {method, body})`, `launch()`, `gameFrame`. Exemples :
   - `gameFrame.contentWindow.dofus.sendMessage('GameFightReadyMessage', {isReady:true})` ;
   - `GameFightTurnFinishMessage` `{isAfk:false}` ;
@@ -127,7 +130,7 @@ Les fichiers sont à la racine de `dossier du projet`. Node.js, dépendances `pr
 - Murs de bombes : vérifiés en jeu le 5 novembre 2026 par script (bombes et mur visibles, dégâts à la formation, poussée et attirance arrêtées sur le mur, poussée arrêtée sur un piège, dégâts en début et fin de tour, combo d'une bombe). Cumul du combo de plusieurs bombes vérifié hors jeu seulement (`tests/walls.js`). Déplacer un combattant avec `states/edit` ne déclenche pas les murs ni les pièges.
 - Zones de sort ajoutées (Q, +, #, `*`, V, U, D, W, I, R, -, /, l, rayon minimal) et immunité à un sort (1044) : vérifiées hors jeu seulement.
 - Comte Harebourg : confusion (la case visée tourne) et Fuseau (l'attaquant tourne de π) vérifiés en jeu ; le reste hors jeu.
-- Klime, Missiz Frizz, Nileza, Sylargh : vérifiés hors jeu seulement.
+- Klime, Missiz Frizz, Nileza, Sylargh : passifs lancés au début du combat sans plantage en jeu ; congères, glyphes et poussée en chaîne vus en jeu, le reste vérifié hors jeu (`tests/boss.js`).
 - IA : profils vérifiés hors jeu (`tests/run.js`).
 
 ## Reste à faire (par priorité)
@@ -135,17 +138,13 @@ Les fichiers sont à la racine de `dossier du projet`. Node.js, dépendances `pr
    - sens « horaire » de `rotateCell` à l'écran (choisi au hasard, π n'est pas concerné) ;
    - règle de parité : le numéro de tour est utilisé (pair = Gousset, le Comte tourne ; impair = Fuseau, l'attaquant tourne). Les données font plutôt alterner à chaque tour du Comte.
    - Non codé : bonus de dommages et illusions de Multicomte (effet 1097), glyphe en croix « Mi-temps » décrit par les guides Dofus (absent des données Touch, où Mi-temps est le sort d'alternance).
-2. **Autres détails de Frigost 3** :
-   - les congères de Missiz Frizz ;
-   - Nileza : échange de place quand elle est attaquée à distance, et renvoi de dégâts autour de sa case d'arrivée ;
-   - les glyphes et l'état Pacifiste de Klime (décrits pour Dofus, présence dans Touch à confirmer) ;
-   - Sylargh : fréquence de résurrection supposée, un monstre mort par tour.
-3. **Autres boss niveau 200**, à traiter un par un (méthode : arbre de sorts depuis les données, puis guides Dofus Touch) : Glourséleste, Damadrya, Dark Vlad, Belladone Exaltée, Silhouette d'Ombre, Dojo du Vent, Cœur élémentaire. Les ids de monstres sont à retrouver dans `Monsters.json` (`isBoss`).
+2. **Frigost 3** : passifs de Klime, Frizz, Nileza et Sylargh branchés d'après les données (voir Décisions). Vérifiés hors jeu, et en jeu pour l'affichage des congères et des glyphes et la poussée en chaîne. Reste à valider en jeu : résurrection et explosion des zombies, échange de Nileza, paliers des tours 3, 5, 7 et 9. Guide Papycha : Klime compté seulement à partir du tour 5, pas codé.
+3. **Autres boss niveau 200**, à traiter un par un (méthode : trouver le sort passif racine dans les données, l'ajouter à `BOSS_PASSIVES`, puis guides Dofus Touch) : Glourséleste, Damadrya, Dark Vlad, Belladone Exaltée, Silhouette d'Ombre, Dojo du Vent, Cœur élémentaire. Les ids de monstres sont à retrouver dans `Monsters.json` (`isBoss`).
 4. **Prise de contrôle (2027)** : à tester en jeu.
 5. **Effets au sens inconnu** : 2945 (Ataraxie). Zones rares non gérées : `;`, Z, B (traitées comme une seule case). Effets d'apparence ou de couleur ignorés (cosmétiques).
 6. Orientation déduite, non confirmée, des zones cône (V), demi-cercle (U) et damier (D).
 7. **Murs de bombes, points à confirmer en jeu** : arrêt en marchant (supposé), limite d'activations par tour (guide).
-8. **Sorts classiques, ce qui manque encore** (509 sorts atteignables depuis les classes ; inventaire fait en passant chaque effet dans le moteur) : effet 1123 (dégâts de zone proportionnels, Sacrifice poupesque, Putsch), 2947 (Fanfaronnade), 291 (lancers par cible, Félintion) ; déclencheurs `R`, `HC`, `HCP`, `MPC` (Pelle Aveuglante, Fanfaronnade), absents de la table du client. « Géré » veut dire que le moteur le traite, pas que chaque sort est vérifié en jeu : c'est le rôle de la batterie de tests prévue à la fin.
+8. **Sorts classiques, ce qui manque encore** (509 sorts atteignables depuis les classes ; inventaire fait en passant chaque effet dans le moteur) : effet 2947 (Fanfaronnade, sans description ni trace dans le client) ; déclencheurs `R`, `HC`, `HCP`, `MPC` (Pelle Aveuglante, Fanfaronnade), absents de la table du client ; qualificatif de masque `T` (téléporté), ignoré. « Géré » veut dire que le moteur le traite, pas que chaque sort est vérifié en jeu : c'est le rôle de la batterie de tests prévue à la fin.
 
 ## Pièges déjà rencontrés
 - Le client n'accepte pas n'importe quel message. Toujours vérifier dans `cache/client/script.js` ce qu'il lit, par exemple `addMark` lit `SpellEffects[effectId].rawZone`.
@@ -163,5 +162,8 @@ Les fichiers sont à la racine de `dossier du projet`. Node.js, dépendances `pr
 - `parseLook` : beaucoup de monstres ont un look sans `|` (`{1562}`, 839 sur 2 540). Avant le correctif, ils prenaient l'os 1 et restaient invisibles.
 - Sur un profil de navigateur neuf, la connexion passe par « Jouer / Compte Ankama » (faux compte local) puis « Valider » pour enregistrer le compte. Le bouton invité échoue, et la redirection `/?code=local-code` perd `labo=1` : recharger l'iframe avec `/?labo=1`.
 - La classe Roublard est la 13 (18 = Ouginak).
+- Les identifiants de `SpellEffects` sont triés par numéro, pas dans l'ordre du sort : ne pas se fier à l'index pour la zone (`addMark` cherche celui qui a la bonne zone).
+- Le client ne joue marques et animations que dans une séquence : tout effet envoyé hors d'un `sequence()` est perdu pour l'affichage. `fireTriggers` et `delayedEffects` s'en chargent.
+- Les marques du client sont dans `window.background.zones`, pas dans `isoEngine.background`.
 - `api('status')` peut répondre `connected: true` pour une ancienne session : attendre `gameReady` avant de lancer un combat par script.
 - Pour les règles de combat, les meilleures sources sont dans le projet : `descriptionId` des sorts (`donnees/raw/fr/Spells.json`) et l'aperçu de dégâts du client (`cache/client/script.js`, par exemple `getBombSpells`). Les guides en ligne sont souvent anciens ou décrivent la version PC.

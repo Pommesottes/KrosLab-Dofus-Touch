@@ -8,35 +8,145 @@ F.init({ T: (t, o) => ({ _type: t, ...o }), dist, cellPos: c => CELL_POS[c], coo
 const map = { cells: Array.from({ length: 560 }, () => ({ l: 3 })) }
 const mk = (id, team, cell, extra) => ({ id, team, cell, dir: 1, alive: true, life: 5000, maxLife: 5000, ap: 6, maxAp: 6, mp: 6, maxMp: 6,
   res: { neutral: 0, earth: 0, water: 0, air: 0, fire: 0 }, fixedRes: { neutral: 0, earth: 0, water: 0, air: 0, fire: 0 },
-  carac: {}, buffs: [], ...extra })
+  carac: { strength: 0, intelligence: 0, chance: 0, agility: 0, wisdom: 0, power: 0, damages: 0, heal: 0, crit: 0, range: 0 }, buffs: [], ...extra })
 const p0 = CELL_POS[300], at = (dx, dy) => cellOf(p0.x + dx, p0.y + dy)
 const pl = (id, cell) => mk(id, 0, cell, { isPlayer: true, character: { name: 'J' + id, level: 200 } })
 const mon = (id, mid, cell, name) => mk(id, 1, cell, { monster: { id: mid, grade: 5, level: 220, name, spells: [] } })
 function setup(fighters) { const s = { send() {} }; const f = { map, session: s, phase: 'fighting', fighters, timeline: fighters, turn: 0, round: 1, cells: [[], []], marks: [], log: [] }; s.fight = f; B.bossStart(f); return f }
 ;(async () => {
   await F._aiProfile({ fighters: [] }, { monster: { id: 1, spells: [] } }).catch(() => {})
-  const t = (name, ok) => console.log(ok ? 'OK ' : 'ÉCHEC', name)
-  { // Klime : pousser un allié contre lui
+  const t = (name, ok) => { console.log(ok ? 'OK ' : 'ÉCHEC', name); if (!ok) process.exitCode = 1 }
+  const rel = c => [CELL_POS[c].x - p0.x, CELL_POS[c].y - p0.y].join()
+  Math.random = () => 0
+  const hasBuff = (f, st) => B.hasState(f, st)
+
+  { // Klime : pousser un allié contre lui, à partir du tour 3
     const a = pl(1, at(0, 0)), b = pl(2, at(1, 0)), k = mon(-1, 3384, at(3, 0), 'Klime')
     const f = setup([a, b, k]); t('Klime invulnérable au départ', B.hasState(k, 56))
     B.loseLife(f, a, k, 100, 99); t('Klime ne prend pas de dégâts', k.life === 5000)
+    B.pushTarget(f, a, b, 3, false); t('Klime : pas de vulnérabilité avant le tour 3', B.hasState(k, 56))
+    f.round = 3; b.cell = at(1, 0)
     B.pushTarget(f, a, b, 3, false); t('Klime vulnérable après allié poussé contre lui', !B.hasState(k, 56))
     B.loseLife(f, a, k, 100, 99); t('Klime prend des dégâts', k.life < 5000)
     B.bossTurnStart(f, a); t('Klime redevient invulnérable au tour suivant du joueur', B.hasState(k, 56))
   }
+  { // Klime : glyphes et Peau lisse
+    const a = pl(1, at(0, 0)), k = mon(-1, 3384, at(3, 0), 'Klime'), m = mon(-2, 999, at(3, 3), 'Mob')
+    const f = setup([a, k, m])
+    t('Peau lisse au départ', hasBuff(a, 152))
+    F._startOfTurn(f, m)
+    t('Peau lisse : le joueur survit', a.alive)
+    t('glyphe de fin de tour sous le monstre', f.marks.some(x => x.endTurn && x.cells.includes(m.cell)))
+    t('glyphe sur une seule case', f.marks.find(x => x.endTurn).cells.length === 1)
+    B.removeState(f, a, a, 152)
+    F._startOfTurn(f, k)
+    t('sans Peau lisse : mort', !a.alive)
+  }
+  { // Klime : finir son tour sur une glyphe rend Peau lisse
+    const a = pl(1, at(0, 0)), k = mon(-1, 3384, at(3, 0), 'Klime'), m = mon(-2, 999, at(3, 3), 'Mob')
+    const f = setup([a, k, m])
+    F._startOfTurn(f, m); B.removeState(f, a, a, 152)
+    const gl = f.marks.find(x => x.endTurn); a.cell = at(3, 4); gl.cells = [a.cell]
+    f.timeline = [a, k, m]; f.turn = 0
+    F._endTurn(f, a)
+    t('glyphe en fin de tour : Peau lisse rendue', hasBuff(a, 152))
+  }
+
   { // Nileza : dommages de poussée
     const a = pl(1, at(0, 0)), n = mon(-1, 3397, at(1, 0), 'Nileza'), wall = mon(-2, 999, at(3, 0), 'Mob')
-    const f = setup([a, n, wall]); B.pushTarget(f, a, n, 4, false); t('Nileza vulnérable après poussée bloquée', !B.hasState(n, 56))
+    const f = setup([a, n, wall]); t('Nileza invulnérable au départ', B.hasState(n, 56))
+    B.pushTarget(f, a, n, 4, false); t('Nileza vulnérable après poussée bloquée', !B.hasState(n, 56))
   }
-  { // Frizz : onde secondaire
-    const a = pl(1, at(0, 0)), b = pl(2, at(1, 0)), fr = mon(-1, 3391, at(6, 0), 'Frizz'), m = mon(-2, 999, at(0, 5), 'Mob')
-    const f = setup([a, b, fr, m]); t('monstres de Frizz invulnérables', B.hasState(m, 56) && B.hasState(fr, 56))
-    B.pushTarget(f, a, b, 2, false); t('Frizz touchée par l\'onde (3 cases après)', !B.hasState(fr, 56))
+  { // Nileza : attaque à distance
+    const a = pl(1, at(0, 0)), b = pl(2, at(0, 2)), n = mon(-1, 3397, at(5, 0), 'Nileza')
+    const f = setup([a, b, n])
+    B.loseLife(f, a, n, 100, 99)
+    t('attaque à distance : Nileza échange sa place', rel(n.cell) === '0,0' && rel(a.cell) === '5,0')
+    t('renvoi autour de son arrivée', b.life < 5000)
+    t('renvoi : pas sur l\'attaquant, hors de la zone', a.life === 5000)
+    t('toujours invulnérable', B.hasState(n, 56))
+    const c = pl(1, at(0, 0)), n2 = mon(-1, 3397, at(1, 0), 'Nileza'), f2 = setup([c, n2])
+    B.loseLife(f2, c, n2, 100, 99)
+    t('attaque au corps à corps : pas d\'échange', rel(n2.cell) === '1,0')
   }
-  { // Sylargh
-    const a = pl(1, at(0, 0)), s = mon(-1, 3409, at(8, 0), 'Sylargh'), m = mon(-2, 999, at(1, 0), 'Mob')
-    const f = setup([a, s, m]); B.kill(f, a, m); B.bossTurnStart(f, s); t('Sylargh ramène le mort', m.alive && m.revivedBy === s.id)
-    B.kill(f, a, m); t('résurrection tuée à 7 cases : vulnérable', !B.hasState(s, 56))
-    console.log(f.log.map(l=>l.t).join('\n'))
+  { // Nileza : alliés trop proches ou trop loin
+    const a = pl(1, at(0, 0)), b = pl(2, at(0, 2)), n = mon(-1, 3397, at(6, 0), 'Nileza')
+    const f = setup([a, b, n]); f.timeline = [a, b, n]; f.turn = 0
+    F._endTurn(f, a); t('allié aligné à 2 cases en fin de tour : mort', !b.alive)
+    const c = pl(1, at(0, 0)), d = pl(2, at(0, 12)), n2 = mon(-1, 3397, at(6, 0), 'Nileza')
+    const f2 = setup([c, d, n2]); f2.timeline = [c, d, n2]; f2.turn = 0
+    F._endTurn(f2, c); t('allié à plus de 9 cases en fin de tour : mort', !d.alive)
+    const e = pl(1, at(0, 0)), g = pl(2, at(5, 1)), n3 = mon(-1, 3397, at(6, 0), 'Nileza')
+    const f3 = setup([e, g, n3]); f3.timeline = [e, g, n3]; f3.turn = 0
+    F._endTurn(f3, e); t('allié à distance correcte : vivant', g.alive)
   }
-})().then(() => process.exit(0)) // la fin de combat lance des minuteries côté moteur
+  { // Nileza : palier du tour 3
+    const a = pl(1, at(-6, 0)), n = mon(-1, 3397, at(6, 0), 'Nileza')
+    const f = setup([a, n])
+    F._startOfTurn(f, n); t('tour 1 : rien', a.alive)
+    F._startOfTurn(f, n); t('tour 2 : rien', a.alive)
+    F._startOfTurn(f, n); t('tour 3 : joueur à plus de 9 cases, mort', !a.alive)
+  }
+
+  { // Frizz : invulnérabilité et congères
+    const a = pl(1, at(0, 0)), fr = mon(-1, 3391, at(6, 0), 'Frizz'), m = mon(-2, 999, at(0, 5), 'Mob')
+    const f = setup([a, fr, m]); t('monstres de Frizz invulnérables', B.hasState(m, 56) && B.hasState(fr, 56))
+    F._startOfTurn(f, a)
+    const trap = f.marks.find(x => x.trap)
+    t('congère posée autour du joueur', trap && trap.cells.length === 4 && !trap.cells.includes(a.cell))
+    a.life = 3000
+    F._moveFighter(f, a, [at(0, 0), at(1, 0)])
+    t('marcher sur une congère : poussé plus loin', rel(a.cell) === '2,0')
+    t('congère consommée', !f.marks.some(x => x.trap))
+    t('poussée : soin de 15 %', a.life > 3000)
+    t('poussée en chaîne : Frizz perd son invulnérabilité', !B.hasState(fr, 56))
+  }
+  { // Frizz : poussée en chaîne, sans seconde vague
+    const a = pl(1, at(0, 0)), b = pl(2, at(1, 0)), c = pl(3, at(5, 0)), fr = mon(-1, 3391, at(3, 4), 'Frizz')
+    const f = setup([a, b, c, fr])
+    B.pushTarget(f, a, b, 2, false)
+    t('poussée en chaîne : l\'aligné bouge d\'une case', rel(c.cell) === '6,0')
+    t('pas de seconde vague', rel(a.cell) === '0,0' || rel(a.cell) === '-1,0')
+  }
+  { // Frizz : réaction aux coups, mort par dommages de poussée
+    const a = pl(1, at(3, 0)), fr = mon(-1, 3391, at(6, 0), 'Frizz')
+    const f = setup([a, fr])
+    B.loseLife(f, a, fr, 100, 99)
+    t('Glace de pic : attiré au contact', rel(a.cell) === '5,0')
+    t('Glace de pic : Surgelé', B.hasState(a, 153))
+    const c = pl(1, at(0, 0)), w = mon(-2, 999, at(2, 0), 'Mob'), fr2 = mon(-1, 3391, at(6, 6), 'Frizz')
+    const f2 = setup([c, w, fr2])
+    B.pushTarget(f2, fr2, c, 1, false, { dir: { sx: 1, sy: 0, step: 1 } })
+    t('sans blocage : vivant', c.alive)
+    B.pushTarget(f2, fr2, c, 2, false, { dir: { sx: 1, sy: 0, step: 1 } })
+    t('dommages de poussée : mort', !c.alive)
+  }
+
+  { // Sylargh : résurrection et zombies
+    const a = pl(1, at(-6, 6)), s = mon(-1, 3409, at(0, 0), 'Sylargh'), m = mon(-2, 999, at(1, 0), 'Mob')
+    const f = setup([a, s, m]); t('Sylargh invulnérable', B.hasState(s, 56))
+    B.kill(f, a, m); F._startOfTurn(f, s)
+    t('un monstre ramène le dernier mort', m.alive)
+    t('à 20 % de ses PV', m.life === 1000)
+    t('à 6 cases, à droite', rel(m.cell) === '3,3')
+    t('état Zombi', B.hasState(m, 74))
+    t('Indéplaçable', B.hasState(m, 97))
+    t('passe son premier tour', m.buffs.some(b => b.kind === 'skipTurn'))
+    a.life = 5000
+    B.kill(f, a, m)
+    t('zombie tué à 6 cases : Sylargh vulnérable', !B.hasState(s, 56))
+    t('explosion : joueur à 90 % de PV ou plus, mort', !a.alive)
+  }
+  { const a = pl(1, at(-6, 6)), b = pl(2, at(3, 1)), s = mon(-1, 3409, at(0, 0), 'Sylargh'), m = mon(-2, 999, at(1, 0), 'Mob')
+    const f = setup([a, b, s, m]); a.life = 1000; b.life = 1000
+    B.kill(f, a, m); F._startOfTurn(f, s); B.kill(f, a, m)
+    t('explosion : joueur blessé à portée touché', b.alive && b.life < 1000)
+    t('explosion : joueur blessé hors de portée intact', a.alive && a.life === 1000)
+  }
+  { // zombie trop près : Sylargh reste invulnérable
+    const a = pl(1, at(-6, 6)), s = mon(-1, 3409, at(0, 0), 'Sylargh'), m = mon(-2, 999, at(1, 0), 'Mob')
+    const f = setup([a, s, m]); a.life = 1000
+    B.kill(f, a, m); F._startOfTurn(f, s); m.cell = at(2, 0); B.kill(f, a, m)
+    t('zombie tué à 2 cases : Sylargh invulnérable', B.hasState(s, 56))
+  }
+})().then(() => process.exit(process.exitCode || 0)) // la fin de combat lance des minuteries côté moteur

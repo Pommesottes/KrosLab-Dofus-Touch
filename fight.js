@@ -235,6 +235,8 @@ async function startTurn(fight, f) {
   f.ap = Math.max(0, f.maxAp)
   f.turnStartCell = f.cell
   f.casts = {}
+  f.castsOn = {}
+  f.perTargetBonus = {}
   f.mp = Math.max(0, f.maxMp)
   // buffs : décompte (ceux lancés par ce combattant), puis poisons du combattant qui commence
   tickBuffs(fight, f)
@@ -485,9 +487,10 @@ function targetsFor(fight, caster, cells, mask) {
   const need = st(/^E\d+$/), forbid = st(/^e\d+$/), cNeed = st(/^\*E\d+$/), cForbid = st(/^\*e\d+$/)
   const only = st(/^F\d+$/), not = st(/^f\d+$/), breeds = st(/^B\d+$/), notBreeds = st(/^b\d+$/), lifeAbove = st(/^v\d+$/), lifeBelow = st(/^V\d+$/)
   const related = parts.includes('P'), unrelated = parts.includes('p'), carried = parts.includes('K')
+  const byTrigger = parts.includes('O') || parts.includes('o'), revived = parts.includes('U')
   const mid = f => f.monster ? f.monster.id : -1
   if (cNeed.some(s => !hasState(caster, s)) || cForbid.some(s => hasState(caster, s))) return []
-  const kinds = new Set(parts.filter(x => /^[a-zA-Z]$/.test(x) && !'PpK'.includes(x)))
+  const kinds = new Set(parts.filter(x => /^[a-zA-Z]$/.test(x) && !'PpKOoUT'.includes(x)))
   // lanceur et cible liés : l'un a invoqué l'autre, ou même invocateur
   const linked = f => f === caster || (!!(f.summoner || caster.summoner) && (f.summoner === caster.summoner || f.summoner === caster.id || caster.summoner === f.id))
   const classes = f => {
@@ -499,7 +502,9 @@ function targetsFor(fight, caster, cells, mask) {
   }
   // effet réservé au lanceur (masque « C ») : il le reçoit où qu'il soit
   const onlyCaster = kinds.size > 0 && [...kinds].every(k => k === 'C' || k === 'c')
-  return fight.fighters.filter(f => f.alive && (cells.includes(f.cell) || (onlyCaster && f === caster))).filter(f => {
+  return fight.fighters.filter(f => f.alive && (cells.includes(f.cell) || (onlyCaster && f === caster) || byTrigger)).filter(f => {
+    if (byTrigger && f.id !== fight._trigBy) return false
+    if (revived && f.id !== fight._revived) return false
     if (f === caster && kinds.has('g')) return false
     if (![...classes(f)].some(c => kinds.has(c))) return false
     if (need.some(s => !hasState(f, s)) || forbid.some(s => hasState(f, s))) return false
@@ -524,6 +529,26 @@ const ELEMENT = { // effectId -> [élément, caractéristique]
 }
 const roll = e => { const a = e.diceNum || 0, b = e.diceSide || 0; return b > a ? a + Math.floor(Math.random() * (b - a + 1)) : a }
 
+// efficacité d'une zone selon la distance au centre, en % (client : getShapeEfficiency, parseZone)
+// « X2,1,20,3 » : taille, taille minimale, perte par case, nombre de cases maximum ; par défaut 10 % sur 4 cases
+const MIN_SIZE_ZONES = 'XTCQ+#-UR'
+function zoneEfficiency(raw, center, cell) {
+  const shape = raw[0]
+  if ('AaZIOP;l'.includes(shape)) return 100
+  const a = raw.slice(1).split(',').filter(x => x !== '').map(Number)
+  const hasMin = MIN_SIZE_ZONES.includes(shape)
+  let size = a.length ? a[0] : 1, min = 0, eff = 10, max = 4
+  if (shape === 'R') { min = a[2] || 0; if (a[4] !== undefined) eff = a[4]; if (a[5] !== undefined) max = a[5] }
+  else if (a.length === 2) { if (hasMin) min = a[1]; else eff = a[1] }
+  else if (a.length === 3) { if (hasMin) { min = a[1]; eff = a[2] } else { eff = a[1]; max = a[2] } }
+  else if (a.length >= 4) { min = a[1]; eff = a[2]; max = a[3] }
+  const p = P(center), q = P(cell), dx = Math.abs(p.x - q.x), dy = Math.abs(p.y - q.y)
+  const d = 'BVGW'.includes(shape) ? Math.max(dx, dy) : '-+U'.includes(shape) ? (dx + dy) / 2 : dx + dy
+  if (size <= 0 || size >= 50 || d > size || eff <= 0) return 100
+  if (hasMin) return d <= min ? 100 : Math.max(0, 100 - Math.min(d - min, max) * eff)
+  return Math.max(0, 100 - Math.min(d, max) * eff)
+}
+
 function computeDamage(caster, target, e, crit) {
   const [el, stat] = ELEMENT[e.effectId]
   const maxi = (caster.buffs || []).some(b => b.kind === 'maximize')
@@ -533,6 +558,7 @@ function computeDamage(caster, target, e, crit) {
   if (e._spell != null) for (const b of (caster.buffs || []).filter(b => b.kind === 'spellBoost' && b.spell === e._spell)) v += b.value
   v = Math.floor(v * (100 + Math.max(0, caster.carac[stat]) + caster.carac.power) / 100) + caster.carac.damages
   if (crit) v += caster.carac.critDamage || 0
+  if (e._at !== undefined && e._center === undefined && e.rawZone) v = Math.floor(v * zoneEfficiency(e.rawZone, e._at, target.cell) / 100)
   if (e._center !== undefined && target.cell !== e._center) v = Math.floor(v * 0.75)
   if (e._center === undefined && caster.carac.spellPct) v = Math.floor(v * (100 + caster.carac.spellPct) / 100) // % dommages aux sorts
   if (e._combo) v = Math.floor(v * (100 + e._combo) / 100) // mur de bombes : combo de sa chaîne de bombes
@@ -559,6 +585,10 @@ function loseLife(fight, source, target, amount, effectId) {
   const melee = G.dist(source.cell, target.cell) <= 1
   const wasInvulnerable = hasState(target, 56) // le coup qui déclenche une vulnérabilité (Harebourg) reste absorbé
   bossOnHit(fight, source, target)
+  if (wasInvulnerable && amount > 0) { // les passifs de boss réagissent aux coups même s'ils sont absorbés
+    fight._lastHit = amount; fight._lastHitEffect = effectId
+    fireTriggers(fight, target, damageEvent(fight, source, target, effectId), source)
+  }
   if (wasInvulnerable || hasState(target, 56) || hasState(target, 320) || (melee && hasState(target, 192)) || (!melee && (hasState(target, 193) || hasState(target, 1277)))) amount = 0
   for (const b of (target.buffs || []).filter(b => b.kind === 'mult')) amount = Math.floor(amount * b.value / 100) // dommages subis x%
   if (source !== target && !fight._reflecting) {
@@ -591,6 +621,7 @@ function loseLife(fight, source, target, amount, effectId) {
   const loss = Math.min(target.life, amount)
   target.life -= loss
   target.lastDamage = loss
+  if (loss > 0) { fight._lastHit = loss; fight._lastHitEffect = effectId }
   chDamage(fight, source, target, loss, effectId)
   // érosion : une part des dégâts réduit les PV max (10 % de base, + les bonus d'érosion de la cible)
   const erosionPct = Math.min(50, 10 + (target.carac.erosion || 0))
@@ -690,16 +721,37 @@ function throwCarried(fight, carrier, cell) {
 
 // Ramène le dernier allié mort (pas une invocation) sur la case visée, avec x % de ses PV
 function revive(fight, caster, cell, pct) {
-  if (occupied(fight, cell) || !fightWalkable(fight.map, cell)) return
+  if (occupied(fight, cell) || !fightWalkable(fight.map, cell)) return null
   const id = [...(fight.deaths || [])].reverse().find(id => { const f = byId(fight, id); return f && !f.alive && f.team === caster.team && !f.summoner })
   const f = id && byId(fight, id)
-  if (!f) return
+  if (!f) return null
   fight.deaths = fight.deaths.filter(x => x !== id)
   f.alive = true; f.cell = cell; f.buffs = []
   f.life = Math.max(1, Math.floor(f.maxLife * pct / 100))
   fight.session.send('GameActionFightSummonMessage', { actionId: 780, sourceId: caster.id, summon: fighterInfos(f) })
   fight.session.send('GameFightTurnListMessage', { ids: fight.timeline.map(x => x.id), deadsIds: fight.timeline.filter(x => !x.alive).map(x => x.id) })
   journal(fight, `  ${nameOf(caster)} ramène ${nameOf(f)} (${f.life}/${f.maxLife} PV)`)
+  return f
+}
+// 1034 : ramène le dernier mort. Zone en anneau (Sylargh) : à 6 cases à droite, puis dans le sens horaire
+function reviveZombie(fight, caster, cell, e) {
+  if (!(fight.deaths || []).length) return
+  let to = cell
+  if ((e.rawZone || 'P')[0] !== 'P') {
+    const C = P(caster.cell), free = []
+    for (let d = 6; d <= 10 && !free.length; d++) for (let dx = -d; dx <= d; dx++) for (const dy of new Set([d - Math.abs(dx), Math.abs(dx) - d])) {
+      const c = cellAt(C.x + dx, C.y + dy)
+      if (c >= 0 && !occupied(fight, c) && fightWalkable(fight.map, c)) free.push({ c, a: (Math.atan2(dx - dy, dx + dy) + 2 * Math.PI) % (2 * Math.PI) })
+    }
+    if (!free.length) return
+    to = free.sort((x, y) => x.a - y.a)[0].c
+  }
+  const f = revive(fight, caster, to, e.diceNum || 20)
+  if (!f) return
+  fight._revived = f.id
+  addState(fight, caster, f, { value: 74, duration: -1 }, 0)
+  // son explosion est due dès qu'il revient, même s'il meurt avant de jouer
+  if (DATA.spells[3608]) addBuff(fight, f, f, { effectId: 793, diceNum: 3608, diceSide: 1, value: 0, duration: -1, triggers: 'X', targetMask: 'C', rawZone: 'P' }, 3607)
 }
 
 // PA/PM utilisés qui font perdre des PV (Abraknyde, Champa…)
@@ -837,7 +889,7 @@ function pushTarget(fight, source, target, cells, towardSource, o = {}) {
   if (cur !== target.cell) {
     fight.session.send('GameActionFightSlideMessage', { actionId: towardSource ? 6 : 5, sourceId: source.id, targetId: target.id, startCellId: target.cell, endCellId: cur })
     target.cell = cur
-    fireTriggers(fight, target, { kind: 'moved' }) // combo d'Aimantation, de Croisement…
+    fireTriggers(fight, target, { kind: 'moved', direct: !fight._depth }) // combo d'Aimantation, poussée en chaîne de Frizz…
     if (o.noDamage) fireTriggers(fight, target, { kind: 'pushed' })
   }
   if (!towardSource) bossOnPush(fight, source, target, hit, left, sx, sy)
@@ -854,13 +906,14 @@ function pushTarget(fight, source, target, cells, towardSource, o = {}) {
   if (mark) { triggerTrap(fight, target, mark); if (!fight.session._seqDepth) checkEnd(fight) }
 }
 
+const spellName = id => (DATA && DATA.spells[id] && DATA.spells[id].nameId) || 'sort'
 const PUSH_EFFECTS = new Set([5, 6, 1021, 1022, 1103])
 // effets qui s'appliquent tout de suite même si les données leur donnent une durée
-const DIRECT_EFFECTS = new Set([...PUSH_EFFECTS, 4, 8, 120, 141, 406, 1009, 1094, 2027])
+const DIRECT_EFFECTS = new Set([...PUSH_EFFECTS, 4, 8, 120, 141, 406, 1009, 1094, 1123, 1125, 2027])
 // pur affichage ou sans effet
 const COSMETIC_EFFECTS = new Set([335, 666])
 // traités après la boucle des cibles, qui n'a donc rien à signaler
-const AFTER_TARGETS = new Set([4, 51, 780, 783, 1026, 1041, 1042, 1099, 1100])
+const AFTER_TARGETS = new Set([4, 51, 780, 783, 1026, 1034, 1041, 1042, 1099, 1100])
 const unhandled = new Set()
 const note = (id, why = 'pas encore géré') => { if (!unhandled.has(id)) { unhandled.add(id); G.log(`effet ${id} ${why}`) } }
 function applyEffect(fight, caster, cell, e, crit, spellId) {
@@ -872,8 +925,20 @@ function applyEffect(fight, caster, cell, e, crit, spellId) {
   for (let i = targets.length - 1; i >= 0; i--) if ((targets[i].buffs || []).some(b => b.kind === 'immune' && b.spell === spellId)) targets.splice(i, 1)
   const id = e.effectId
   const trig = !e.triggers || e.triggers === 'DT' ? 'I' : e.triggers // DT : effet direct pour le client
+  if (e.delay > 0) { // effet à retardement : il part au début d'un prochain tour du lanceur
+    for (const t of targets) if (t.alive) (t.buffs = t.buffs || []).push({ uid: nextBuffUid++, sourceId: caster.id, targetId: t.id, turns: 999, spellId, effectId: id, kind: 'delayed', left: e.delay, e: { ...e, delay: 0, rawZone: 'P' }, crit })
+    return
+  }
   if ((id === 950 || id === 951 || id === 952) && trig === 'I') {
-    for (const t of targets) if (t.alive) id === 950 ? addState(fight, caster, t, e, spellId) : removeState(fight, caster, t, e.value)
+    for (const t of targets) {
+      if (!t.alive) continue
+      if (id === 952 && Number(e.value) === 56) { // vulnérabilité d'un boss : jusqu'au prochain tour de celui qui joue
+        if (bossKind(t) !== 'klime') makeVulnerable(fight, t, fight.timeline[fight.turn] || caster, spellName(spellId))
+        continue
+      }
+      if (id === 950) addState(fight, caster, t, e, spellId)
+      else removeState(fight, caster, t, e.value)
+    }
     return
   }
   if (CAST_EFFECTS.has(id) && trig === 'I') { // lance un autre sort (diceNum, rang diceSide) sur chaque cible
@@ -885,10 +950,6 @@ function applyEffect(fight, caster, cell, e, crit, spellId) {
   }
   if (SUMMON_EFFECTS.has(id)) return summon(fight, caster, cell, e)
   if (id === 401 || id === 1091 || id === 400 || id === 402) return addMark(fight, caster, cell, e, spellId)
-  if (e.delay > 0) { // effet à retardement : il part au début d'un prochain tour du lanceur
-    for (const t of targets) if (t.alive) (t.buffs = t.buffs || []).push({ uid: nextBuffUid++, sourceId: caster.id, targetId: t.id, turns: 999, spellId, effectId: id, kind: 'delayed', left: e.delay, e: { ...e, delay: 0, rawZone: 'P' }, crit })
-    return
-  }
   if (trig !== 'I' || ((e.duration > 0 || e.duration < 0) && !ELEMENT[id] && !DIRECT_EFFECTS.has(id))) { // effet à durée ou déclenché
     for (const t of targets) if (t.alive) addBuff(fight, caster, t, e, spellId)
     return
@@ -898,11 +959,11 @@ function applyEffect(fight, caster, cell, e, crit, spellId) {
   const order = PUSH_EFFECTS.has(id) ? [...targets].sort((a, b) => (G.dist(b.cell, cell) - G.dist(a.cell, cell)) * (pulling ? -1 : 1)) : targets
   for (const t of order) {
     if (!t.alive) continue
-    if (id >= 96 && id <= 100) loseLife(fight, caster, t, computeDamage(caster, t, { ...e, _spell: spellId }, crit), id)
-    else if (id >= 91 && id <= 95) { const l = loseLife(fight, caster, t, computeDamage(caster, t, { ...e, _spell: spellId }, crit), id); gainLife(fight, caster, caster, Math.floor(l / 2), 108) }
+    if (id >= 96 && id <= 100) loseLife(fight, caster, t, computeDamage(caster, t, { ...e, _spell: spellId, _at: cell }, crit), id)
+    else if (id >= 91 && id <= 95) { const l = loseLife(fight, caster, t, computeDamage(caster, t, { ...e, _spell: spellId, _at: cell }, crit), id); gainLife(fight, caster, caster, Math.floor(l / 2), 108) }
     else if (id === 1200) { // dommages dans le meilleur élément du lanceur
-      const best = [96, 97, 98, 99].map(el => ({ el, v: computeDamage(caster, t, { ...e, effectId: el, diceNum: avg(e), diceSide: 0, _spell: spellId }, crit) })).sort((a, b) => b.v - a.v)[0]
-      loseLife(fight, caster, t, computeDamage(caster, t, { ...e, effectId: best.el, _spell: spellId }, crit), best.el)
+      const best = [96, 97, 98, 99].map(el => ({ el, v: computeDamage(caster, t, { ...e, effectId: el, diceNum: avg(e), diceSide: 0, _spell: spellId, _at: cell }, crit) })).sort((a, b) => b.v - a.v)[0]
+      loseLife(fight, caster, t, computeDamage(caster, t, { ...e, effectId: best.el, _spell: spellId, _at: cell }, crit), best.el)
     }
     else if (id === 1094) { // x % des PV érodés de la cible, en dommages Feu
       const v = Math.floor((t.eroded || 0) * roll(e) / 100)
@@ -918,8 +979,8 @@ function applyEffect(fight, caster, cell, e, crit, spellId) {
       loseLife(fight, caster, t, Math.max(0, Math.floor(v * (100 - Math.min(100, t.res[el] || 0)) / 100) - (t.fixedRes[el] || 0)), { neutral: 100, air: 98, water: 96 }[el])
     }
     else if (id === 1207) { // vol dans le meilleur élément
-      const best = [91, 92, 93, 94].map(el => ({ el, v: computeDamage(caster, t, { ...e, effectId: el, diceNum: avg(e), diceSide: 0, _spell: spellId }, crit) })).sort((a, b) => b.v - a.v)[0]
-      const l = loseLife(fight, caster, t, computeDamage(caster, t, { ...e, effectId: best.el, _spell: spellId }, crit), best.el)
+      const best = [91, 92, 93, 94].map(el => ({ el, v: computeDamage(caster, t, { ...e, effectId: el, diceNum: avg(e), diceSide: 0, _spell: spellId, _at: cell }, crit) })).sort((a, b) => b.v - a.v)[0]
+      const l = loseLife(fight, caster, t, computeDamage(caster, t, { ...e, effectId: best.el, _spell: spellId, _at: cell }, crit), best.el)
       gainLife(fight, caster, caster, Math.floor(l / 2), 108)
     }
     else if (id === 90) { const v = Math.floor(caster.life * roll(e) / 100); loseLife(fight, caster, caster, v, 90); gainLife(fight, caster, t, v, 108) } // donne x % de sa vie
@@ -969,6 +1030,11 @@ function applyEffect(fight, caster, cell, e, crit, spellId) {
       const dir = spellPushDir(caster, t, cell, e, pull)
       if (dir) pushTarget(fight, caster, t, e.diceNum || 1, pull, { dir, noDamage: id === 1103, force: id === 1021 || id === 1022, stopAt: pull && e.diceSide === 4 ? cell : undefined })
     }
+    else if (id === 291) { t.perTargetBonus = t.perTargetBonus || {}; t.perTargetBonus[e.diceNum] = (t.perTargetBonus[e.diceNum] || 0) + (e.value || 1) } // Félintion
+    else if (id === 1123 || id === 1125) { // éclaboussure : x % des derniers dégâts infligés
+      const v = Math.floor((fight._lastHit || 0) * roll(e) / 100)
+      if (v > 0) loseLife(fight, caster, t, v, id === 1125 ? 98 : fight._lastHitEffect || 100)
+    }
     else if (id === 2873) { // sort rejoué symétriquement à travers le Cadran
       const a = P(caster.cell), b = P(t.cell), c = cellAt(2 * b.x - a.x, 2 * b.y - a.y)
       if (c >= 0) castSub(fight, caster, c, e.diceNum, e.diceSide || 1)
@@ -977,6 +1043,7 @@ function applyEffect(fight, caster, cell, e, crit, spellId) {
     else if (!AFTER_TARGETS.has(id)) note(id)
   }
   if (id === 783) pushUpTo(fight, caster, cell)
+  if (id === 1034) reviveZombie(fight, caster, cell, e)
   if (id === 1026 && targetsFor(fight, caster, [caster.cell], e.targetMask).length) forceGlyphs(fight, caster, cell)
   if (id === 51) throwCarried(fight, caster, cell) // lance l'entité portée
   if (id === 780) revive(fight, caster, cell, roll(e) || 10) // ramène le dernier allié mort
@@ -1048,6 +1115,7 @@ async function castSpell(fight, caster, spellId, cell) {
   const crit = Math.random() * 100 < (level.criticalHitProbability ? level.criticalHitProbability + caster.carac.crit : 0)
   const effects = crit && level.criticalEffect && level.criticalEffect.length ? level.criticalEffect : level.effects
   const target = fight.fighters.find(f => f.alive && f.cell === cell)
+  if (target) { caster.castsOn = caster.castsOn || {}; const k = spellId + ':' + target.id; caster.castsOn[k] = (caster.castsOn[k] || 0) + 1 }
   caster.dir = dirTo(caster.cell, cell, caster.dir)
   sequence(s, caster.id, 1, 0, () => {
     s.send('GameActionFightSpellCastMessage', { actionId: 300, sourceId: caster.id, targetId: target ? target.id : 0, destinationCellId: cell,
@@ -1085,6 +1153,11 @@ function canCast(fight, caster, level, from, cell, spellId) {
   if (level.needFreeCell && occupied(fight, cell)) return 'La case doit être libre.'
   if (level.needTakenCell && !occupied(fight, cell)) return 'Il faut une cible.'
   if (level.maxCastPerTurn && ((caster.casts || {})[spellId] || 0) >= level.maxCastPerTurn) return 'Plus de lancers possibles ce tour.'
+  if (level.maxCastPerTarget) {
+    const target = fight.fighters.find(f => f.alive && f.cell === cell)
+    const done = target ? ((caster.castsOn || {})[spellId + ':' + target.id] || 0) : 0
+    if (target && done >= level.maxCastPerTarget + ((caster.perTargetBonus || {})[spellId] || 0)) return 'Plus de lancers possibles sur cette cible ce tour.'
+  }
   const last = (caster.lastCast || {})[spellId]
   if (level.minCastInterval && last !== undefined && fight.round - last < level.minCastInterval) return 'Sort en cours de relance.'
   return null
@@ -1771,6 +1844,7 @@ function addBuff(fight, caster, target, e, spellId) {
   // autre effet déclenché (début/fin de tour, dommages subis) : rejoué tel quel au déclenchement
   if (id === 1159 && trig === 'H') { base.kind = 'healMult'; base.value = e.diceNum || 100; target.buffs.push(base); return triggered(base.value, 0, 0) }
   if (trig !== 'I') {
+    if (id === 793 && trig === 'X' && target.buffs.some(b => b.kind === 'trigger' && b.trig === 'X' && b.e.diceNum === e.diceNum)) return
     base.kind = 'trigger'; base.trig = trig
     target.buffs.push(base)
     return triggered(e.diceNum || 0, e.diceSide || 0, e.value || 0)
@@ -1825,8 +1899,9 @@ function castSub(fight, caster, cell, spellId, grade) {
   fight._depth = (fight._depth || 0) + 1
   try {
     const uids = effectUids(lvl.id, false)
-    const pre = lvl.effects.map(e => targetsFor(fight, caster, zoneCells(fight, caster, cell, e.rawZone), e.targetMask))
-    lvl.effects.forEach((e, i) => applyEffect(fight, caster, cell, { ...e, _uid: uids[i], _grade: grade, _targets: pre[i] }, false, spellId))
+    const late = e => String(e.targetMask || '').split(',').includes('U') // vise le ressuscité : se calcule après la résurrection
+    const pre = lvl.effects.map(e => late(e) ? null : targetsFor(fight, caster, zoneCells(fight, caster, cell, e.rawZone), e.targetMask))
+    lvl.effects.forEach((e, i) => applyEffect(fight, caster, cell, { ...e, _uid: uids[i], _grade: grade, ...(pre[i] ? { _targets: pre[i] } : {}) }, false, spellId))
   } finally { fight._depth-- }
 }
 // déclencheurs d'effets, mêmes codes que le client (verifyEffectTrigger) ; ev décrit ce qui vient d'arriver à la cible.
@@ -1859,7 +1934,8 @@ function trigToken(tok, ev) {
     case 'HE': return heal && !ev.ally
     case 'MD': case 'MDM': return ev.kind === 'pushDamage'
     case 'MDP': return ev.kind === 'pushed'
-    case 'M': case 'ML': case 'MP': return ev.kind === 'moved'
+    case 'M': case 'ML': return ev.kind === 'moved'
+    case 'MP': return ev.kind === 'moved' && !!ev.direct // pas de poussée en chaîne : seulement au premier niveau
     case 'm': case 'mS': return ev.kind === 'mp'
     case 'A': return ev.kind === 'ap'
     case 'X': return ev.kind === 'death'
@@ -1884,13 +1960,24 @@ function withCtx(fight, ctx, fn) {
 function fireTriggers(fight, f, re, source) {
   if (!f.alive || (fight._depth || 0) > 4) return
   const hit = b => re instanceof RegExp ? re.test(b.trig) : trigMatches(b.trig, re)
-  for (const b of [...(f.buffs || [])].filter(b => b.kind === 'trigger' && hit(b))) {
+  const list = [...(f.buffs || [])].filter(b => b.kind === 'trigger' && hit(b))
+  if (!list.length) return
+  // le client ne joue les marques et les animations qu'à l'intérieur d'une séquence
+  if (!fight.session._seqDepth) return sequence(fight.session, f.id, 1, 0, () => runTriggers(fight, f, list, source))
+  runTriggers(fight, f, list, source)
+}
+function runTriggers(fight, f, list, source) {
+  for (const b of list) {
     const src = byId(fight, b.sourceId) || f
     fight._depth = (fight._depth || 0) + 1
+    const trigBy = fight._trigBy
+    if (source) fight._trigBy = source.id // masque O : celui qui a provoqué le déclenchement
     try {
       fight.session.send('GameActionFightTriggerEffectMessage', { actionId: b.effectId, sourceId: src.id, targetId: f.id, effectId: b.effectId })
-      applyEffect(fight, src, f.cell, { ...b.e, triggers: 'I' }, false, b.spellId)
-    } finally { fight._depth-- }
+      // effet posé sur toute la carte : à chaque déclenchement, il ne vise que celui à qui c'est arrivé
+      const wide = /^(A|a|C63)/.test(b.e.rawZone || '')
+      applyEffect(fight, src, f.cell, { ...b.e, triggers: 'I', ...(wide ? { _targets: [f] } : {}) }, false, b.spellId)
+    } finally { fight._depth--; fight._trigBy = trigBy }
     if (!f.alive) break
   }
 }
@@ -1921,7 +2008,7 @@ function delayedEffects(fight, who) {
   for (const f of fight.fighters) for (const b of [...(f.buffs || [])].filter(b => b.kind === 'delayed' && b.sourceId === who.id)) {
     if (--b.left > 0) continue
     f.buffs = f.buffs.filter(x => x !== b)
-    if (f.alive) applyEffect(fight, who, f.cell, { ...b.e, _targets: [f] }, b.crit, b.spellId)
+    if (f.alive) sequence(fight.session, who.id, 1, 0, () => applyEffect(fight, who, f.cell, { ...b.e, _targets: [f] }, b.crit, b.spellId))
   }
 }
 const triggerTurnStart = (fight, f) => { delayedEffects(fight, f); triggerPoisons(fight, f, 'start'); fireTriggers(fight, f, /TB/) }
@@ -2012,18 +2099,23 @@ let nextMarkId = RELOADS * 10000
 function addMark(fight, caster, cell, e, castSpellId) {
   const spell = DATA && DATA.spells[e.diceNum]
   if (!spell) return note(e.effectId, `glyphe/piège : sort ${e.diceNum} inconnu`)
-  const se = DATA.spellEffects[e._uid]
-  const raw = (se && se.rawZone) || e.rawZone
+  // les identifiants d'effet du client sont triés par numéro, pas dans l'ordre du sort : on prend celui qui a la bonne zone
+  let se = DATA.spellEffects[e._uid]
+  if (se && e.rawZone && se.rawZone !== e.rawZone) {
+    const twin = (DATA.byLevel[`${se.spellLevelId}:${se.criticalHit ? 1 : 0}`] || []).map(id => DATA.spellEffects[id]).find(x => x && x.rawZone === e.rawZone)
+    if (twin) se = twin
+  }
+  const raw = e.rawZone || (se && se.rawZone)
   const trap = e.effectId === 400
   const m = { id: nextMarkId++, author: caster.id, team: caster.team, spellId: e.diceNum, grade: e.diceSide || 1, castSpellId,
-    trap, mask: String(e.targetMask || 'A'), center: cell, cells: zoneCells(fight, caster, cell, raw), turns: trap ? 999 : (e.duration > 0 ? e.duration : 1) }
+    trap, endTurn: e.effectId === 402, mask: String(e.targetMask || 'A'), center: cell, cells: zoneCells(fight, caster, cell, raw), turns: trap ? 999 : (e.duration > 0 ? e.duration : 1) }
   fight.marks = fight.marks || []
   fight.marks.push(m)
   const size = parseInt(String(raw).slice(1), 10) || 0
   if (!se) note(e.effectId, 'glyphe sans identifiant d\'affichage (invisible)')
   else fight.session.send('GameActionFightMarkCellsMessage', { actionId: e.effectId, sourceId: caster.id,
     mark: m.msg = G.T('GameActionMark', { markAuthorId: caster.id, markTeamId: caster.team, markSpellId: castSpellId, markSpellLevel: e._grade || 1,
-      markId: m.id, markType: trap ? 2 : 1, markimpactCell: cell, targetedCell: cell, active: true, effectId: e._uid,
+      markId: m.id, markType: trap ? 2 : 1, markimpactCell: cell, targetedCell: cell, active: true, effectId: se.id,
       cells: [G.T('GameActionMarkedCell', { cellId: cell, zoneSize: size, cellColor: e.value || 0, cellsType: 0 })] }) })
 }
 
@@ -2075,7 +2167,7 @@ function glyphsAtTurnStart(fight, f) {
   for (const m of [...(fight.marks || [])]) {
     if (m.author === f.id && !m.trap && --m.turns <= 0) { removeMark(fight, m); continue }
   }
-  for (const m of [...(fight.marks || [])].filter(m => !m.trap && m.cells.includes(f.cell) && concerns(m, f))) {
+  for (const m of [...(fight.marks || [])].filter(m => !m.trap && !m.endTurn && m.cells.includes(f.cell) && concerns(m, f))) {
     if (!f.alive) break
     fireMark(fight, m, f)
   }
@@ -2087,9 +2179,9 @@ function forceGlyphs(fight, caster, cell) {
     for (const f of fight.fighters.filter(f => f.alive && m.cells.includes(f.cell) && concerns(m, f))) fireMark(fight, m, f)
 }
 
-// un mur frappe aussi qui finit son tour dedans (description des bombes) ; les glyphes, eux, ne frappent qu'en début de tour
+// fin de tour : les murs (description des bombes) et les glyphes de fin de tour (effet 402)
 function wallsAtTurnEnd(fight, f) {
-  for (const m of (fight.marks || []).filter(m => m.wall && m.cells.includes(f.cell) && concerns(m, f))) {
+  for (const m of (fight.marks || []).filter(m => (m.wall || m.endTurn) && m.cells.includes(f.cell) && concerns(m, f))) {
     if (!f.alive) break
     fireMark(fight, m, f)
   }
@@ -2117,14 +2209,21 @@ function makeVulnerable(fight, f, by, why) {
   journal(fight, `  ★ ${nameOf(f)} devient vulnérable (${why}) jusqu'au prochain tour de ${nameOf(controllerOf(fight, by))}`)
   return true
 }
+// sorts passifs des boss : ils sont dans les données mais n'appartiennent à aucun monstre (comme ceux de Harebourg)
+const BOSS_PASSIVES = { klime: 3485, frizz: 3517, nileza: 3545, sylargh: 3606 }
 function bossStart(fight) {
   const kinds = new Set(fight.fighters.map(bossKind).filter(Boolean))
   for (const f of fight.fighters.filter(f => f.alive && f.monster)) {
     const k = bossKind(f)
-    // Missiz Frizz : tous les monstres de la salle sont invulnérables
-    if (k || (kinds.has('frizz') && !f.summoner)) setInvulnerable(fight, f)
+    if (k && !BOSS_PASSIVES[k]) setInvulnerable(fight, f)
     if (k === 'harebourg') addState(fight, f, f, { value: 97, duration: -1 }, 0)
   }
+  for (const f of fight.fighters.filter(f => f.alive && BOSS_PASSIVES[bossKind(f)])) {
+    castSub(fight, f, f.cell, BOSS_PASSIVES[bossKind(f)], 1)
+    // le sort est posé avant le premier tour : le retardement ne compte pas ce tour-là
+    for (const b of (f.buffs || []).filter(b => b.kind === 'delayed')) b.left++
+  }
+  for (const f of fight.fighters) for (const b of (f.buffs || []).filter(b => b.kind === 'state' && b.state === 56)) b.boss = true
   if (kinds.size) journal(fight, `Mécaniques de boss actives : ${[...kinds].join(', ')}`)
 }
 function bossTurnStart(fight, f) {
@@ -2133,34 +2232,11 @@ function bossTurnStart(fight, f) {
     x.vulnUntil = null
     if (x.alive) { setInvulnerable(fight, x); journal(fight, `  ★ ${nameOf(x)} redevient invulnérable`) }
   }
-  // Sylargh : ramène à chaque tour un monstre mort de son équipe, en invocation
-  if (bossKind(f) === 'sylargh') {
-    const dead = [...(fight.deaths || [])].reverse().map(id => byId(fight, id)).find(x => x && !x.alive && x.team === f.team && !x.summoner && x !== f)
-    if (dead) {
-      let cell = !occupied(fight, dead.cell) && fightWalkable(fight.map, dead.cell) ? dead.cell : -1
-      if (cell < 0) { const p = P(f.cell); for (const [dx, dy] of MOVE_DIRS) { const c = cellAt(p.x + dx, p.y + dy); if (c >= 0 && !occupied(fight, c) && fightWalkable(fight.map, c)) { cell = c; break } } }
-      if (cell >= 0) {
-        sequence(fight.session, f.id, 1, 0, () => revive(fight, f, cell, 100))
-        if (dead.alive) dead.revivedBy = f.id
-      }
-    }
-  }
 }
 // Klime : un allié poussé contre lui. Nileza : elle subit des dommages de poussée. Missiz Frizz : l'onde secondaire.
 function bossOnPush(fight, source, target, hit, left, sx, sy) {
-  if (left > 0 && hit && bossKind(hit) === 'klime' && target.team !== hit.team) makeVulnerable(fight, hit, source, `${nameOf(target)} poussé contre lui`)
-  if (left > 0 && bossKind(target) === 'nileza') makeVulnerable(fight, target, source, 'dommages de poussée')
-  if (fight.fighters.some(f => f.alive && bossKind(f) === 'frizz')) {
-    // l'onde part de la case d'arrivée de l'entité poussée, dans le sens de la poussée, sur 6 cases
-    let p = P(target.cell)
-    for (let i = 0; i < 6; i++) {
-      const c = cellAt(p.x + sx, p.y + sy)
-      if (c < 0) break
-      const o = fight.fighters.find(f => f.alive && f.cell === c)
-      if (o) { if (o.team !== controllerOf(fight, source).team) makeVulnerable(fight, o, source, 'onde de poussée'); break }
-      p = P(c)
-    }
-  }
+  // Klime : pas avant le tour 3 (retardement de 2 dans Galuchat) ; pousser Klime lui-même ne compte pas
+  if (left > 0 && fight.round >= 3 && hit && bossKind(hit) === 'klime' && target.team !== hit.team) makeVulnerable(fight, hit, source, `${nameOf(target)} poussé contre lui`)
 }
 // Harebourg : frappé un tour pair, il échange sa place avec l'attaquant et devient vulnérable
 // Comte Harebourg (données du jeu : sorts passifs Confusion, Mi-temps / Alternance, Gousset, Fuseau, Dérèglement)
@@ -2253,12 +2329,7 @@ function hareTurnStart(fight, f) {
   journal(fight, `  ${nameOf(f)} : confusion horaire ${pick.txt} (ses sorts visent la case tournée de ${pick.txt} autour de lui)`)
 }
 // Sylargh : tuer une de ses résurrections à 5 à 10 cases de lui
-function bossOnKill(fight, source, target) {
-  const syl = target.revivedBy && byId(fight, target.revivedBy)
-  if (!syl || !syl.alive || bossKind(syl) !== 'sylargh' || source.team === syl.team) return
-  const d = G.dist(syl.cell, target.cell)
-  if (d >= 5 && d <= 10) makeVulnerable(fight, syl, source, `résurrection tuée à ${d} cases`)
-}
+function bossOnKill(fight, source, target) {}
 
 // ------------------------------------------------------------------ prise de contrôle (2027)
 // L'invocation ciblée devient jouable par l'utilisateur (barre de sorts de l'invocation à son tour)
@@ -2650,10 +2721,14 @@ exports._pushTarget = pushTarget
 exports._applyEffect = applyEffect
 exports._explodeBomb = explodeBomb
 exports._trigMatches = trigMatches
+exports._zoneEfficiency = zoneEfficiency
+exports._fireTriggers = fireTriggers
+exports._startOfTurn = (fight, f) => triggerTurnStart(fight, f)
+exports._canCast = canCast
 exports._delayedEffects = delayedEffects
 exports._gainLife = gainLife
 exports._removePoints = removePoints
 exports._teleport = teleport
 exports._targetsFor = targetsFor
 exports._spellPushDir = spellPushDir
-exports._boss = { bossStart, bossTurnStart, pushTarget, kill, loseLife, hasState, rotateCell, hareRapprochement }
+exports._boss = { bossStart, bossTurnStart, pushTarget, kill, loseLife, hasState, removeState, rotateCell, hareRapprochement }
