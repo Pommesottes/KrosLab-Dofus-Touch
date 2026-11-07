@@ -200,4 +200,52 @@ function setup(fighters) { const s = { send() {} }; const f = { id: 1, map, sess
     B.bossTurnStart(f, a)
     t('invulnérable après 3 tours', B.hasState(s, 56))
   }
+
+  { // Belladone Exaltée
+    const a = pl(1, at(0, 5)), b = mon(-1, 4247, at(0, 0), 'Belladone'), m = mon(-2, 999, at(3, 0), 'Mob')
+    const f = setup([a, b, m])
+    t('Belladone n\'est pas invulnérable', !B.hasState(b, 56))
+    t('Végétation : un monstre se déplace moins', m.carac.moveResist === 1 && !b.carac.moveResist)
+    b.life = 2000; B.loseLife(f, a, b, 10, 99)
+    t('Âme sensible sous 50 %', B.hasState(b, 977))
+    const pm = m.maxMp
+    F._removePoints(f, a, m, 'mp', 1, false, {})
+    t('tentative de retrait de PM : +1 PM', m.buffs.some(x => x.effectId === 128))
+    B.kill(f, a, b)
+    t('à sa mort, +300 puissance aux monstres', m.carac.power >= 300 || m.buffs.some(x => x.effectId === 138))
+  }
+  { // Damadrya
+    const a = pl(1, at(0, 4)), d = mon(-1, 3972, at(0, 0), 'Damadrya')
+    const f = setup([a, d])
+    t('Envoûtement forestier 6 sur le joueur', B.hasState(a, 556))
+    t('Damadrya indéplaçable', B.hasState(d, 97))
+    B.loseLife(f, a, d, 10, 99)
+    t('un coup fait descendre le compteur', B.hasState(a, 555) && !B.hasState(a, 556))
+    B.loseLife(f, a, d, 10, 99)
+    t('second coup : 4', B.hasState(a, 554))
+  }
+  { // Mucane
+    const a = pl(1, at(1, 0)), m = mon(-1, 3652, at(0, 0), 'Mucane'), w = mon(-2, 999, at(-2, 0), 'Mob')
+    const f = setup([a, m, w])
+    F._startOfTurn(f, m); t('masque de piété au-dessus de 70 %', B.hasState(m, 199) && !B.hasState(m, 56))
+    m.life = 2500; F._startOfTurn(f, m)
+    t('masque du désespoir : invulnérable', B.hasState(m, 200) && B.hasState(m, 56))
+    B.pushTarget(f, a, m, 4, false)
+    t('poussée bloquée : Mucane échange sa place', rel(m.cell) === '1,0' || rel(a.cell) === '-1,0')
+    m.life = 500; F._startOfTurn(f, m)
+    t('masque de la démence : plus invulnérable', B.hasState(m, 201) && !B.hasState(m, 56))
+  }
+  { // Dark Vlad
+    const a = pl(1, at(0, 3)), v = mon(-1, 4631, at(0, 0), 'Dark Vlad')
+    const f = setup([a, v])
+    for (let i = 0; i < 9; i++) B.loseLife(f, a, v, 1, 99)
+    t('9 coups : pas encore de chute', !B.hasState(v, 1020))
+    B.loseLife(f, a, v, 1, 99)
+    t('10 coups dans le tour : Désinkarnation', B.hasState(v, 1020))
+    t('Karne apparaît', f.fighters.some(x => x.monster && x.monster.id === 4633))
+    const a2 = pl(1, at(0, 3)), v2 = mon(-1, 4631, at(0, 0), 'Dark Vlad'), f2 = setup([a2, v2])
+    for (let i = 0; i < 9; i++) B.loseLife(f2, a2, v2, 1, 99)
+    B.bossTurnStart(f2, a2); B.loseLife(f2, a2, v2, 1, 99)
+    t('compteur remis à zéro à chaque tour', !B.hasState(v2, 1020))
+  }
 })().then(() => process.exit(process.exitCode || 0)) // la fin de combat lance des minuteries côté moteur

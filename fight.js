@@ -598,7 +598,7 @@ function computeDamage(caster, target, e, crit) {
   if (e._combo) v = Math.floor(v * (100 + e._combo) / 100) // mur de bombes : combo de sa chaîne de bombes
   const melee = G.dist(caster.cell, target.cell) <= 1
   const pct = (melee ? caster.carac.meleePct || 0 : caster.carac.rangePct || 0) + (e._center !== undefined ? caster.carac.weaponPct || 0 : 0)
-    - (melee ? target.carac.meleeResist || 0 : 0) - (caster.carac.finalMalus || 0)
+    - (melee ? target.carac.meleeResist || 0 : target.carac.rangeResist || 0) - (caster.carac.finalMalus || 0)
   if (pct) v = Math.floor(v * Math.max(0, 100 + pct) / 100)
   v = Math.floor(v * (100 - Math.min(100, target.res[el])) / 100) - (target.fixedRes[el] || 0)
   return Math.max(0, v)
@@ -902,6 +902,8 @@ function pushUpTo(fight, caster, cell) {
 }
 
 function pushTarget(fight, source, target, cells, towardSource, o = {}) {
+  if (!o.force) cells -= target.carac.moveResist || 0
+  if (cells <= 0) return
   if (!o.force && UNMOVABLE.some(st => hasState(target, st))) return
   const S = P(source.cell), T = P(target.cell)
   const dir = o.dir || (towardSource ? dirBetween(T, S) : dirBetween(S, T))
@@ -944,9 +946,9 @@ function pushTarget(fight, source, target, cells, towardSource, o = {}) {
 const spellName = id => (DATA && DATA.spells[id] && DATA.spells[id].nameId) || 'sort'
 const PUSH_EFFECTS = new Set([5, 6, 1021, 1022, 1103])
 // effets qui s'appliquent tout de suite même si les données leur donnent une durée
-const DIRECT_EFFECTS = new Set([...PUSH_EFFECTS, 4, 8, 120, 141, 406, 1009, 1094, 1123, 1125, 2027])
+const DIRECT_EFFECTS = new Set([...PUSH_EFFECTS, 4, 8, 78, 120, 141, 406, 1009, 1094, 1123, 1125, 1200, 2027, 2913])
 // pur affichage ou sans effet
-const COSMETIC_EFFECTS = new Set([335, 666])
+const COSMETIC_EFFECTS = new Set([149, 335, 666, 2905])
 // traités après la boucle des cibles, qui n'a donc rien à signaler
 const AFTER_TARGETS = new Set([4, 51, 780, 783, 1026, 1034, 1041, 1042, 1099, 1100])
 const unhandled = new Set()
@@ -985,8 +987,11 @@ function applyEffect(fight, caster, cell, e, crit, spellId) {
   }
   if (SUMMON_EFFECTS.has(id)) {
     const count = fight.fighters.length
-    summon(fight, caster, String(e.rawZone || '')[0] === ';' ? nearestFree(fight, Number(e.rawZone.slice(1))) : cell, e)
+    const zone = String(e.rawZone || 'P')
+    // « ;356 » : case fixe ; autre zone que P sur une case prise (Karne sous Dark Vlad) : la case libre la plus proche
+    summon(fight, caster, zone[0] === ';' ? nearestFree(fight, Number(zone.slice(1))) : zone[0] !== 'P' && occupied(fight, cell) ? nearestFree(fight, cell) : cell, e)
     const born = fight.fighters.length > count && fight.fighters[fight.fighters.length - 1]
+    if (born) fight._revived = born.id // masque U : la dernière entité apparue
     if (born && born.monster && SUMMON_PASSIVES[born.monster.id]) castSub(fight, born, born.cell, SUMMON_PASSIVES[born.monster.id], 1)
     return
   }
@@ -1074,6 +1079,9 @@ function applyEffect(fight, caster, cell, e, crit, spellId) {
       const dir = spellPushDir(caster, t, cell, e, pull)
       if (dir) pushTarget(fight, caster, t, e.diceNum || 1, pull, { dir, noDamage: id === 1103, force: id === 1021 || id === 1022, stopAt: pull && e.diceSide === 4 ? cell : undefined })
     }
+    else if (id === 78) { const v = roll(e); t.mp += v; fight.session.send('GameActionFightPointsVariationMessage', { actionId: 78, sourceId: caster.id, targetId: t.id, delta: v }) } // PM pour le tour
+    else if (id === 2913) t.carac.moveResist = (t.carac.moveResist || 0) + (e.value || 1) // déplacements subis réduits
+    else if (id === 1033) addBuff(fight, caster, t, { ...e, duration: e.duration || 2 }, spellId) // % de vitalité
     else if (id === 291) { t.perTargetBonus = t.perTargetBonus || {}; t.perTargetBonus[e.diceNum] = (t.perTargetBonus[e.diceNum] || 0) + (e.value || 1) } // Félintion
     else if (id === 1123 || id === 1125) { // éclaboussure : x % des derniers dégâts infligés
       const v = Math.floor((fight._lastHit || 0) * roll(e) / 100)
@@ -1312,6 +1320,7 @@ function usableFrom(fight, f, spells, from, target) {
 // Retrait de PA/PM : chaque point peut être esquivé selon retrait du lanceur / esquive de la cible et les points restants
 function removePoints(fight, caster, t, k, n, dodgeable, e) {
   const s = fight.session
+  if (k === 'mp' && n > 0) fireTriggers(fight, t, { kind: 'mpTry' }, caster)
   const cur = () => (k === 'ap' ? t.ap : t.mp), max = Math.max(1, k === 'ap' ? t.maxAp : t.maxMp)
   let lost = 0, dodged = 0
   for (let i = 0; i < n && cur() - lost > 0; i++) {
@@ -1760,7 +1769,7 @@ function applyStat(f, stat, delta, sign) {
   }
   else if (stat === 'dodgePALostProbability') f.dodgeAp = (f.dodgeAp || 0) + d
   else if (stat === 'dodgePMLostProbability') f.dodgeMp = (f.dodgeMp || 0) + d
-  else if (['critDamage', 'tackleBlock', 'tackleEvade', 'spellPct', 'erosion', 'pushResist', 'pushDamage', 'meleePct', 'rangePct', 'weaponPct', 'meleeResist',
+  else if (['rangeResist', 'critDamage', 'tackleBlock', 'tackleEvade', 'spellPct', 'erosion', 'pushResist', 'pushDamage', 'meleePct', 'rangePct', 'weaponPct', 'meleeResist',
     'finalMalus', 'apAttack', 'mpAttack'].includes(stat)) f.carac[stat] = (f.carac[stat] || 0) + d
   // autres stats (initiative…) : affichées par le client, sans effet côté serveur pour l'instant
 }
@@ -1897,7 +1906,8 @@ function addBuff(fight, caster, target, e, spellId) {
 }
 
 // effets de stats propres au labo : effectId -> [stat, signe, libellé]
-const EXTRA_STAT = { 418: ['critDamage', 1, 'dommages critiques'], 1027: ['spellPct', 1, '% dommages combo'], 776: ['erosion', 1, '% érosion'], 417: ['pushResist', -1, 'résistance aux poussées'], 414: ['pushDamage', 1, 'dommages de poussée'],
+const EXTRA_STAT = { 2802: ['meleeResist', -1, '% dommages de mêlée subis'], 2807: ['rangeResist', 1, '% résistance à distance'],
+  418: ['critDamage', 1, 'dommages critiques'], 1027: ['spellPct', 1, '% dommages combo'], 776: ['erosion', 1, '% érosion'], 417: ['pushResist', -1, 'résistance aux poussées'], 414: ['pushDamage', 1, 'dommages de poussée'],
   2800: ['meleePct', 1, '% dommages en mêlée'], 2804: ['rangePct', 1, '% dommages à distance'], 2808: ['weaponPct', 1, '% dommages d\'armes'],
   2803: ['meleeResist', 1, '% résistance mêlée'], 1172: ['finalMalus', 1, '% dommages finaux réduits'],
   410: ['apAttack', 1, 'retrait PA'], 411: ['apAttack', -1, 'retrait PA'], 412: ['mpAttack', 1, 'retrait PM'] }
@@ -1981,6 +1991,8 @@ function trigToken(tok, ev) {
     case 'MD': case 'MDM': return ev.kind === 'pushDamage'
     case 'MDP': return ev.kind === 'pushed'
     case 'M': case 'ML': return ev.kind === 'moved'
+    case 'VE': return dmg || heal // sa vie a changé
+    case 'mA': return ev.kind === 'mpTry' // tentative de retrait de PM, même esquivée
     case 'ME': return ev.kind === 'moved' && !!ev.enemy
     case 'R': return ev.kind === 'range' // retrait de portée
     case 'K': return ev.kind === 'kill'
@@ -2028,6 +2040,7 @@ function runTriggers(fight, f, list, source) {
     try {
       fight.session.send('GameActionFightTriggerEffectMessage', { actionId: b.effectId, sourceId: src.id, targetId: f.id, effectId: b.effectId })
       // effet posé sur toute la carte : à chaque déclenchement, il ne vise que celui à qui c'est arrivé
+      if (b.e.effectId === 1017 && source) { castSub(fight, f, source.cell, b.e.diceNum, b.e.diceSide || 1); continue }
       const wide = /^(A|a|C63)/.test(b.e.rawZone || '')
       applyEffect(fight, src, f.cell, { ...b.e, triggers: 'I', ...(wide ? { _targets: [f] } : {}) }, false, b.spellId)
     } finally { fight._depth--; fight._trigBy = trigBy }
@@ -2260,6 +2273,7 @@ function wallsAtTurnEnd(fight, f) {
 const BOSSES = {
   klime: [3384, 4835], frizz: [3391, 4751], nileza: [3397, 4837], sylargh: [3409], harebourg: [3416],
   glourseleste: [2864, 4347, 4745], coeur: [4062, 4090, 4106, 4116], dojo: [3924, 3932],
+  damadrya: [3972], belladone: [4247], mucane: [3652, 3685, 3699], vlad: [4631],
 }
 const bossKind = f => f && f.monster && Object.keys(BOSSES).find(k => BOSSES[k].includes(f.monster.id))
 const controllerOf = (fight, f) => (f.summoner && byId(fight, f.summoner)) || f
@@ -2279,7 +2293,7 @@ function makeVulnerable(fight, f, by, why, turns = 1) {
 }
 // sorts passifs des boss : ils sont dans les données mais n'appartiennent à aucun monstre (comme ceux de Harebourg)
 const BOSS_PASSIVES = { klime: [3485], frizz: [3517], nileza: [3545], sylargh: [3606],
-  coeur: [6140] }
+  coeur: [6140], damadrya: [6112], belladone: [10833], mucane: [4208], vlad: [9219] }
 // Glourséleste : un passif par version du boss, chacun visant son propre identifiant
 const GLOURS_PASSIVES = { 2864: 2511, 4347: 8285, 4745: 9617 }
 const passivesOf = f => { const k = bossKind(f); return k === 'glourseleste' ? [GLOURS_PASSIVES[f.monster.id]] : BOSS_PASSIVES[k] || null }
@@ -2303,15 +2317,20 @@ function bossStart(fight) {
     // le sort est posé avant le premier tour : le retardement ne compte pas ce tour-là
     for (const x of fight.fighters) for (const b of (x.buffs || []).filter(b => b.kind === 'delayed' && b.sourceId === f.id)) b.left++
   }
+  // Végétation indomptable : le passif de chaque monstre de la salle de Belladone
+  if (kinds.has('belladone')) for (const f of fight.fighters.filter(f => f.alive && f.monster && f.team === TEAM_DEFENDER && bossKind(f) !== 'belladone')) castSub(fight, f, f.cell, 10561, 1)
   for (const f of fight.fighters) for (const b of (f.buffs || []).filter(b => b.kind === 'state' && b.state === 56)) b.boss = true
   if (kinds.size) journal(fight, `Mécaniques de boss actives : ${[...kinds].join(', ')}`)
 }
 function bossTurnStart(fight, f) {
   hareTurnStart(fight, f)
+  // Dark Vlad : les 10 coups doivent tomber dans le même tour
+  const vlad = fight.fighters.find(x => x.alive && bossKind(x) === 'vlad')
+  if (vlad && f.team !== vlad.team) for (let st = 1037; st <= 1046; st++) removeState(fight, vlad, vlad, st)
   for (const x of fight.fighters.filter(x => x.vulnUntil === f.id)) {
     if (--x.vulnTurns > 0) continue
     x.vulnUntil = null
-    if (x.alive) { setInvulnerable(fight, x); journal(fight, `  ★ ${nameOf(x)} redevient invulnérable`) }
+    if (x.alive && !(bossKind(x) === 'mucane' && !hasState(x, 200))) { setInvulnerable(fight, x); journal(fight, `  ★ ${nameOf(x)} redevient invulnérable`) }
   }
 }
 // Klime : un allié poussé contre lui. Nileza : elle subit des dommages de poussée. Missiz Frizz : l'onde secondaire.

@@ -122,6 +122,10 @@ const t = (name, ok) => { console.log(ok ? 'OK ' : 'ÉCHEC', name); if (!ok) pro
     cast(f, r, r, fx(111, 2, { targetMask: 'C' }))
     t('111 sans durée : +PA tout de suite', r.ap === ap + 2) }
 
+  { const { f, r } = scene(); const mp = r.mp
+    cast(f, r, r, fx(78, 2, { duration: 1, targetMask: 'C' }))
+    t('78 : +PM pour le tour', r.mp === mp + 2) }
+
   // ---- téléportations
   { const { f, r, e } = scene()
     fight._applyEffect(f, r, at(4, 0), fx(1106, 0, { targetMask: 'A', _targets: [e] }), false, 0)
