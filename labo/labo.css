@@ -320,4 +320,10 @@ button { cursor: pointer; }
 .origin-dedale { color: #e4c3ff; background: rgba(160, 90, 220, .28); }
 .origin-raid { color: #ffc9a8; background: rgba(220, 110, 50, .28); }
 .origin-ascension { color: #a9e3ff; background: rgba(60, 150, 220, .28); }
+.origin-taniere { color: #c4f0b0; background: rgba(90, 180, 70, .28); }
+#presetResults .preset-kinds { position: sticky; top: 0; z-index: 1; display: flex; flex-wrap: wrap; gap: 4px; padding: 6px 4px; background: var(--panel); border-bottom: 1px solid var(--line); }
+#presetResults .preset-kinds button { display: inline-flex; width: auto; grid-template-columns: none; align-items: center; gap: 3px; padding: 2px 7px; border: 1px solid var(--line); border-radius: 12px; background: transparent; color: inherit; font-size: 11px; cursor: pointer; }
+#presetResults .preset-kinds button.on { border-color: currentColor; background: rgba(255, 255, 255, .08); }
+#presetResults .preset-kinds button small { display: inline; opacity: .65; }
+.preset-kinds .origin.chip { margin-left: 0; }
 .origin-test { color: #d5d5d5; background: rgba(160, 160, 160, .25); }

@@ -118,9 +118,21 @@ async function listPresets(q) {
   const all = await X.getClass('Monsters')
   const races = await X.getClass('MonsterRaces').catch(() => ({}))
   const v = await X.assetsVersion()
+  const dungeons = await X.getClass('Dungeons').catch(() => ({}))
   const n = norm(q)
+  // catégorie : type de donjon des données (1 donjon, 4 tanière, 2 raid, 5 Dédale), sinon origine du boss, sinon donjon classique
+  const kindOf = p => {
+    const t = (dungeons[p.dungeon] || {}).dungeonType
+    if (t === 4) return 'taniere'
+    if (t === 2) return 'raid'
+    if (t === 5) return 'dedale'
+    // donjon ordinaire (type 1), même si ses monstres viennent de l'île de l'Ascension (Pyramide du Roi Skaille)
+    if (t === 1) return 'donjon'
+    const o = p.monsters.map(id => all[id]).filter(m => m && m.isBoss).map(m => originOf(m, races)).find(Boolean)
+    return o && o !== 'test' ? o : 'donjon'
+  }
   return presetRows.filter(p => !n || norm(p.name).includes(n) || p.monsters.some(id => all[id] && norm(all[id].nameId).includes(n))).map(p => ({
-    id: p.id, name: p.name, level: p.level, mapId: p.mapId, source: p.source === 'données' ? 'données' : 'papycha',
+    id: p.id, name: p.name, level: p.level, mapId: p.mapId, kind: kindOf(p), source: p.source === 'données' ? 'données' : 'papycha',
     monsters: p.monsters.map(id => all[id]).filter(m => m && (m.grades || []).length).map(m => ({
       id: m.id, name: m.nameId, boss: !!m.isBoss, origin: originOf(m, races), stats: statSource(m.id),
       grades: m.grades.map(g => ({ grade: g.grade, level: g.level, life: g.lifePoints, ap: g.actionPoints, mp: g.movementPoints })),

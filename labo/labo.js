@@ -671,7 +671,7 @@ $('#playerSlot').addEventListener('click', () => { armed = armed && armed.kind =
 const monsterResults = $('#monsterResults')
 // logo des monstres qui ne viennent pas du jeu classique
 const ORIGINS = { dedale: ['◆', 'Dédale', 'Monstre du Dédale : mécaniques non prises en charge pour l\'instant'], raid: ['⚔', 'Raid', 'Monstre de raid'],
-  ascension: ['▲', 'Ascension', 'Monstre de l\'île de l\'Ascension'], test: ['✎', 'Test', 'Monstre de test du jeu'] }
+  ascension: ['▲', 'Ascension', 'Monstre de l\'île de l\'Ascension'], taniere: ['⌂', 'Tanière', 'Boss de tanière'], test: ['✎', 'Test', 'Monstre de test du jeu'] }
 const STAT_NOTES = { niveau: 'Caractéristiques d\'une version d\'un autre niveau, ramenées à ce niveau', estimee: 'Caractéristiques estimées d\'après le niveau : pas de valeur connue pour ce monstre' }
 const statBadge = s => STAT_NOTES[s] ? `<span class="origin origin-test" title="${esc(STAT_NOTES[s])}">≈ stats</span>` : ''
 const originBadge = o => { const x = ORIGINS[o]; return x ? `<span class="origin origin-${o}" title="${esc(x[2])}">${x[0]} ${x[1]}</span>` : '' }
@@ -727,21 +727,39 @@ $('#autoPlace').addEventListener('click', () => {
 // ------------------------------------------------------------------ préconfigurations de donjon
 // salle du boss et monstres présents ; tout reste modifiable ensuite
 const presetList = $('#presetResults')
+// catégories de préconfiguration, dans l'ordre des filtres ; « tout » montre l'ensemble
+const PRESET_KINDS = [['tout', 'Tout'], ['donjon', 'Donjons'], ['taniere', 'Tanières'], ['raid', 'Raids'], ['ascension', 'Ascension'], ['dedale', 'Dédale']]
+let presetKind = 'tout', presetCache = []
 async function searchPresets(q) {
   try {
-    const list = await api('presets?q=' + encodeURIComponent(q || ''))
+    presetCache = await api('presets?q=' + encodeURIComponent(q || ''))
+    renderPresets()
+  } catch (e) { toast(e.message, true) }
+}
+function renderPresets() {
+  {
+    const all = presetCache
     presetList.innerHTML = ''
     presetList.hidden = false
-    if (!list.length) { presetList.innerHTML = '<li class="empty">Aucun donjon ne correspond.</li>'; return }
+    const count = k => k === 'tout' ? all.length : all.filter(p => p.kind === k).length
+    if (presetKind !== 'tout' && !count(presetKind)) presetKind = 'tout'
+    // filtres : seules les catégories présentes dans la recherche
+    const bar = document.createElement('li')
+    bar.className = 'preset-kinds'
+    bar.innerHTML = PRESET_KINDS.filter(([k]) => count(k)).map(([k, label]) => `<button type="button" data-kind="${k}" class="${k === presetKind ? 'on' : ''}">${k !== 'tout' && k !== 'donjon' ? originBadge(k).replace(/<span class="origin /, '<span class="origin chip ') : ''}${k === 'tout' || k === 'donjon' ? label : ''} <small>${count(k)}</small></button>`).join('')
+    bar.querySelectorAll('button').forEach(b => b.addEventListener('click', () => { presetKind = b.dataset.kind; renderPresets() }))
+    if (all.length) presetList.append(bar)
+    const list = all.filter(p => presetKind === 'tout' || p.kind === presetKind)
+    if (!list.length) { presetList.insertAdjacentHTML('beforeend', '<li class="empty">Aucun donjon ne correspond.</li>'); return }
     for (const p of list) {
       const li = document.createElement('li')
       const boss = p.monsters.find(m => m.boss) || p.monsters[0]
       const names = p.monsters.map(m => m.name)
-      li.innerHTML = `<button title="${p.source === 'données' ? 'Salle absente de Papycha : compagnons estimés selon les monstres du donjon' : 'Salle du boss d\'après Papycha'}"><img alt="" loading="lazy" src="${boss ? boss.image : ''}" onerror="this.style.visibility='hidden'"><span><strong>${esc(p.name)}</strong><small>Niv. ${p.level}${p.source === 'données' ? ', compagnons estimés' : ''}</small><small>${esc(names.join(', '))}</small></span></button>`
+      li.innerHTML = `<button title="${p.source === 'données' ? 'Salle absente de Papycha : compagnons estimés selon les monstres du donjon' : 'Salle du boss d\'après Papycha'}"><img alt="" loading="lazy" src="${boss ? boss.image : ''}" onerror="this.style.visibility='hidden'"><span><strong>${esc(p.name)}${p.kind !== 'donjon' ? originBadge(p.kind) : ''}</strong><small>Niv. ${p.level}${p.source === 'données' ? ', compagnons estimés' : ''}</small><small>${esc(names.join(', '))}</small></span></button>`
       li.querySelector('button').addEventListener('click', () => applyPreset(p))
       presetList.append(li)
     }
-  } catch (e) { toast(e.message, true) }
+  }
 }
 $('#presetSearch').addEventListener('focus', e => { if (presetList.hidden) searchPresets(e.target.value.trim()) })
 $('#presetSearch').addEventListener('input', debounce(e => searchPresets(e.target.value.trim()), 220))
