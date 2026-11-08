@@ -45,6 +45,9 @@ function toast(text, error = false) {
 // ------------------------------------------------------------------ cases
 const baseWalk = c => map && map.cells[c] && map.cells[c].m === 1
 const walk = c => { const t = sc.terrain[c]; return t === 'free' ? true : (t === 'wall' || t === 'hole') ? false : baseWalk(c) }
+// cases de placement de la carte : rouges (ton équipe), bleues (les monstres)
+const placeSide = c => !map ? null : (map.red || []).includes(c) ? 'red' : (map.blue || []).includes(c) ? 'blue' : null
+const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]] } return a }
 const occupant = c => {
   if (sc.playerCells.includes(c)) return { kind: 'player' }
   const a = sc.allies.findIndex(x => x.cell === c)
@@ -126,6 +129,8 @@ function draw() {
     } else if (walk(c)) {
       diamond(c, 1)
       if (t === 'free') { ctx.fillStyle = 'rgba(140,138,106,.45)'; ctx.fill() }
+      // cases de placement du jeu
+      else if (placeSide(c)) { ctx.fillStyle = placeSide(c) === 'red' ? 'rgba(225,60,45,.5)' : 'rgba(50,120,230,.5)'; ctx.fill() }
       ctx.strokeStyle = terrainTab ? 'rgba(236,232,214,.35)' : 'rgba(236,232,214,.16)'; ctx.stroke()
     } else if (terrainTab) {
       diamond(c, 1); ctx.fillStyle = 'rgba(0,0,0,.22)'; ctx.fill()
@@ -702,6 +707,11 @@ function addMonster(m) {
 }
 $('#autoPlace').addEventListener('click', () => {
   if (!map) return toast('Choisis d\'abord une carte.', true)
+  const red = (map.red || []).filter(walk), blue = (map.blue || []).filter(walk)
+  // comme en jeu : ton équipe sur les cases rouges, les monstres au hasard sur les cases bleues
+  if (red.length && !sc.playerCells.length) { const c = red.find(c => !occupant(c)); if (c != null) sc.playerCells = [c] }
+  for (const a of sc.allies.filter(a => a.cell == null)) { const c = red.find(c => !occupant(c)); if (c != null) a.cell = c }
+  for (const m of shuffle(sc.monsters.filter(m => m.cell == null))) { const c = shuffle(blue.filter(c => !occupant(c)))[0]; if (c != null) m.cell = c }
   const from = sc.playerCells[0]
   if (from != null) for (const a of sc.allies.filter(a => a.cell == null)) {
     const near = []
@@ -774,6 +784,8 @@ async function applyPreset(p) {
   sc.monsters.forEach(portrait)
   sc.name = p.name; nameInput.value = p.name; sc.achievements = []
   // ton personnage d'un côté de la salle, la salle du boss en face
+  const red = (map.red || []).filter(walk)
+  if (!sc.playerCells.length && red.length) sc.playerCells = [red[0]]
   if (!sc.playerCells.length) {
     const cells = []
     for (let c = 0; c < 560; c++) if (walk(c)) cells.push(c)

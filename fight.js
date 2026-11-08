@@ -108,8 +108,16 @@ exports.start = async function (s, groupId, lab) {
     started: Date.now(), round: 0, timeline: [], turn: -1, timer: null, waitingReady: false }
 
   const used = new Set()
-  if (lab) fight.cells = [[lab.playerCells[0], ...(lab.allies || []).map(a => a.cell)], group.members.map(m => m.cell)]
-  else fight.cells = [placementCells(map, c.cellId, 8, used), placementCells(map, group.cell, 8, used)]
+  // cases rouges / bleues de la carte (bits 8 et 16 de chaque case) : placement du jeu
+  const side = bit => (map.cells || []).map((x, i) => x && x.l & bit ? i : -1).filter(i => i >= 0 && fightWalkable(map, i))
+  if (lab) {
+    const mine = [lab.playerCells[0], ...(lab.allies || []).map(a => a.cell)], theirs = group.members.map(m => m.cell)
+    // les cases du scénario d'abord (l'ordre sert aux alliés), puis les cases rouges libres où se replacer
+    fight.cells = [[...mine, ...side(8).filter(x => !mine.includes(x) && !theirs.includes(x))], theirs]
+  } else {
+    const red = side(8), blue = side(16)
+    fight.cells = [red.length ? red : placementCells(map, c.cellId, 8, used), blue.length ? blue : placementCells(map, group.cell, 8, used)]
+  }
 
   const player = await characterFighter(c, fight.cells[0][0])
   // alliés du labo : des personnages joués par l'utilisateur, chacun à son tour

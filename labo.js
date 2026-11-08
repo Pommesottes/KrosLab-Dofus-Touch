@@ -80,6 +80,9 @@ async function mapDetail(id) {
     background: `/assets/${v}/backgrounds/${id}.jpg`,
     // m : marchable en combat ; v : laisse passer la ligne de vue
     cells: map.cells.map(c => ({ m: (c.l & 5) === 1 ? 1 : 0, v: (c.l & 2) ? 1 : 0 })),
+    // cases de placement du jeu : rouges pour l'équipe du joueur, bleues pour les monstres (bits 8 et 16 de la case)
+    red: map.cells.map((c, i) => c.l & 8 ? i : -1).filter(i => i >= 0),
+    blue: map.cells.map((c, i) => c.l & 16 ? i : -1).filter(i => i >= 0),
   }
 }
 
