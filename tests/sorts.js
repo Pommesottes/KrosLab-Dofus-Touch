@@ -183,5 +183,16 @@ const t = (name, ok) => { console.log(ok ? 'OK ' : 'ÉCHEC', name); if (!ok) pro
     lvl(5755).effects.forEach(x => fight._applyEffect(f, r, e.cell, x, false, 5755))
     t('Flèche de Barrage repousse sa cible', rel(e.cell) !== '3,0') }
 
+  { // Dofus Tâcheté : sort 8959 au début du combat, +1 aux poussées faites et subies
+    const { f, r, e } = scene()
+    fight._castSub(f, r, r.cell, 8959, 1)
+    t('Tâcheté : poussées faites +1', r.carac.pushForce === 1)
+    t('Tâcheté : poussées subies +1', r.carac.moveResist === -1)
+    e.cell = at(1, 0); fight._pushTarget(f, r, e, 1, false)
+    t('Tâcheté : une poussée de 1 fait reculer de 2', rel(e.cell) === '3,0')
+    r.cell = at(0, 0); e.cell = at(1, 0); fight._pushTarget(f, e, r, 1, false)
+    t('Tâcheté : le porteur poussé de 1 recule de 2', rel(r.cell) === '-2,0')
+  }
+
   process.exit(process.exitCode || 0)
 })().catch(e => { console.error(e); process.exit(1) })

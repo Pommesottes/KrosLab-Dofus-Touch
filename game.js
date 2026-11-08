@@ -196,6 +196,15 @@ function currentLife(c, max) {
 function setLife(c, v) { c.life = Math.max(1, v); c.lifeAt = Date.now(); saveDb() }
 const startRegen = s => s.send('LifePointsRegenBeginMessage', { characterId: s.character.id, regenRate: REGEN_MS })
 
+function spellModsMsg(c) {
+  const sum = {}
+  for (const m of c.labSpellMods || []) {
+    const t = SPELL_MOD[m.e]; if (!t) continue
+    const k = m.spell + ':' + t[0]; sum[k] = (sum[k] || 0) + t[1] * (m.value || 1)
+  }
+  return Object.entries(sum).map(([k, v]) => { const [spellId, type] = k.split(':').map(Number)
+    return T('CharacterSpellModification', { modificationType: type, spellId, value: T('CharacterBaseCharacteristic', { base: 0, additionnal: 0, objectsAndMountBonus: v, alignGiftBonus: 0, contextModif: 0 }) }) })
+}
 async function statsMessage(c) {
   const bonus = (c.inventory && c.inventory.length) || c.labEquip ? await equipmentBonus(c) : {}
   const s = {}
@@ -222,6 +231,7 @@ async function statsMessage(c) {
   s.actionPoints = charStat(c.level >= 100 ? 7 : 6)
   s.movementPoints = charStat(3)
   s.summonableCreaturesBoost = charStat(1)
+  s.summonableMaximumBombs = charStat(3) // 3 bombes au plus (Roublard) ; à 0, le client grisait toutes les bombes
   for (const [k, v] of Object.entries(bonus)) if (s[k]) s[k] = { ...s[k], objectsAndMountBonus: v }
   const total = k => s[k].base + s[k].additionnal + s[k].objectsAndMountBonus
   const life = 50 + 5 * (c.level - 1) + total('vitality')
@@ -234,7 +244,7 @@ async function statsMessage(c) {
         characterPower: c.id, honor: 0, honorGradeFloor: 0, honorNextGradeFloor: 0, aggressable: 0 }),
       lifePoints: current, maxLifePoints: life, effectiveMaxLifePoints: life, lifeDebt: 0, accountSpellsPoints: 0,
       energyPoints: 10000, maxEnergyPoints: 10000,
-      actionPointsCurrent: total('actionPoints'), movementPointsCurrent: total('movementPoints'), spellModifications: [], ...s
+      actionPointsCurrent: total('actionPoints'), movementPointsCurrent: total('movementPoints'), spellModifications: spellModsMsg(c), ...s
     })
   }
 }
@@ -317,6 +327,24 @@ const HANDLERS = {
   GameFightTurnFinishMessage(s) { fight.finishTurn(s) },
   // retour au premier plan ou statut « absent » : rien à faire en local (le client les envoie souvent)
   PlayerFightActiveRequestMessage() {},
+  // grimoire : niveau des sorts (monter ou baisser), gardé par personnage
+  async SpellChangeRequestMessage(s, d) {
+    const c = s.character
+    if (!c) return
+    const known = Object.fromEntries((await breedSpells({ ...c, spellGrades: {} })).map(x => [x.spellId, x.spellLevel]))
+    const done = []
+    c.spellGrades = c.spellGrades || {}
+    for (const x of d.spells || []) {
+      const id = Number(x.spellId), lv = Number(x.spellLevel)
+      if (!known[id] || !(lv >= 1)) continue
+      c.spellGrades[id] = Math.min(lv, known[id])
+      done.push({ spellId: id, spellLevel: c.spellGrades[id], isDisabled: false })
+    }
+    c.spells = Object.fromEntries((await breedSpells(c)).map(x => [x.spellId, x.spellLevel]))
+    saveDb()
+    if (done.length) s.send('SpellChangeSuccessMessage', { spells: done.map(x => T('SpellItem', x)) })
+    else s.send('SpellChangeFailureMessage', {})
+  },
   PlayerStatusUpdateRequestMessage() {},
   GameActionFightCastRequestMessage(s, d) { return fight.cast(s, d.spellId, d.cellId) },
   GameActionFightCastOnTargetRequestMessage(s, d) { return fight.castOnTarget(s, d.spellId, d.targetId) },
@@ -636,6 +664,10 @@ const labEntries = items => Object.entries(items || {}).map(([pos, x]) => typeof
   ? { pos: Number(pos), gid: Number(x.gid), fx: x.fx, dmg: x.dmg, zone: x.zone } : { pos: Number(pos), gid: Number(x) })
 exports.labEntries = labEntries
 
+// panoplie d'un objet : les données de Touch donnent itemSetIds (tableau), pas itemSetId
+const setOf = it => (it && (it.itemSetId > 0 ? it.itemSetId : Array.isArray(it.itemSetIds) && it.itemSetIds[0])) || 0
+exports.setOf = setOf
+
 // Bonus d'une liste d'objets (lignes retouchées ou jets max) + bonus de panoplie selon le nombre d'objets portés
 async function labEquipBonus(entries) {
   const [items, effects] = await Promise.all([exports.getClass('Items'), exports.getClass('Effects')])
@@ -654,7 +686,7 @@ async function labEquipBonus(entries) {
     if (!it) continue
     if (x.fx) for (const l of x.fx) { if (l && l.k && l.v) out.push({ key: l.k, value: Number(l.v) }) }
     else for (const l of await itemLines(gid)) out.push({ key: l.key, value: l.value })
-    if (it.itemSetId > 0) count[it.itemSetId] = (count[it.itemSetId] || 0) + 1
+    if (setOf(it)) count[setOf(it)] = (count[setOf(it)] || 0) + 1
   }
   for (const [id, n] of Object.entries(count)) {
     const st = sets[id]
@@ -663,6 +695,89 @@ async function labEquipBonus(entries) {
   return out
 }
 exports.labEquipBonus = labEquipBonus
+
+// ------------------------------------------------------------------ contraintes d'équipement (labo)
+// Un objet n'est porté que si : son niveau ≤ celui du personnage ; il n'est pas en double (anneau de panoplie, Dofus, trophée) ;
+// ses conditions sont remplies (critères des données : CS>20 = Force > 20…). Retirer un objet peut en invalider un autre :
+// on recommence jusqu'à ce que plus rien ne change. Les objets refusés ne comptent pas, avec la raison pour l'aperçu.
+const CRIT_STAT = { CS: ['strength', 'Force'], CA: ['agility', 'Agilité'], CI: ['intelligence', 'Intelligence'], CC: ['chance', 'Chance'],
+  CV: ['vitality', 'Vitalité'], CW: ['wisdom', 'Sagesse'], CP: ['actionPoints', 'PA'], CM: ['movementPoints', 'PM'] }
+function critCheck(expr, ctx) {
+  // « A&B|C » avec parenthèses ; chaque terme : code (2 lettres), opérateur (< > = !), valeur. Termes inconnus : vrais.
+  const fails = []
+  const term = t => {
+    const m = /^([A-Za-z]{2})([<>=!~])(.+)$/.exec(t.trim())
+    if (!m) return true
+    const [, code, op, raw] = m, v = Number(String(raw).split(',')[0])
+    let cur, label
+    if (CRIT_STAT[code.toUpperCase()]) {
+      const [key, name] = CRIT_STAT[code.toUpperCase()]
+      cur = code === code.toUpperCase() ? ctx.total(key) : ctx.base(key); label = name + (code === code.toUpperCase() ? '' : ' (base)')
+    } else if (code === 'PL') { cur = ctx.level; label = 'Niveau' }
+    else if (code === 'PG') { cur = ctx.breed; label = 'Classe' }
+    else return true
+    const ok = op === '>' ? cur > v : op === '<' ? cur < v : op === '=' ? cur === v : op === '!' ? cur !== v : true
+    if (!ok) fails.push(op === '>' ? `${label} ≥ ${v + 1} (${cur})` : op === '<' ? `${label} ≤ ${v - 1} (${cur})` : code === 'PG' ? 'réservé à une autre classe' : `${label} ${op} ${v}`)
+    return ok
+  }
+  const evalExpr = s => {
+    // parenthèses d'abord
+    let e = s
+    while (/\(([^()]*)\)/.test(e)) e = e.replace(/\(([^()]*)\)/, (_, inner) => evalExpr(inner) ? 'ZZ=1' : 'ZZ=0')
+    return e.split('|').some(or => or.split('&').every(t => t.trim() === 'ZZ=1' || (t.trim() !== 'ZZ=0' && term(t))))
+  }
+  const ok = !expr || expr === 'null' ? true : evalExpr(String(expr))
+  return { ok, why: fails.join(', ') }
+}
+async function labValidate(c, entries) {
+  const items = await exports.getClass('Items')
+  let keep = (entries || []).filter(x => items[x.gid])
+  const problems = []
+  const drop = (x, why) => { problems.push({ pos: x.pos, gid: x.gid, name: items[x.gid].nameId, why }); keep = keep.filter(y => y !== x) }
+  // niveau et doublons
+  const seen = new Set()
+  for (const x of [...keep].sort((a, b) => a.pos - b.pos)) {
+    const it = items[x.gid]
+    if (it.level > c.level) { drop(x, `niveau ${it.level} requis`); continue }
+    const ring = x.pos === 2 || x.pos === 4, dofus = x.pos >= 9 && x.pos <= 14
+    if ((ring && setOf(it)) || dofus) {
+      if (seen.has(x.gid)) { drop(x, ring ? 'anneau de panoplie déjà porté' : 'déjà porté'); continue }
+      seen.add(x.gid)
+    }
+  }
+  // conditions, jusqu'à stabilité
+  for (let turn = 0; turn < 6; turn++) {
+    const probe = { ...c, labEquip: keep, labProblems: undefined }
+    const stats = (await statsMessage(probe)).stats
+    const val = (k, base) => { const s = stats[k]; if (!s) return 0; return base ? (s.base || 0) + (s.additionnal || 0) : (s.base || 0) + (s.additionnal || 0) + (s.objectsAndMountBonus || 0) + (s.alignGiftBonus || 0) + (s.contextModif || 0) }
+    const ctx = { total: k => val(k, false), base: k => val(k, true), level: c.level, breed: c.breed }
+    const bad = keep.map(x => [x, critCheck(items[x.gid].criteria, ctx)]).filter(([, r]) => !r.ok)
+    if (!bad.length) break
+    for (const [x, r] of bad) drop(x, 'condition : ' + (r.why || items[x.gid].criteria))
+  }
+  return { entries: keep, problems }
+}
+exports.labValidate = labValidate
+
+// Effets d'objet qui modifient un sort (emblèmes de maîtrise, panoplies de classe, armes légendaires) : effet → type de
+// modification du client (CharacterSpellModification), signe. 2822 : sort lancé au début du combat.
+const SPELL_MOD = { 281: [13, 1], 294: [13, -1], 282: [1, 1], 283: [2, 1], 293: [3, 1], 284: [4, 1], 285: [5, 1], 286: [6, 1], 292: [7, 1],
+  287: [8, 1], 288: [9, 1], 289: [10, 1], 290: [11, 1], 291: [12, 1] }
+exports.SPELL_MOD = SPELL_MOD
+async function labSpellMods(entries) {
+  const items = await exports.getClass('Items'), sets = await exports.getClass('ItemSets').catch(() => ({}))
+  const out = [], count = {}
+  const take = e => { if (e && (SPELL_MOD[e.effectId] || e.effectId === 2822) && e.diceNum) out.push({ e: e.effectId, spell: e.diceNum, value: e.value || 0, grade: e.diceSide || 1 }) }
+  for (const x of entries || []) {
+    const it = items[x.gid]
+    if (!it) continue
+    for (const e of it.possibleEffects || []) take(e)
+    if (setOf(it)) count[setOf(it)] = (count[setOf(it)] || 0) + 1
+  }
+  for (const [id, n] of Object.entries(count)) for (const e of ((sets[id] && sets[id].effects) || [])[n - 1] || []) take(e)
+  return out
+}
+exports.labSpellMods = labSpellMods
 exports.statsMessage = (...a) => statsMessage(...a)
 
 async function addItem(s, gid, qty, silent = false) {
@@ -743,7 +858,7 @@ async function sendSpells(s) {
   s.send('SpellListMessage', { spellPrevisualization: true, spells: spells.map(x => T('SpellItem', x)) })
   // entityType 0 + entityId : barre de TON personnage, même si le client contrôle un allié à ce moment-là
   s.send('ShortcutBarContentMessage', { barType: 1, entityType: 0, entityId: c.id,
-    shortcuts: spells.slice(0, 20).map((x, i) => T('ShortcutSpell', { slot: i, spellId: x.spellId })) })
+    shortcuts: spells.slice(0, 30).map((x, i) => T('ShortcutSpell', { slot: i, spellId: x.spellId })) })
 }
 
 // ------------------------------------------------------------------ commandes de chat (« .aide »)
@@ -817,19 +932,27 @@ async function command(s, text) {
 }
 
 // Sorts de la classe, au rang le plus haut permis par le niveau
+// Sorts communs à toutes les classes (type 21 « Communs ») : Flamiche, Boomerang perfide, Marteau de Moon, Cawotte,
+// Libération, Foudroiement, Maîtrise d'Arme. Capture d'âmes et Apprivoisement de monture ne servent pas en combat.
+const COMMON_SPELLS = [350, 364, 366, 367, 368, 369, 4678]
+exports.COMMON_SPELLS = COMMON_SPELLS
 async function breedSpells(c) {
   const breed = (await exports.getClass('Breeds'))[c.breed]
   const spells = await exports.getClass('Spells'), levels = await exports.getClass('SpellLevels')
   const out = []
-  for (const [i, id] of (breed ? breed.breedSpellsId : []).entries()) {
+  for (const [i, id] of [...(breed ? breed.breedSpellsId : []), ...COMMON_SPELLS].entries()) {
     const sp = spells[id]
     if (!sp) continue
     let grade = 0
     sp.spellLevels.forEach((lv, k) => { const l = levels[lv]; if (l && l.minPlayerLevel <= c.level) grade = k + 1 })
+    // niveau choisi dans le grimoire (« − » pour baisser un sort), jamais au-dessus de ce que le niveau permet
+    const want = c.spellGrades && c.spellGrades[id]
+    if (want) grade = Math.max(1, Math.min(grade, want))
     if (grade) out.push({ spellId: id, spellLevel: grade, position: i, isDisabled: false })
   }
   return out
 }
+exports.breedSpells = breedSpells
 
 function sendCharacterList(s) {
   s.send('CharactersListMessage', { hasStartupActions: false, characters: db.characters.map(baseInfos) })
@@ -864,7 +987,7 @@ async function selectCharacter(s, d) {
   s.send('InventoryContentMessage', { objects: inv(c).map(objectItem), kamas: c.kamas })
   await sendWeight(s)
   s.send('ShortcutBarContentMessage', { barType: 0, shortcuts: [] })
-  s.send('ShortcutBarContentMessage', { barType: 1, shortcuts: (await breedSpells(c)).slice(0, 20)
+  s.send('ShortcutBarContentMessage', { barType: 1, shortcuts: (await breedSpells(c)).slice(0, 30)
     .map((x, i) => T('ShortcutSpell', { slot: i, spellId: x.spellId })) })
   const spells = await breedSpells(c)
   c.spells = Object.fromEntries(spells.map(x => [x.spellId, x.spellLevel]))
@@ -924,6 +1047,8 @@ exports.makeAlly = async function (def, i) {
   const c = { id: 900000000 + i, name: String(def.name || `${b.shortNameId || 'Allié'} ${i + 1}`).slice(0, 30), breed: b.id, sex,
     level: Math.max(1, Math.min(200, Number(def.level) || 1)), kamas: 0, look, base: def.base || {}, scroll: def.scroll || {}, inventory: [], life: null,
     labEquip: labEntries(def.items) }
+  const v = await labValidate(c, c.labEquip); c.labEquip = v.entries; c.labProblems = v.problems
+  c.labSpellMods = await labSpellMods(c.labEquip)
   c.look = await labLook(c.look, c.labEquip)
   c.labWeapon = await labWeapon(c.labEquip)
   c.spells = Object.fromEntries((await breedSpells(c)).map(x => [x.spellId, x.spellLevel]))
@@ -943,7 +1068,8 @@ async function applySelf(s, self) {
   }
   c.base = self.base || {}
   c.scroll = self.scroll || {}
-  c.labEquip = labEntries(self.items)
+  const v = await labValidate(c, labEntries(self.items)); c.labEquip = v.entries; c.labProblems = v.problems
+  c.labSpellMods = await labSpellMods(c.labEquip)
   c.labWeapon = await labWeapon(c.labEquip)
   c.lookNaked = c.lookNaked || JSON.parse(JSON.stringify(c.look))
   c.look = await labLook(c.lookNaked, c.labEquip)
@@ -960,7 +1086,7 @@ async function sendLabItems(s) {
   c.labUids = []
   for (const x of c.labEquip || []) {
     const it = items[x.gid]
-    if (!it) continue
+    if (!it || x.pos === 30) continue // arme légendaire : pas d'emplacement dans ce client
     const uid = 800000 + x.pos
     const effects = []
     for (const d of (x.dmg || await weaponLines(x.gid) || [])) effects.push(T('ObjectEffectDice', { actionId: d.e, diceNum: d.min, diceSide: d.max, diceConst: 0 }))
@@ -976,8 +1102,8 @@ exports.labPreview = async function (s, def, isSelf) {
   if (isSelf && s && s.character) c = { ...s.character, level: Number(def.level) || s.character.level, life: null }
   else c = await exports.makeAlly(def, 0)
   c.base = def.base || {}; c.scroll = def.scroll || {}
-  c.labEquip = labEntries(def.items)
-  return { stats: (await statsMessage(c)).stats, breed: c.breed, level: c.level }
+  const v = await labValidate(c, labEntries(def.items)); c.labEquip = v.entries
+  return { stats: (await statsMessage(c)).stats, breed: c.breed, level: c.level, problems: v.problems }
 }
 
 // Recharge un état sauvegardé : on recharge proprement la carte, puis le combat reprend à l'instant choisi

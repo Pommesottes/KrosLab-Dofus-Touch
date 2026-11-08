@@ -171,7 +171,7 @@ async function characterFighter(c, cell) {
       tackleBlock: total('tackleBlock'), tackleEvade: total('tackleEvade'), apAttack: total('PAAttack'), mpAttack: total('PMAttack'),
       pushDamage: total('pushDamageBonus'), pushResist: total('pushDamageReduction') },
     dodgeAp: total('dodgePALostProbability'), dodgeMp: total('dodgePMLostProbability'),
-    spells: c.spells || {}, weapon: c.labWeapon || null }
+    spells: c.spells || {}, weapon: c.labWeapon || null, itemMods: c.labSpellMods || [] }
 }
 
 // ------------------------------------------------------------------ helpers
@@ -244,6 +244,14 @@ function startFighting(fight) {
   s.send('GameFightSynchronizeMessage', { fighters: fight.fighters.map(fighterInfos) })
   chStart(fight, fight.labChallenges, fight.labAchievements)
   bossStart(fight)
+  for (const f of fight.fighters.filter(f => f.isPlayer && (f.itemMods || []).length)) {
+    for (const m of f.itemMods.filter(m => m.e === 283 || m.e === 293))
+      f.buffs.push({ uid: nextBuffUid++, sourceId: f.id, targetId: f.id, turns: 999, kind: 'spellBoost', spell: m.spell, value: m.value || 0, spellId: 0, effectId: m.e })
+    for (const m of f.itemMods.filter(m => m.e === 2822)) {
+      journal(fight, `  ${nameOf(f)} : sort de l'équipement lancé au début du combat`)
+      try { castSub(fight, f, f.cell, m.spell, m.grade || 1) } catch (e) { G.log(`sort de début de combat ${m.spell} : ${e.message}`) }
+    }
+  }
   nextTurn(fight)
 }
 
@@ -826,11 +834,26 @@ function modifyDurations(fight, caster, t, n) {
   fight.session.send('GameActionFightModifyEffectsDurationMessage', { actionId: 1075, sourceId: caster.id, targetId: t.id, delta: n })
   journal(fight, `  ${nameOf(t)} : durée de ses effets ${n > 0 ? '+' : '−'}${Math.abs(n)} tour${Math.abs(n) > 1 ? 's' : ''}`)
 }
-// Sort modifié par un effet (PO, coût en PA, ligne de vue)
+// Sort modifié par un effet (PO, coût en PA, ligne de vue) ou par l'équipement (emblèmes, panoplies de classe)
 function effLevel(caster, level, spellId) {
   const mods = (caster.buffs || []).filter(b => b.kind === 'spellMod' && b.spell === spellId)
-  if (!mods.length) return level
+  const items = (caster.itemMods || []).filter(m => m.spell === spellId && m.e !== 2822)
+  if (!mods.length && !items.length) return level
   const l = { ...level }
+  for (const m of items) {
+    const v = m.value || 1
+    if (m.e === 281) l.range += v
+    else if (m.e === 294) l.range = Math.max(l.minRange || 0, l.range - v)
+    else if (m.e === 282) l.rangeCanBeBoosted = true
+    else if (m.e === 285) l.apCost = Math.max(0, l.apCost - v)
+    else if (m.e === 286) l.minCastInterval = Math.max(0, (l.minCastInterval || 0) - v)
+    else if (m.e === 292) l.minCastInterval = v
+    else if (m.e === 287) l.criticalHitProbability = (l.criticalHitProbability || 0) + v
+    else if (m.e === 288) l.castInLine = false
+    else if (m.e === 289) l.castTestLos = false
+    else if (m.e === 290) { if (l.maxCastPerTurn) l.maxCastPerTurn += v }
+    else if (m.e === 291) { if (l.maxCastPerTarget) l.maxCastPerTarget += v }
+  }
   for (const m of mods) {
     if (m.mod === 'range') l.range += m.value
     if (m.mod === 'ap') l.apCost += m.value
@@ -928,7 +951,8 @@ function pushUpTo(fight, caster, cell) {
 }
 
 function pushTarget(fight, source, target, cells, towardSource, o = {}) {
-  if (!o.force) cells -= target.carac.moveResist || 0
+  // déplacements : bonus de celui qui pousse (2909/2911, Dofus Tâcheté…) moins la résistance de la cible (2913/2915)
+  if (!o.force) cells += ((source && source.carac && source.carac.pushForce) || 0) - (target.carac.moveResist || 0)
   if (cells <= 0) return
   if (!o.force && UNMOVABLE.some(st => hasState(target, st))) return
   const S = P(source.cell), T = P(target.cell)
@@ -972,7 +996,7 @@ function pushTarget(fight, source, target, cells, towardSource, o = {}) {
 const spellName = id => (DATA && DATA.spells[id] && DATA.spells[id].nameId) || 'sort'
 const PUSH_EFFECTS = new Set([5, 6, 1021, 1022, 1103])
 // effets qui s'appliquent tout de suite même si les données leur donnent une durée
-const DIRECT_EFFECTS = new Set([...PUSH_EFFECTS, 4, 8, 78, 120, 141, 406, 1009, 1094, 1123, 1125, 1200, 2027, 2913])
+const DIRECT_EFFECTS = new Set([...PUSH_EFFECTS, 4, 8, 78, 120, 141, 406, 1009, 1094, 1123, 1125, 1200, 2027, 2909, 2911, 2913, 2915])
 // pur affichage ou sans effet
 const COSMETIC_EFFECTS = new Set([149, 335, 666, 2905])
 // traités après la boucle des cibles, qui n'a donc rien à signaler
@@ -1108,6 +1132,9 @@ function applyEffect(fight, caster, cell, e, crit, spellId) {
     else if (id === 78) { const v = roll(e); t.mp += v; fight.session.send('GameActionFightPointsVariationMessage', { actionId: 78, sourceId: caster.id, targetId: t.id, delta: v }) } // PM pour le tour
     else if (id === 784 && t.startCell != null) teleport(fight, caster, t, t.startCell, 'revient à sa position de départ')
     else if (id === 2913) t.carac.moveResist = (t.carac.moveResist || 0) + (e.value || 1) // déplacements subis réduits
+    else if (id === 2915) t.carac.moveResist = (t.carac.moveResist || 0) - (e.value || 1) // déplacements subis augmentés
+    else if (id === 2909) t.carac.pushForce = (t.carac.pushForce || 0) + (e.value || 1) // déplacements occasionnés augmentés
+    else if (id === 2911) t.carac.pushForce = (t.carac.pushForce || 0) - (e.value || 1) // déplacements occasionnés réduits
     else if (id === 1033) addBuff(fight, caster, t, { ...e, duration: e.duration || 2 }, spellId) // % de vitalité
     else if (id === 291) { t.perTargetBonus = t.perTargetBonus || {}; t.perTargetBonus[e.diceNum] = (t.perTargetBonus[e.diceNum] || 0) + (e.value || 1) } // Félintion
     else if (id === 1123 || id === 1125) { // éclaboussure : x % des derniers dégâts infligés
@@ -1193,7 +1220,8 @@ async function castSpell(fight, caster, spellId, cell) {
   caster.lastCast = caster.lastCast || {}
   caster.lastCast[spellId] = fight.round
 
-  const crit = Math.random() * 100 < (level.criticalHitProbability ? level.criticalHitProbability + caster.carac.crit : 0)
+  const critPct = effLevel(caster, level, spellId).criticalHitProbability
+  const crit = Math.random() * 100 < (critPct ? critPct + caster.carac.crit : 0)
   const effects = crit && level.criticalEffect && level.criticalEffect.length ? level.criticalEffect : level.effects
   const target = fight.fighters.find(f => f.alive && f.cell === cell)
   if (target) { caster.castsOn = caster.castsOn || {}; const k = spellId + ':' + target.id; caster.castsOn[k] = (caster.castsOn[k] || 0) + 1 }
@@ -2694,6 +2722,16 @@ const isTeam = f => f && f.team === TEAM_CHALLENGER && !f.summoner // personnage
 const isFoe = f => f && f.team === TEAM_DEFENDER
 const foesAlive = fight => fight.fighters.filter(x => isFoe(x) && x.alive && !x.summoner)
 
+// Le client affiche nom, description et icône d'un défi d'après des champs ajoutés par le proxy d'Ankama (_name, _gfxId…) :
+// sans eux, l'icône était « undefined.png » (carrés orange). On les tire de Challenge.json.
+function sendChallenge(s, c, withResult) {
+  G.getClass('Challenge').catch(() => ({})).then(all => {
+    const d = all[c.id] || {}
+    s.send('ChallengeInfoMessage', { challengeId: c.id, targetId: c.target || 0, xpBonus: 0, dropBonus: 0,
+      _name: d.nameId || c.name || CHALLENGES[c.id] || '', _description: d.descriptionId || '', _gfxId: d.gfxId || c.id, _categoryId: d.categoryId || 1, _points: d.points || 0 })
+    if (withResult && c.ok !== null) s.send('ChallengeResultMessage', { challengeId: c.id, success: c.ok })
+  })
+}
 function chStart(fight, ids, achs) {
   fight.ch = (ids || []).filter(id => CHALLENGES[id]).map(id => ({ id, ok: null }))
   for (const a of achs || []) if (a && a.rule) fight.ch.push({ id: a.id, ok: null, ach: true, name: a.name, rule: a.rule, track: a.rule.track != null ? a.rule.track : null })
@@ -2701,7 +2739,7 @@ function chStart(fight, ids, achs) {
   const foes = foesAlive(fight)
   for (const c of fight.ch) {
     if (c.id === 3 || c.id === 4) c.target = foes[Math.floor(Math.random() * foes.length)]?.id || 0
-    fight.session.send('ChallengeInfoMessage', { challengeId: c.id, targetId: c.target || 0, xpBonus: 0, dropBonus: 0 })
+    sendChallenge(fight.session, c)
     journal(fight, c.ach ? `★ Succès : ${chName(c)} (${c.rule.text})` : `⚑ Défi : ${CHALLENGES[c.id]}${c.target ? ' (cible : ' + nameOf(byId(fight, c.target)) + ')' : ''}`)
   }
   fight.chs = { usedFight: {}, usedTurn: {}, element: null, attacked: null, attackedBy: {}, blitz: {}, killers: {} }
@@ -2887,8 +2925,7 @@ exports.restore = async function (s, snap) {
   s.send('GameFightSynchronizeMessage', { fighters: fight.fighters.map(fighterInfos) })
   // caractéristiques du personnage à l'instant sauvegardé (PV, PA/PM restants)
   for (const c of fight.ch || []) {
-    s.send('ChallengeInfoMessage', { challengeId: c.id, targetId: c.target || 0, xpBonus: 0, dropBonus: 0 })
-    if (c.ok !== null) s.send('ChallengeResultMessage', { challengeId: c.id, success: c.ok })
+    sendChallenge(s, c, true)
   }
   for (const f of fight.fighters.filter(f => f.alive && (f.buffs || []).some(b => b.kind === 'invisible')))
     s.send('GameActionFightInvisibilityMessage', { actionId: 150, sourceId: f.id, targetId: f.id, state: 1 })

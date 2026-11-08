@@ -109,12 +109,13 @@
           <tbody id="caracRows"></tbody>
         </table>
         <div class="row-btns">
-          <button id="scrollAll" class="ghost">Tout parchotter (101)</button>
+          <button id="scrollAll" class="ghost">Tout parchotter (150)</button>
           <button id="resetCaracs" class="ghost">Remettre à zéro</button>
         </div>
 
         <h2>Équipement</h2>
         <div id="slots" class="slots"></div>
+        <ul id="equipProblems" class="problems" hidden></ul>
         <div id="itemEditor" class="picker" hidden>
           <div class="picker-head"><strong id="ieTitle"></strong><button id="ieClose" class="ghost" aria-label="Fermer">×</button></div>
           <p class="note" id="ieSub"></p>
@@ -122,6 +123,7 @@
             <select id="ieZone"><option value="P">Une case</option><option value="L1">Ligne de 2</option><option value="L2">Ligne de 3</option>
             <option value="T1">T (3 cases perpendiculaires)</option><option value="X1">Croix</option><option value="C1">Cercle de 1</option></select></label>
           <table class="lines"><tbody id="ieLines"></tbody></table>
+          <div class="ie-exo"><span>Exo :</span><button class="ghost" data-exo="actionPoints">+1 PA</button><button class="ghost" data-exo="movementPoints">+1 PM</button><button class="ghost" data-exo="range">+1 PO</button><button class="ghost" data-exo="summonableCreaturesBoost">+1 Invocation</button></div>
           <div class="ie-add"><select id="ieKey" aria-label="Ligne à ajouter"></select><button id="ieAdd" class="ghost">Ajouter une ligne</button></div>
           <div class="row-btns">
             <button id="ieMax" class="ghost">Jets max</button>
@@ -199,6 +201,7 @@
       <div id="board" class="board">
         <img id="bg" alt="">
         <canvas id="grid"></canvas>
+        <button id="tacticBtn" class="ghost tactic" aria-pressed="false" title="Mode tactique : sol, obstacles et murs sans le décor">Mode tactique</button>
         <div id="empty" class="board-empty">
           <strong>Choisis une carte pour commencer</strong>
           <span>Cherche des coordonnées ou une zone dans l'onglet Carte.</span>

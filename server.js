@@ -126,6 +126,8 @@ async function patchedScript() {
     [/e\.targetId,e\.cellId,(\w)\.rollback\]/g, 'e.targetId,e.cellId,$1&&$1.rollback]'],
     // état permanent dans le journal : pas de « (Infini) »
     [/var S=u\[2\]\?"<\/b> \("\+u\[2\]\+"\)<b>":""/g, 'var S=u[2]&&!/^infini/i.test(u[2])?"</b> ("+u[2]+")<b>":""'],
+    // grimoire : baisser le niveau d'un sort ne demande plus le pack élite
+    [/var (\w)=window\.gui\.playerData\.isSubscriberAtMinLevel\((\w)\.ELITE\);return!\1&&t\.levelWanted<=t\.spell\.level\?void (\w)\.open\("BonusPackElitePopup"\):\(/g, 'return('],
     // barre de menu : seulement ce qui sert au labo (caractéristiques, sorts, inventaire, bestiaire)
     [/(\w)=\["Carac","Spell","Bag","Book","Map","Help","BidHouse"[^\]]*"Labyrinth"\]/g, '$1=["Carac","Spell","Bag","Bestiary"]'],
   ]

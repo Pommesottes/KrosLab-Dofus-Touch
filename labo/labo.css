@@ -258,6 +258,15 @@ button { cursor: pointer; }
 .fpanel { display: flex; flex-direction: column; min-height: 0; flex: 1; }
 .fpanel[hidden] { display: none !important; }
 .note.pad { padding: 8px 16px 0; margin: 0; }
+.board .tactic { position: absolute; top: 10px; right: 10px; z-index: 3; padding: 4px 10px; font-size: 13px; background: var(--panel); }
+.board .tactic[aria-pressed="true"] { background: var(--accent); color: var(--ink); border-color: var(--accent); }
+.board.tactical #bg { visibility: hidden; }
+.board.tactical { background: #20231b; }
+.ie-exo { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 6px 0; font-size: 13px; color: var(--muted); }
+.ie-exo button { padding: 2px 8px; font-size: 13px; }
+.slots .sl.bad { border-color: var(--red) !important; box-shadow: inset 0 0 0 1px var(--red); }
+.slots .sl.bad img { opacity: .45; }
+.problems { list-style: none; margin: 6px 0 0; padding: 6px 10px; border: 1px solid var(--red); border-radius: var(--radius); color: var(--text); font-size: 13px; display: grid; gap: 3px; }
 .keys { list-style: none; margin: 8px 0; padding: 0 12px; overflow: auto; flex: 1; display: grid; gap: 3px; }
 .keys li { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 8px; font-size: 13px; }
 .keys li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

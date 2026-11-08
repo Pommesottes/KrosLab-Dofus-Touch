@@ -42,7 +42,7 @@ async function mapLabel(id) {
 }
 
 // Recherche : « 5,-18 » (coordonnées), un identifiant de carte, ou un nom de zone
-async function searchMaps(q) {
+async function searchMaps(q, offset) {
   const pos = await X.getClass('MapPositions')
   const subs = await X.getClass('SubAreas')
   q = String(q || '').trim()
@@ -56,12 +56,16 @@ async function searchMaps(q) {
     const hit = new Set(Object.values(subs).filter(s => norm(s.nameId).includes(n)).map(s => s.id))
     ids = Object.values(pos).filter(p => hit.has(p.subAreaId)).sort(best).map(p => p.id)
   } else {
-    // suggestions : quelques terrains d'entraînement connus autour d'Astrub
-    ids = [148376581, 149946372, 149946883, 149947909, 148374531, 88082704, 68552706]
+    // sans recherche : quelques terrains d'entraînement connus autour d'Astrub, puis toutes les cartes par zone
+    const first = [148376581, 149946372, 149946883, 149947909, 148374531, 88082704, 68552706]
+    const zone = p => (subs[p.subAreaId] || {}).nameId || ''
+    const rest = Object.values(pos).filter(p => !first.includes(p.id) && zone(p)).sort((a, b) => zone(a).localeCompare(zone(b)) || a.posX - b.posX || a.posY - b.posY || best(a, b))
+    ids = [...first, ...rest.map(p => p.id)]
   }
   const out = []
   const v = await X.assetsVersion()
-  for (const id of ids.slice(0, 60)) { const l = await mapLabel(id); if (l) out.push({ ...l, background: `/assets/${v}/backgrounds/${id}.jpg` }) }
+  const off = Math.max(0, Number(offset) || 0)
+  for (const id of ids.slice(off, off + 60)) { const l = await mapLabel(id); if (l) out.push({ ...l, background: `/assets/${v}/backgrounds/${id}.jpg` }) }
   return out
 }
 
@@ -183,7 +187,7 @@ const CARACS = ['vitality', 'wisdom', 'strength', 'intelligence', 'chance', 'agi
 function build(m) {
   const num = (v, max) => Math.max(0, Math.min(max, Math.floor(Number(v) || 0)))
   const out = { base: {}, scroll: {}, items: {} }
-  for (const k of CARACS) { if (num((m.base || {})[k], 5000)) out.base[k] = num(m.base[k], 5000); if (num((m.scroll || {})[k], 101)) out.scroll[k] = num(m.scroll[k], 101) }
+  for (const k of CARACS) { if (num((m.base || {})[k], 5000)) out.base[k] = num(m.base[k], 5000); if (num((m.scroll || {})[k], 150)) out.scroll[k] = num(m.scroll[k], 150) }
   for (const [pos, x] of Object.entries(m.items || {})) {
     if (!SLOTS.some(s => s.pos === Number(pos))) continue
     const gid = Number(typeof x === 'object' && x ? x.gid : x)
@@ -211,7 +215,10 @@ const SLOTS = [
   { pos: 4, key: 'ring', name: 'Anneau', st: [3] }, { pos: 3, key: 'belt', name: 'Ceinture', st: [4] },
   { pos: 5, key: 'boots', name: 'Bottes', st: [5] }, { pos: 1, key: 'weapon', name: 'Arme', st: [2] },
   { pos: 15, key: 'shield', name: 'Bouclier', st: [7] }, { pos: 8, key: 'pet', name: 'Familier', st: [12] },
-  ...[9, 10, 11, 12, 13, 14].map((pos, i) => ({ pos, key: 'dofus', name: `Dofus ${i + 1}`, st: [13] })),
+  // emblèmes de maîtrise (sur-type 51) : dans les emplacements de Dofus, comme dans le jeu
+  ...[9, 10, 11, 12, 13, 14].map((pos, i) => ({ pos, key: 'dofus', name: `Dofus ${i + 1}`, st: [13, 51] })),
+  // arme légendaire (sur-type 23) : emplacement propre au labo (30), pas affiché par ce client
+  { pos: 30, key: 'legendary', name: 'Arme légendaire', st: [23] },
 ]
 const NO_TOOLS = new Set([8, 20, 21, 99]) // pelle, outil, pioche, filet : pas des armes de combat
 const STAT_NAMES = { vitality: 'Vitalité', wisdom: 'Sagesse', strength: 'Force', intelligence: 'Intelligence', chance: 'Chance', agility: 'Agilité',
@@ -228,12 +235,12 @@ const DMG_NAMES = { 91: 'vol Eau', 92: 'vol Terre', 93: 'vol Air', 94: 'vol Feu'
 async function itemInfo(it, types, sets, v) {
   const bonus = await X.getGame().labEquipBonus([it.id])
   return { id: it.id, name: it.nameId, level: it.level, type: (types[it.typeId] || {}).nameId || '',
-    set: it.itemSetId > 0 && sets[it.itemSetId] ? sets[it.itemSetId].nameId : '',
+    set: sets[X.getGame().setOf(it)] ? sets[X.getGame().setOf(it)].nameId : '',
     image: `/assets/${v}/gfx/items/${it.iconId}.png`,
     bonus: [...((await X.getGame().weaponLines(it.id)) || []).map(d => `${d.min}${d.max > d.min ? ' à ' + d.max : ''} ${DMG_NAMES[d.e] || ''}`),
       ...bonus.map(b => `${b.value > 0 ? '+' : ''}${b.value} ${STAT_NAMES[b.key] || b.key}`)] }
 }
-async function searchItems(q, pos, ids) {
+async function searchItems(q, pos, ids, offset) {
   const [items, types] = await Promise.all([X.getClass('Items'), X.getClass('ItemTypes')])
   const sets = await X.getClass('ItemSets').catch(() => ({}))
   const v = await X.assetsVersion()
@@ -246,7 +253,9 @@ async function searchItems(q, pos, ids) {
     return t && slot.st.includes(t.superTypeId) && !NO_TOOLS.has(it.typeId) && it.nameId && (!n || norm(it.nameId).includes(n))
   })
   list.sort((a, b) => (n ? (norm(b.nameId).startsWith(n) - norm(a.nameId).startsWith(n)) : 0) || b.level - a.level)
-  return Promise.all(list.slice(0, 40).map(it => itemInfo(it, types, sets, v)))
+  // par pages de 40 : la page suivante est demandée quand on fait défiler la liste jusqu'en bas
+  const off = Math.max(0, Number(offset) || 0)
+  return Promise.all(list.slice(off, off + 40).map(it => itemInfo(it, types, sets, v)))
 }
 
 // Détail d'un objet pour l'éditeur : lignes de stats (jet min/max) et dégâts d'arme
@@ -281,7 +290,7 @@ async function preview(body) {
   if (self && !s) return fail("Le jeu n'est pas ouvert.", 409)
   const def = { ...build(body), breed: Number(body.breed) || 1, sex: !!body.sex }
   if (!def.level) def.level = self ? s.character.level : Number(body.level) || 1
-  const { stats, breed: breedId, level } = await X.getGame().labPreview(s, def, self)
+  const { stats, breed: breedId, level, problems } = await X.getGame().labPreview(s, def, self)
   const breed = (await X.getClass('Breeds'))[breedId]
   const t = k => stats[k] ? stats[k].base + stats[k].additionnal + stats[k].objectsAndMountBonus : 0
   const caracs = {}
@@ -291,7 +300,7 @@ async function preview(body) {
     used += pointsCost(breed, k, stats[k].base)
   }
   const el = ['neutral', 'earth', 'fire', 'water', 'air']
-  return { level, points: { used, total: 5 * (level - 1) }, caracs,
+  return { level, points: { used, total: 5 * (level - 1) }, caracs, problems: problems || [],
     life: stats.maxLifePoints, ap: t('actionPoints'), mp: t('movementPoints'), range: t('range'), summons: t('summonableCreaturesBoost'),
     initiative: t('initiative') + t('strength') + t('intelligence') + t('chance') + t('agility'), prospecting: t('prospecting'),
     power: t('damagesBonusPercent'), damages: t('allDamagesBonus'), heal: t('healBonus'), crit: t('criticalHit'),
@@ -349,7 +358,7 @@ async function states(method, id, action, body) {
 exports.api = async function (method, route, q, body) {
   const [head, arg] = route.split('/')
   if (head === 'status') return status()
-  if (head === 'maps') return searchMaps(q.q)
+  if (head === 'maps') return searchMaps(q.q, q.offset)
   if (head === 'map') return mapDetail(Number(arg))
   if (head === 'monsters') return searchMonsters(q.q)
   if (head === 'breeds') return listBreeds()
@@ -358,7 +367,7 @@ exports.api = async function (method, route, q, body) {
   if (head === 'challenges') { const C = require('./fight').CHALLENGES; const all = await X.getClass('Challenge').catch(() => ({}))
     return Object.keys(C).map(Number).map(id => ({ id, name: C[id], desc: String((all[id] || {}).descriptionId || '').replace(/<[^>]+>/g, '').split('\n')[0] })) }
   if (head === 'slots') return SLOTS.map(({ pos, key, name }) => ({ pos, key, name }))
-  if (head === 'items') return searchItems(q.q, q.pos, q.ids)
+  if (head === 'items') return searchItems(q.q, q.pos, q.ids, q.offset)
   if (head === 'item') return itemDetail(Number(arg))
   if (head === 'statkeys') return Object.entries(STAT_NAMES).map(([k, name]) => ({ k, name }))
   if (head === 'preview' && method === 'POST') return preview(body)

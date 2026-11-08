@@ -83,18 +83,44 @@ function diamond(c, inset = 0) {
   ctx.moveTo(X(p.x), Y(p.y - hh)); ctx.lineTo(X(p.x + hw), Y(p.y)); ctx.lineTo(X(p.x), Y(p.y + hh)); ctx.lineTo(X(p.x - hw), Y(p.y)); ctx.closePath()
 }
 const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim()
+// bloc surélevé (mur, obstacle) : losange du dessus remonté de h, faces gauche et droite visibles, comme le mode tactique du jeu
+function block(c, h, top, left, right) {
+  const p = CENTERS[c], hw = CW / 2 - 1, hh = CH / 2 - 0.5
+  const X = x => (x - SCENE.x) * view.k, Y = y => (y - SCENE.y) * view.k
+  const poly = (pts, fill) => { ctx.beginPath(); pts.forEach(([x, y], i) => i ? ctx.lineTo(X(x), Y(y)) : ctx.moveTo(X(x), Y(y))); ctx.closePath(); ctx.fillStyle = fill; ctx.fill() }
+  poly([[p.x - hw, p.y], [p.x, p.y + hh], [p.x, p.y + hh - h], [p.x - hw, p.y - h]], left)
+  poly([[p.x + hw, p.y], [p.x, p.y + hh], [p.x, p.y + hh - h], [p.x + hw, p.y - h]], right)
+  poly([[p.x, p.y - hh - h], [p.x + hw, p.y - h], [p.x, p.y + hh - h], [p.x - hw, p.y - h]], top)
+}
+let tactical = false
+try { tactical = localStorage.getItem('labo:tactique') === '1' } catch {}
+function setTactical(on) {
+  tactical = on
+  try { localStorage.setItem('labo:tactique', on ? '1' : '0') } catch {}
+  $('#tacticBtn').setAttribute('aria-pressed', String(on)); $('#board').classList.toggle('tactical', on); draw()
+}
+$('#tacticBtn').addEventListener('click', () => setTactical(!tactical))
+setTimeout(() => setTactical(tactical), 0)
+// cases dessinées de l'arrière vers l'avant, pour que les blocs se recouvrent bien
+const DRAW_ORDER = Array.from({ length: 560 }, (_, c) => c).sort((a, b) => CENTERS[a].y - CENTERS[b].y || CENTERS[a].x - CENTERS[b].x)
 function draw() {
   ctx.setTransform(view.dpr || 1, 0, 0, view.dpr || 1, 0, 0)
   ctx.clearRect(0, 0, canvas.width, canvas.height)
   if (!map) return
   const terrainTab = tab === 'terrain'
-  // grille des cases jouables
+  // grille des cases jouables ; murs et (en mode tactique) obstacles en blocs surélevés
   ctx.lineWidth = 1
-  for (let c = 0; c < 560; c++) {
+  for (const c of DRAW_ORDER) {
     const t = sc.terrain[c]
+    const cell = map.cells[c] || {}
+    if (tactical && !t) {
+      if (cell.m === 1) { diamond(c, 1); ctx.fillStyle = '#C9C4A6'; ctx.fill(); ctx.strokeStyle = 'rgba(40,42,30,.35)'; ctx.stroke() }
+      else if (!cell.v) block(c, CH * 0.75, '#5E6150', '#3E4034', '#4B4E40') // obstacle : bloque la vue
+      else { diamond(c, 1); ctx.fillStyle = 'rgba(4,5,3,.6)'; ctx.fill() } // trou : bloque le passage, pas la vue
+      continue
+    }
     if (t === 'wall') {
-      diamond(c, 1); ctx.fillStyle = css('--wall'); ctx.fill()
-      diamond(c, 9); ctx.fillStyle = 'rgba(255,255,255,.18)'; ctx.fill()
+      block(c, CH * 0.75, '#8A8E77', '#4E5242', '#636754')
     } else if (t === 'hole') {
       diamond(c, 1); ctx.fillStyle = 'rgba(4,5,3,.88)'; ctx.fill()
     } else if (walk(c)) {
@@ -230,19 +256,33 @@ function setTab(t) {
   renderTeams(); draw(); updateHint()
 }
 
+// ------------------------------------------------------------------ listes par pages
+// Le serveur renvoie une page (40 objets, 60 cartes) ; un repère en bas de liste demande la suivante quand il devient visible.
+function morePages(ul, next) {
+  const old = ul.querySelector('.more'); if (old) old.remove()
+  const li = document.createElement('li'); li.className = 'more empty'; li.textContent = 'Chargement…'
+  ul.append(li)
+  const io = new IntersectionObserver(es => { if (es.some(e => e.isIntersecting)) { io.disconnect(); li.remove(); next() } })
+  io.observe(li)
+}
+
 // ------------------------------------------------------------------ cartes
 const mapList = $('#mapResults')
-async function searchMaps(q) {
+let mapQuery = null
+async function searchMaps(q, offset = 0) {
   try {
-    const list = await api('maps?q=' + encodeURIComponent(q || ''))
-    mapList.innerHTML = ''
-    if (!list.length) { mapList.innerHTML = '<li class="empty">Aucune carte trouvée. Essaie des coordonnées comme 5,-18.</li>'; return }
+    if (!offset) mapQuery = q
+    const list = await api('maps?q=' + encodeURIComponent(q || '') + '&offset=' + offset)
+    if (q !== mapQuery) return
+    if (!offset) mapList.innerHTML = ''
+    if (!list.length && !offset) { mapList.innerHTML = '<li class="empty">Aucune carte trouvée. Essaie des coordonnées comme 5,-18.</li>'; return }
     for (const m of list) {
       const li = document.createElement('li')
       li.innerHTML = `<button aria-current="${m.id === sc.mapId}"><img loading="lazy" alt="" src="${m.background}"><span><strong>${m.x},${m.y}</strong><small>${esc(m.subArea)}</small><small>${esc(m.area)}${m.outdoor ? '' : ' (intérieur)'}</small></span></button>`
       li.querySelector('button').addEventListener('click', () => selectMap(m.id))
       mapList.append(li)
     }
+    if (list.length === 60) morePages(mapList, () => searchMaps(q, offset + 60))
   } catch (e) { toast(e.message, true) }
 }
 let assetsBase = ''
@@ -440,6 +480,13 @@ $('#ieZone').addEventListener('change', () => { const it = editable(); it.zone =
 $('#ieAdd').addEventListener('click', () => {
   const it = editable(); it.fx.push({ k: $('#ieKey').value, v: 1 }); changed(); renderEditor(); renderSlots(); refreshPreview()
 })
+// forgemagie exotique : +1 PA, PM, PO ou invocation (ajoute la ligne, ou +1 si l'objet l'a déjà)
+$$('[data-exo]').forEach(b => b.addEventListener('click', () => {
+  const it = editable(), k = b.dataset.exo, l = it.fx.find(z => z.k === k)
+  if (l) l.v += 1; else it.fx.push({ k, v: 1 })
+  changed(); renderEditor(); renderSlots(); refreshPreview()
+  toast('Exo ajouté : ' + b.textContent + '.')
+}))
 $('#ieMax').addEventListener('click', () => { const m = memberDef(member); m.items[editPos] = gidOf(m.items[editPos]); changed(); renderEditor(); renderSlots(); refreshPreview() })
 $('#ieChange').addEventListener('click', () => openPicker(editPos))
 $('#ieRemove').addEventListener('click', () => { const m = memberDef(member); delete m.items[editPos]; closeEditor(); changed(); renderSlots(); refreshPreview() })
@@ -470,22 +517,24 @@ function renderMember() {
   $('#memberLevel').value = m.level || (self && status && status.connected ? status.character.level : 1)
   $('#caracRows').innerHTML = CARACS.map(([k, n]) => `<tr><td>${n}</td>
     <td><input type="number" min="0" max="5000" data-k="${k}" data-f="base" value="${m.base[k] || 0}" aria-label="${n} : points"></td>
-    <td><input type="number" min="0" max="101" data-k="${k}" data-f="scroll" value="${m.scroll[k] || 0}" aria-label="${n} : parchemins"></td>
+    <td><input type="number" min="0" max="150" data-k="${k}" data-f="scroll" value="${m.scroll[k] || 0}" aria-label="${n} : parchemins"></td>
     <td class="tot" id="tot-${k}">–</td></tr>`).join('')
   $$('#caracRows input').forEach(inp => inp.addEventListener('input', () => {
-    const max = inp.dataset.f === 'scroll' ? 101 : 5000
+    const max = inp.dataset.f === 'scroll' ? 150 : 5000
     const v = Math.max(0, Math.min(max, Math.floor(Number(inp.value) || 0)))
     m[inp.dataset.f][inp.dataset.k] = v
     changed(); refreshPreviewSoon()
   }))
   renderSlots()
 }
+let slotProblems = {}
 function renderSlots() {
   const m = memberDef(member)
   $('#slots').innerHTML = slots.map(s => {
     const gid = gidOf(m.items[s.pos]), it = gid && itemMeta[gid]
     const custom = gid && typeof m.items[s.pos] === 'object'
-    return `<button class="sl ${pickPos === s.pos || editPos === s.pos ? 'on' : ''} ${custom ? 'custom' : ''}" data-pos="${s.pos}" title="${esc(it ? it.name + ' (niv. ' + it.level + ')' + (custom ? ', retouché' : '') : s.name)}">
+    const bad = gid && slotProblems[s.pos]
+    return `<button class="sl ${pickPos === s.pos || editPos === s.pos ? 'on' : ''} ${custom ? 'custom' : ''} ${bad ? 'bad' : ''}" data-pos="${s.pos}" title="${esc(it ? it.name + ' (niv. ' + it.level + ')' + (custom ? ', retouché' : '') + (bad ? ' : non porté, ' + bad : '') : s.name)}">
       ${it ? `<img alt="${esc(it.name)}" src="${it.image}">` : esc(s.name)}
       ${it ? `<span class="x" role="button" aria-label="Retirer ${esc(it.name)}">×</span>` : ''}</button>`
   }).join('')
@@ -507,13 +556,15 @@ function openPicker(pos) {
 }
 $('#pickerClose').addEventListener('click', () => { pickPos = null; $('#itemPicker').hidden = true; renderSlots() })
 $('#itemSearch').addEventListener('input', debounce(e => searchItems(e.target.value.trim()), 220))
-async function searchItems(q) {
+let itemQuery = null
+async function searchItems(q, offset = 0) {
   const pos = pickPos
   try {
-    const list = await api(`items?pos=${pos}&q=${encodeURIComponent(q)}`)
-    if (pos !== pickPos) return
+    if (!offset) itemQuery = q
+    const list = await api(`items?pos=${pos}&q=${encodeURIComponent(q)}&offset=${offset}`)
+    if (pos !== pickPos || q !== itemQuery) return
     const ul = $('#itemResults')
-    ul.innerHTML = list.length ? '' : '<li class="empty">Aucun objet trouvé.</li>'
+    if (!offset) ul.innerHTML = list.length ? '' : '<li class="empty">Aucun objet trouvé.</li>'
     for (const it of list) {
       itemMeta[it.id] = it
       const li = document.createElement('li')
@@ -531,6 +582,7 @@ async function searchItems(q) {
       })
       ul.append(li)
     }
+    if (list.length === 40) morePages(ul, () => searchItems(q, offset + 40))
   } catch (e) { toast(e.message, true) }
 }
 $('#memberLevel').addEventListener('change', () => {
@@ -538,7 +590,7 @@ $('#memberLevel').addEventListener('change', () => {
   m.level = Math.max(1, Math.min(200, Number($('#memberLevel').value) || 1))
   changed(); renderTeams(); refreshPreview()
 })
-$('#scrollAll').addEventListener('click', () => { const m = memberDef(member); for (const [k] of CARACS) m.scroll[k] = 101; changed(); renderMember(); refreshPreview() })
+$('#scrollAll').addEventListener('click', () => { const m = memberDef(member); for (const [k] of CARACS) m.scroll[k] = 150; changed(); renderMember(); refreshPreview() })
 $('#resetCaracs').addEventListener('click', () => { const m = memberDef(member); m.base = {}; m.scroll = {}; changed(); renderMember(); refreshPreview() })
 async function refreshPreview() {
   if (member == null) return
@@ -549,6 +601,11 @@ async function refreshPreview() {
       const c = p.caracs[k]
       $('#tot-' + k).innerHTML = `${c.total}${c.items ? ` <small>(+${c.items})</small>` : ''}`
     }
+    // objets non portés : contraintes d'équipement (niveau, doublon, condition)
+    slotProblems = Object.fromEntries((p.problems || []).map(x => [x.pos, x.why]))
+    renderSlots()
+    const probs = (p.problems || []).map(x => `<li><b>${esc(x.name)}</b> n'est pas porté : ${esc(x.why)}</li>`).join('')
+    $('#equipProblems').innerHTML = probs; $('#equipProblems').hidden = !probs
     const pts = $('#memberPoints')
     pts.textContent = `${p.points.used} / ${p.points.total} points`
     pts.classList.toggle('over', p.points.used > p.points.total)
@@ -680,7 +737,7 @@ async function searchPresets(q) {
       const li = document.createElement('li')
       const boss = p.monsters.find(m => m.boss) || p.monsters[0]
       const names = p.monsters.map(m => m.name)
-      li.innerHTML = `<button title="${p.source === 'données' ? 'Boss seul : salle absente de Papycha' : 'Salle du boss d\'après Papycha'}"><img alt="" loading="lazy" src="${boss ? boss.image : ''}" onerror="this.style.visibility='hidden'"><span><strong>${esc(p.name)}</strong><small>Niv. ${p.level}${p.source === 'données' ? ', boss seul' : ''}</small><small>${esc(names.join(', '))}</small></span></button>`
+      li.innerHTML = `<button title="${p.source === 'données' ? 'Salle absente de Papycha : compagnons estimés selon les monstres du donjon' : 'Salle du boss d\'après Papycha'}"><img alt="" loading="lazy" src="${boss ? boss.image : ''}" onerror="this.style.visibility='hidden'"><span><strong>${esc(p.name)}</strong><small>Niv. ${p.level}${p.source === 'données' ? ', compagnons estimés' : ''}</small><small>${esc(names.join(', '))}</small></span></button>`
       li.querySelector('button').addEventListener('click', () => applyPreset(p))
       presetList.append(li)
     }
@@ -689,6 +746,8 @@ async function searchPresets(q) {
 $('#presetSearch').addEventListener('focus', e => { if (presetList.hidden) searchPresets(e.target.value.trim()) })
 $('#presetSearch').addEventListener('input', debounce(e => searchPresets(e.target.value.trim()), 220))
 $('#presetSearch').addEventListener('keydown', e => { if (e.key === 'Escape') { e.target.value = ''; presetList.hidden = true } })
+// un clic ailleurs referme la liste sans rien choisir
+document.addEventListener('mousedown', e => { if (!presetList.hidden && !e.target.closest('#presetResults, #presetSearch')) presetList.hidden = true })
 async function applyPreset(p) {
   await selectMap(p.mapId)
   if (sc.mapId !== p.mapId) return
