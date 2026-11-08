@@ -117,7 +117,8 @@ function draw() {
     const t = sc.terrain[c]
     const cell = map.cells[c] || {}
     if (tactical && !t) {
-      if (cell.m === 1) { diamond(c, 1); ctx.fillStyle = '#C9C4A6'; ctx.fill(); ctx.strokeStyle = 'rgba(40,42,30,.35)'; ctx.stroke() }
+      // case jouable, en rouge ou bleu si c'est une case de placement (comme le mode tactique du jeu)
+      if (cell.m === 1) { const side = placeSide(c); diamond(c, 1); ctx.fillStyle = side === 'red' ? '#C9473A' : side === 'blue' ? '#3F77C9' : '#C9C4A6'; ctx.fill(); ctx.strokeStyle = 'rgba(40,42,30,.35)'; ctx.stroke() }
       else if (!cell.v) block(c, CH * 0.75, '#5E6150', '#3E4034', '#4B4E40') // obstacle : bloque la vue
       else { diamond(c, 1); ctx.fillStyle = 'rgba(4,5,3,.6)'; ctx.fill() } // trou : bloque le passage, pas la vue
       continue
