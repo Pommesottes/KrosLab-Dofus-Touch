@@ -128,6 +128,8 @@ async function patchedScript() {
     [/var S=u\[2\]\?"<\/b> \("\+u\[2\]\+"\)<b>":""/g, 'var S=u[2]&&!/^infini/i.test(u[2])?"</b> ("+u[2]+")<b>":""'],
     // grimoire : baisser le niveau d'un sort ne demande plus le pack élite
     [/var (\w)=window\.gui\.playerData\.isSubscriberAtMinLevel\((\w)\.ELITE\);return!\1&&t\.levelWanted<=t\.spell\.level\?void (\w)\.open\("BonusPackElitePopup"\):\(/g, 'return('],
+    // pas de signal de suivi vers openfpcdn.io (FingerprintJS, 1 chargement sur 1000)
+    [/window\.__fpjs_d_m\|\|Math\.random\(\)>=\.001/g, '!0'],
     // barre de menu : seulement ce qui sert au labo (caractéristiques, sorts, inventaire, bestiaire)
     [/(\w)=\["Carac","Spell","Bag","Book","Map","Help","BidHouse"[^\]]*"Labyrinth"\]/g, '$1=["Carac","Spell","Bag","Bestiary"]'],
   ]
@@ -245,6 +247,8 @@ const server = http.createServer(async (req, res) => {
       let css = (await cached(path.join(CACHE, 'client', 'styles-native.css'), `${ANKAMA}/build/styles-native.css`)).toString()
       const c = await localConfig()
       css = css.replace(/cdvfile:\/\/localhost\/persistent\/data\/assets/g, c.assetsUrl)
+      // images de l'interface : par notre cache (/assets/ui/…) plutôt que directement chez Ankama (hors ligne compris)
+      css = css.split('https://dofustouch.cdn.ankama.com/assets/').join(`${ORIGIN}/assets/`)
       return send(res, 200, css, MIME['.css'])
     }
     if (p === '/build/primus.js') return send(res, 200, primus.library(), MIME['.js'])

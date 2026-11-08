@@ -186,6 +186,11 @@
           <button data-filter="all" role="radio" aria-checked="true">Tout</button>
           <button data-filter="tour" role="radio" aria-checked="false">Débuts de tour</button>
           <button data-filter="manuel" role="radio" aria-checked="false">Mes sauvegardes</button>
+          <button data-filter="path" role="radio" aria-checked="false" title="Seulement les états qui mènent au combat tel que tu l'as gardé (sans les essais abandonnés)">Déroulé retenu</button>
+        </div>
+        <div class="path-tools" id="pathTools" hidden>
+          <button id="keepPath" class="ghost">Garder ce déroulé…</button>
+          <select id="replayPick" aria-label="Déroulés gardés"><option value="">Déroulé en cours</option></select>
         </div>
       </div>
       <ol id="states" class="states"></ol>

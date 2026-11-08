@@ -603,12 +603,20 @@ async function equipmentBonus(c) {
 }
 
 // Lignes d'un objet : { key, value, min, max } (jet max par défaut, malus au plus faible)
+// effets d'objet sans numéro de caractéristique dans les données (characteristic 0) : Dofus Ébène (+10 % dommages indirects)
+const EXTRA_STATS = { 3031: ['dealtDamageMultiplierIndirect', 1], 3033: ['dealtDamageMultiplierIndirect', -1],
+  3035: ['receivedDamageMultiplierIndirect', 1], 3037: ['receivedDamageMultiplierIndirect', -1] }
 async function itemLines(gid) {
   const [items, effects] = await Promise.all([exports.getClass('Items'), exports.getClass('Effects')])
   const it = items[gid]
   const out = []
   for (const e of (it && it.possibleEffects) || []) {
     if (!e || (it._type === 'Weapon' && WEAPON_DICE.has(e.effectId))) continue
+    if (EXTRA_STATS[e.effectId]) {
+      const [key, sign] = EXTRA_STATS[e.effectId], v = sign * Math.max(e.diceNum || 0, e.diceSide || 0, e.value || 0)
+      if (v) out.push({ key, value: v, min: v, max: v })
+      continue
+    }
     const def = effects[e.effectId]
     const key = def && CHARAC[def.characteristic]
     if (!key) continue
@@ -739,7 +747,7 @@ async function labValidate(c, entries) {
   for (const x of [...keep].sort((a, b) => a.pos - b.pos)) {
     const it = items[x.gid]
     if (it.level > c.level) { drop(x, `niveau ${it.level} requis`); continue }
-    const ring = x.pos === 2 || x.pos === 4, dofus = x.pos >= 9 && x.pos <= 14
+    const ring = x.pos === 2 || x.pos === 4, dofus = (x.pos >= 9 && x.pos <= 14) || x.pos === 31 || x.pos === 32 // Dofus, trophées, emblèmes : uniques
     if ((ring && setOf(it)) || dofus) {
       if (seen.has(x.gid)) { drop(x, ring ? 'anneau de panoplie déjà porté' : 'déjà porté'); continue }
       seen.add(x.gid)
@@ -964,11 +972,11 @@ const LAB = global.__laboStates || (global.__laboStates = {
   byChar: (() => { try { return JSON.parse(fs.readFileSync(STATES_FILE, 'utf8')) } catch { return {} } })(), sig: '' })
 exports.labStatesFor = id => (LAB.byChar[id] = LAB.byChar[id] || [])
 if (!global.__laboStatesTimer) global.__laboStatesTimer = setInterval(() => {
-  const sig = Object.entries(LAB.byChar).map(([k, l]) => `${k}:${l.length}:${(l[l.length - 1] || {}).id}`).join(',')
+  const sig = Object.entries(LAB.byChar).map(([k, l]) => `${k}:${l.length}:${(l[l.length - 1] || {}).id}:${l.filter(x => x.pinned).length}:${l.reduce((n, x) => n + (x.replays || []).length, 0)}`).join(',')
   if (sig === LAB.sig) return
   LAB.sig = sig
   try {
-    for (const l of Object.values(LAB.byChar)) if (l.length > 200) l.splice(0, l.length - 200)
+    for (const l of Object.values(LAB.byChar)) if (l.length > 200) fight.trimStates(l, 200) // les épinglés restent
     fs.mkdirSync(path.dirname(STATES_FILE), { recursive: true })
     fs.writeFileSync(STATES_FILE + '.tmp', JSON.stringify(LAB.byChar))
     fs.renameSync(STATES_FILE + '.tmp', STATES_FILE)
@@ -1086,7 +1094,7 @@ async function sendLabItems(s) {
   c.labUids = []
   for (const x of c.labEquip || []) {
     const it = items[x.gid]
-    if (!it || x.pos === 30) continue // arme légendaire : pas d'emplacement dans ce client
+    if (!it || x.pos >= 30) continue // arme légendaire, emblèmes : pas d'emplacement dans ce client
     const uid = 800000 + x.pos
     const effects = []
     for (const d of (x.dmg || await weaponLines(x.gid) || [])) effects.push(T('ObjectEffectDice', { actionId: d.e, diceNum: d.min, diceSide: d.max, diceConst: 0 }))

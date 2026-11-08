@@ -194,5 +194,14 @@ const t = (name, ok) => { console.log(ok ? 'OK ' : 'ÉCHEC', name); if (!ok) pro
     t('Tâcheté : le porteur poussé de 1 recule de 2', rel(r.cell) === '-2,0')
   }
 
+  { // Dofus Ébène : +10 % aux dommages indirects (glyphe, piège, poison), pas aux coups directs
+    const { f, r, e } = scene()
+    r.carac.indirectPct = 10
+    f._ctx = { glyph: true }; fight._boss.loseLife(f, r, e, 100, 99); f._ctx = null
+    t('Ébène : glyphe 100 -> 110', e.life === 500 - 110)
+    e.life = 500; fight._boss.loseLife(f, r, e, 100, 99)
+    t('Ébène : coup direct inchangé', e.life === 400)
+  }
+
   process.exit(process.exitCode || 0)
 })().catch(e => { console.error(e); process.exit(1) })

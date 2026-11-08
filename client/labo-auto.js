@@ -63,13 +63,20 @@
   function defaults() {
     var m = {}
     ROWS.forEach(function (row, r) { row.forEach(function (code, c) { m[code] = 'slot:' + (r * 10 + c) }) })
-    m.Backquote = 'weapon'; m.Space = 'endTurn'; m.Escape = 'cancel'
+    m.Backquote = 'weapon'; m.Space = 'endTurn'; m.Escape = 'cancel'; m.F2 = 'quickSave'; m.F4 = 'quickLoad'
     return m
   }
   function bindings() {
-    try { var b = JSON.parse(localStorage.getItem('labo:raccourcis')); if (b && typeof b === 'object') return b } catch (e) {}
-    return defaults()
+    var b = null
+    try { b = JSON.parse(localStorage.getItem('labo:raccourcis')) } catch (e) {}
+    if (!b || typeof b !== 'object') return defaults()
+    // actions ajoutées depuis l'enregistrement des touches (sauvegarde rapide…) : touche par défaut si elle est libre
+    var d = defaults(), used = {}
+    for (var k in b) used[b[k]] = true
+    for (var code in d) if (!used[d[code]] && !(code in b)) b[code] = d[code]
+    return b
   }
+  window.laboKeyBindings = bindings
   window.laboDefaultKeys = defaults
   function spellPanel() {
     try { return window.gui.shortcutBarManager.shortcutBars.playerBar._panels.spell } catch (e) { return null }
@@ -80,6 +87,8 @@
     el.dispatchEvent(new MouseEvent('mousedown', o)); el.dispatchEvent(new MouseEvent('mouseup', o))
   }
   function act(a) {
+    // sauvegarde et chargement rapides d'un état : faits par la page du labo (aussi après la fin du combat)
+    if (a === 'quickSave' || a === 'quickLoad') { try { parent.postMessage({ labo: a }, location.origin) } catch (e) {} return true }
     var gui = window.gui
     if (!gui || !gui.playerData || !gui.playerData.isFighting) return false
     if (a.indexOf('slot:') === 0) {

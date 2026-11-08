@@ -101,6 +101,7 @@ exports.start = async function (s, groupId, lab) {
   // le groupe quitte la carte
   if (!lab) G.world.groups[c.mapId] = groups.filter(g => g !== group)
 
+  if (lab) s.labHead = null // nouveau combat : nouveau déroulé
   const fight = { id: nextFightId++, mapId: c.mapId, map, group, session: s, phase: 'placement', lab: !!lab,
     turnTime: lab && lab.turnTime !== undefined ? lab.turnTime : TURN_TIME, labTerrain: lab ? lab.terrain || {} : {}, labName: lab ? lab.name : '',
     labChallenges: lab ? lab.challenges || [] : [], labAchievements: lab ? lab.achievements || [] : [],
@@ -169,7 +170,8 @@ async function characterFighter(c, cell) {
         fire: total('fireDamageBonus'), water: total('waterDamageBonus'), air: total('airDamageBonus') },
       range: total('range'), wisdom: total('wisdom'), prospecting: total('prospecting'),
       tackleBlock: total('tackleBlock'), tackleEvade: total('tackleEvade'), apAttack: total('PAAttack'), mpAttack: total('PMAttack'),
-      pushDamage: total('pushDamageBonus'), pushResist: total('pushDamageReduction') },
+      pushDamage: total('pushDamageBonus'), pushResist: total('pushDamageReduction'),
+      indirectPct: total('dealtDamageMultiplierIndirect'), indirectResist: total('receivedDamageMultiplierIndirect') },
     dodgeAp: total('dodgePALostProbability'), dodgeMp: total('dodgePMLostProbability'),
     spells: c.spells || {}, weapon: c.labWeapon || null, itemMods: c.labSpellMods || [] }
 }
@@ -625,6 +627,13 @@ function loseLife(fight, source, target, amount, effectId) {
       journal(fight, `  ${nameOf(guard)} intercepte les dommages destinés à ${nameOf(target)}`)
       return loseLife(fight, source, guard, amount, effectId)
     } finally { fight._intercepting = false }
+  }
+  // dommages indirects (glyphe, piège, poison de début ou de fin de tour) : bonus du lanceur (Dofus Ébène) et de la cible
+  const ctx = fight._ctx || {}
+  if (amount > 0 && (ctx.glyph || ctx.trap || ctx.phase)) {
+    const author = source && source.summoner ? byId(fight, source.summoner) || source : source
+    const pct = ((author && author.carac && author.carac.indirectPct) || 0) + ((target.carac && target.carac.indirectResist) || 0)
+    if (pct) amount = Math.max(0, Math.floor(amount * (100 + pct) / 100))
   }
   const melee = G.dist(source.cell, target.cell) <= 1
   const wasInvulnerable = hasState(target, 56) // le coup qui déclenche une vulnérabilité (Harebourg) reste absorbé
@@ -2875,18 +2884,26 @@ function snapshot(fight, label, kind = 'manuel') {
   const cur = fight.timeline[fight.turn]
   s.labStates = s.labStates || []
   s.labStateSeq = Math.max(s.labStateSeq || 0, nextStateId++, ...(s.labStates.length ? [s.labStates[s.labStates.length - 1].id] : [])) + 1
-  const snap = { id: s.labStateSeq, label, kind, at: Date.now(), round: fight.round, scenario: fight.labName || '',
+  const snap = { id: s.labStateSeq, parent: s.labHead || null, label, kind, at: Date.now(), round: fight.round, scenario: fight.labName || '',
     current: cur ? nameOf(cur) : '', state: JSON.parse(JSON.stringify(state)),
     life: fight.fighters.filter(f => f.alive && !f.summoner).map(f => ({ name: nameOf(f), team: f.team, life: f.life, maxLife: f.maxLife })) }
   s.labStates = s.labStates || []
   s.labStates.push(snap)
-  if (s.labStates.length > MAX_STATES) s.labStates.splice(0, s.labStates.length - MAX_STATES)
+  s.labHead = snap.id
+  trimStates(s.labStates, MAX_STATES)
   return snap
 }
+// au-delà de la limite, on retire les plus anciens états non épinglés (les épinglés : sauvegardes et déroulés gardés)
+function trimStates(list, max) {
+  let extra = list.length - max
+  for (let i = 0; i < list.length && extra > 0;) { if (!list[i].pinned) { list.splice(i, 1); extra-- } else i++ }
+}
+exports.trimStates = trimStates
 exports.snapshot = (s, label) => s.fight && s.fight.phase === 'fighting' ? snapshot(s.fight, label || `Tour ${s.fight.round} : sauvegarde manuelle`, 'manuel') : null
 
 // Recharge un instantané : le combat en cours est abandonné sans écran de fin, puis le client est remis dans le combat
 exports.restore = async function (s, snap) {
+  s.labHead = snap.id // la suite du combat repart de cet état (les essais abandonnés deviennent des branches mortes)
   const old = s.fight
   if (old) { old.phase = 'ended'; clearTimeout(old.timer); clearTimeout(old.readyTimer) }
   await loadData()

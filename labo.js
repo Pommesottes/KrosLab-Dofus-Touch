@@ -215,10 +215,11 @@ const SLOTS = [
   { pos: 4, key: 'ring', name: 'Anneau', st: [3] }, { pos: 3, key: 'belt', name: 'Ceinture', st: [4] },
   { pos: 5, key: 'boots', name: 'Bottes', st: [5] }, { pos: 1, key: 'weapon', name: 'Arme', st: [2] },
   { pos: 15, key: 'shield', name: 'Bouclier', st: [7] }, { pos: 8, key: 'pet', name: 'Familier', st: [12] },
-  // emblèmes de maîtrise (sur-type 51) : dans les emplacements de Dofus, comme dans le jeu
-  ...[9, 10, 11, 12, 13, 14].map((pos, i) => ({ pos, key: 'dofus', name: `Dofus ${i + 1}`, st: [13, 51] })),
+  ...[9, 10, 11, 12, 13, 14].map((pos, i) => ({ pos, key: 'dofus', name: `Dofus ${i + 1}`, st: [13] })),
   // arme légendaire (sur-type 23) : emplacement propre au labo (30), pas affiché par ce client
   { pos: 30, key: 'legendary', name: 'Arme légendaire', st: [23] },
+  // emblèmes de maîtrise (sur-type 51) : deux emplacements dédiés (31, 32), propres au labo comme l'arme légendaire
+  { pos: 31, key: 'emblem', name: 'Emblème 1', st: [51] }, { pos: 32, key: 'emblem', name: 'Emblème 2', st: [51] },
 ]
 const NO_TOOLS = new Set([8, 20, 21, 99]) // pelle, outil, pioche, filet : pas des armes de combat
 const STAT_NAMES = { vitality: 'Vitalité', wisdom: 'Sagesse', strength: 'Force', intelligence: 'Intelligence', chance: 'Chance', agility: 'Agilité',
@@ -228,7 +229,8 @@ const STAT_NAMES = { vitality: 'Vitalité', wisdom: 'Sagesse', strength: 'Force'
   airElementResistPercent: '% Rés. Air', neutralElementResistPercent: '% Rés. Neutre', earthElementReduction: 'Rés. Terre',
   fireElementReduction: 'Rés. Feu', waterElementReduction: 'Rés. Eau', airElementReduction: 'Rés. Air', neutralElementReduction: 'Rés. Neutre',
   tackleEvade: 'Fuite', tackleBlock: 'Tacle', earthDamageBonus: 'Dommages Terre', fireDamageBonus: 'Dommages Feu', waterDamageBonus: 'Dommages Eau',
-  airDamageBonus: 'Dommages Air', neutralDamageBonus: 'Dommages Neutre', criticalDamageBonus: 'Dommages Critiques' }
+  airDamageBonus: 'Dommages Air', neutralDamageBonus: 'Dommages Neutre', criticalDamageBonus: 'Dommages Critiques',
+  dealtDamageMultiplierIndirect: '% Dommages indirects', receivedDamageMultiplierIndirect: '% Dommages indirects subis' }
 
 const DMG_NAMES = { 91: 'vol Eau', 92: 'vol Terre', 93: 'vol Air', 94: 'vol Feu', 95: 'vol Neutre', 96: 'dommages Eau', 97: 'dommages Terre',
   98: 'dommages Air', 99: 'dommages Feu', 100: 'dommages Neutre', 101: 'PA retirés' }
@@ -332,7 +334,8 @@ async function states(method, id, action, body) {
   if (method === 'GET') return {
     inFight: !!fight, round: fight ? fight.round : 0, turnTime: fight ? fight.turnTime : null,
     log: (s.labLog || []).slice(-120), fighters: F0.fighters(s),
-    list: list.map(x => ({ id: x.id, label: x.label, kind: x.kind, round: x.round, at: x.at, current: x.current, life: x.life, scenario: x.scenario })).reverse(),
+    head: s.labHead || null,
+    list: list.map(x => ({ id: x.id, label: x.label, kind: x.kind, round: x.round, at: x.at, current: x.current, life: x.life, scenario: x.scenario, pinned: !!x.pinned, parent: x.parent || null, replays: x.replays || [] })).reverse(),
   }
   const F = require('./fight')
   if (id === 'save') {
@@ -340,6 +343,16 @@ async function states(method, id, action, body) {
     if (!snap) return fail("Aucun combat en cours à sauvegarder.")
     snap.pinned = true
     return { ok: true, id: snap.id }
+  }
+  // déroulé retenu : la chaîne des états depuis le dernier (ou celui rechargé) jusqu'au début du combat ; « keep » le garde sous un nom
+  if (id === 'keep') {
+    const name = String((body && body.name) || '').trim().slice(0, 60)
+    if (!name) return fail('Donne un nom au déroulé.')
+    const byId = new Map(list.map(x => [x.id, x]))
+    let cur = byId.get(s.labHead), n = 0
+    if (!cur) return fail('Aucun déroulé à garder : joue ou recharge d\'abord un combat.')
+    while (cur && n < 1000) { cur.pinned = true; cur.replays = [...new Set([...(cur.replays || []), name])]; n++; cur = byId.get(cur.parent) }
+    return { ok: true, steps: n }
   }
   if (id === 'clear') { const keep = list.filter(x => x.pinned); list.splice(0, list.length, ...keep); return { ok: true } }
   if (id === 'edit') { const err = await F.labEdit(s, body || {}); return err ? fail(err) : { ok: true } }

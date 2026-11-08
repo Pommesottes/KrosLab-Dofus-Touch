@@ -577,7 +577,7 @@ async function searchItems(q, offset = 0) {
         const s = slots.find(x => x.pos === pos)
         const next = slots.find(x => x.key === s.key && x.pos !== pos && !m.items[x.pos])
         changed(); refreshPreview()
-        if (next && (s.key === 'ring' || s.key === 'dofus')) openPicker(next.pos)
+        if (next && (s.key === 'ring' || s.key === 'dofus' || s.key === 'emblem')) openPicker(next.pos)
         else { pickPos = null; $('#itemPicker').hidden = true; renderSlots() }
       })
       ul.append(li)
@@ -913,8 +913,23 @@ function renderStates() {
   $('#fightTitle').textContent = f.inFight ? `Combat en cours, tour ${f.round}` : (status && status.last ? `Combat terminé : ${status.last.state}` : 'Pas de combat')
   $('#fightSub').textContent = f.inFight ? (f.turnTime ? `Chrono : ${f.turnTime / 1000} s par tour` : 'Sans chrono') : (f.list.length ? 'Reprends depuis un état ci-dessous.' : 'Lance un scénario depuis Préparer.')
   $('#saveState').disabled = !f.inFight
-  const list = f.list.filter(x => stateFilter === 'all' || x.kind === stateFilter)
-  const sig = stateFilter + '|' + loadedState + '|' + list.map(x => x.id).join(',')
+  // déroulé retenu : on remonte la chaîne des parents depuis l'état courant ; un déroulé gardé : ses états, par nom
+  $('#pathTools').hidden = stateFilter !== 'path'
+  let list
+  if (stateFilter === 'path') {
+    const pick = $('#replayPick').value
+    const names = [...new Set(f.list.flatMap(x => x.replays || []))]
+    const opts = '<option value="">Déroulé en cours</option>' + names.map(n => `<option${n === pick ? ' selected' : ''}>${esc(n)}</option>`).join('')
+    if ($('#replayPick').dataset.sig !== names.join('|')) { $('#replayPick').innerHTML = opts; $('#replayPick').dataset.sig = names.join('|') }
+    if (pick) list = f.list.filter(x => (x.replays || []).includes(pick))
+    else {
+      const byId = new Map(f.list.map(x => [x.id, x])), chain = []
+      let cur = byId.get(f.head || (f.list[0] && f.list[0].id))
+      while (cur && chain.length < 1000) { chain.push(cur); cur = byId.get(cur.parent) }
+      list = chain
+    }
+  } else list = f.list.filter(x => stateFilter === 'all' || (stateFilter === 'manuel' ? x.pinned || x.kind === 'manuel' : x.kind === stateFilter))
+  const sig = stateFilter + '|' + $('#replayPick').value + '|' + loadedState + '|' + list.map(x => x.id).join(',')
   $('#statesEmpty').hidden = list.length > 0
   if (sig === statesSig) return
   statesSig = sig
@@ -1016,6 +1031,12 @@ $$('.seg button').forEach(b => b.addEventListener('click', () => {
   $$('.seg button').forEach(x => x.setAttribute('aria-checked', x === b))
   renderStates()
 }))
+$('#keepPath').addEventListener('click', async () => {
+  const name = prompt('Nom du déroulé (par exemple « Comte en 5 tours ») :')
+  if (!name) return
+  try { const r = await api('states/keep', { method: 'POST', body: { name } }); toast(`Déroulé « ${name} » gardé (${r.steps} étapes).`); statesSig = ''; pollStates() } catch (e) { toast(e.message, true) }
+})
+$('#replayPick').addEventListener('change', () => { statesSig = ''; renderStates() })
 $('#restartBtn').addEventListener('click', async () => {
   try {
     if (!lastLaunch) lastLaunch = payload()
@@ -1057,11 +1078,30 @@ setInterval(pollStatus, 4000)
 
 // ------------------------------------------------------------------ raccourcis clavier du combat
 // Réglages partagés avec le jeu (même origine) : localStorage « labo:raccourcis » = { code de touche: action }.
-const KEY_ACTIONS = [...Array.from({ length: 30 }, (_, i) => 'slot:' + i), 'weapon', 'endTurn', 'cancel']
-const KEY_NAMES = { weapon: 'Arme ou coup de poing', endTurn: 'Fin du tour / Prêt', cancel: 'Annuler le sort choisi' }
+const KEY_ACTIONS = ['quickSave', 'quickLoad', ...Array.from({ length: 30 }, (_, i) => 'slot:' + i), 'weapon', 'endTurn', 'cancel']
+const KEY_NAMES = { weapon: 'Arme ou coup de poing', endTurn: 'Fin du tour / Prêt', cancel: 'Annuler le sort choisi',
+  quickSave: 'Sauvegarde rapide de l\'état', quickLoad: 'Charger la dernière sauvegarde' }
+// sauvegarde rapide : un état épinglé (« Mes sauvegardes ») ; chargement rapide : le plus récent d'entre eux
+async function quickSave() {
+  try { await api('states/save', { method: 'POST', body: { label: 'Sauvegarde rapide' } }); toast('État sauvegardé.'); pollStates() } catch (e) { toast(e.message, true) }
+}
+async function quickLoad() {
+  try {
+    const pick = ((await api('states')).list || []).find(x => x.pinned) // liste du plus récent au plus ancien
+    if (!pick) return toast('Aucune sauvegarde à charger : fais d\'abord une sauvegarde rapide.', true)
+    await loadState(pick)
+  } catch (e) { toast(e.message, true) }
+}
+window.addEventListener('message', e => {
+  if (e.origin !== location.origin || !e.data) return
+  if (e.data.labo === 'quickSave') quickSave()
+  if (e.data.labo === 'quickLoad') quickLoad()
+})
 function keyBindings() {
+  // même règle que le jeu (touches enregistrées complétées par les défauts des nouvelles actions)
+  try { return gameFrame.contentWindow.laboKeyBindings() } catch {}
   try { const b = JSON.parse(localStorage.getItem('labo:raccourcis')); if (b && typeof b === 'object') return b } catch {}
-  try { return gameFrame.contentWindow.laboDefaultKeys() } catch { return {} }
+  return {}
 }
 let keyLayout = null
 try { navigator.keyboard.getLayoutMap().then(m => { keyLayout = m; renderKeys() }) } catch {}
