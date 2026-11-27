@@ -459,6 +459,14 @@ function renderEditor() {
   $('#ieTitle').textContent = d.name
   $('#ieSub').textContent = `Niv. ${d.level}` + (d.weapon ? ` · ${d.weapon.ap} PA, portée ${d.weapon.minRange}-${d.weapon.range}, critique 1/${d.weapon.crit ? Math.round(100 / d.weapon.crit) : '–'} (+${d.weapon.critBonus})` : '') + ' · valeurs négatives = malus'
   $('#ieZoneRow').hidden = !d.dmg
+  // familier à plusieurs variantes (selon la nourriture) : un bouton par variante, remplace les lignes
+  $('#ieVariants').hidden = !d.variants
+  $('#ieVariants').innerHTML = d.variants ? '<span>Variante :</span>' + d.variants.map((v, i) =>
+    `<button class="ghost" data-var="${i}">${esc(v.map(l => l.v + ' ' + l.name).join(', '))}</button>`).join('') : ''
+  $$('#ieVariants [data-var]').forEach(b => b.addEventListener('click', () => {
+    const it = editable(); it.fx = d.variants[Number(b.dataset.var)].map(l => ({ k: l.k, v: l.v }))
+    changed(); renderEditor(); renderSlots(); refreshPreview()
+  }))
   if (d.dmg) $('#ieZone').value = (typeof x === 'object' && x.zone) || d.zone || 'P'
   $('#ieLines').innerHTML = dmg.map((l, i) => `<tr class="dmg"><td class="n">${DMG[l.e] || 'Effet ' + l.e}</td>
       <td><input type="number" data-d="${i}" data-f="min" value="${l.min}" aria-label="minimum"></td><td><input type="number" data-d="${i}" data-f="max" value="${l.max}" aria-label="maximum"></td><td></td></tr>`).join('') +
@@ -531,8 +539,24 @@ function renderMember() {
     m[inp.dataset.f][inp.dataset.k] = v
     changed(); refreshPreviewSoon()
   }))
+  // copier le stuff d'un autre membre de l'équipe (objets et retouches, pas les caractéristiques)
+  const others = [['self', status && status.connected ? status.character.name : 'Ton personnage'], ...(sc.allies || []).map((a, i) => [String(i), a.name || 'Allié ' + (i + 1)])]
+    .filter(([w]) => w !== String(member))
+    .filter(([w]) => Object.keys((memberDef(w) || {}).items || {}).length)
+  $('#copyRow').hidden = !others.length
+  $('#copyFrom').innerHTML = others.map(([w, n]) => `<option value="${w}">${esc(n)}</option>`).join('')
   renderSlots()
 }
+$('#copyGear').addEventListener('click', async () => {
+  const w = $('#copyFrom').value, src = w && memberDef(w)
+  if (!src) return
+  const m = memberDef(member)
+  m.items = JSON.parse(JSON.stringify(src.items || {}))
+  const missing = Object.values(m.items).map(gidOf).filter(g => !itemMeta[g])
+  if (missing.length) for (const it of await api('items?ids=' + missing.join(','))) itemMeta[it.id] = it
+  closeEditor(); changed(); renderSlots(); refreshPreview()
+  toast('Stuff copié depuis ' + $('#copyFrom').selectedOptions[0].textContent + '.')
+})
 let slotProblems = {}
 function renderSlots() {
   const m = memberDef(member)

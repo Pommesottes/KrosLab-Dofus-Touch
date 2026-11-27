@@ -203,6 +203,41 @@ const t = (name, ok) => { console.log(ok ? 'OK ' : 'ÉCHEC', name); if (!ok) pro
     t('Ébène : coup direct inchangé', e.life === 400)
   }
 
+  { // Glyphe Agressif : l'ennemi est attiré vers le centre du glyphe, pas vers le Féca ; le voisin n'est pas touché
+    const { f, r, e, e2 } = scene()
+    const center = at(3, 2); e.cell = at(3, 0); e2.cell = at(4, 0)
+    cast(f, r, { cell: center }, fx(401, 6151, { diceSide: 6, rawZone: 'C3', targetMask: 'A', duration: 3 }))
+    fight._glyphsAtTurnStart(f, e)
+    t('Glyphe Agressif : attiré vers le centre', rel(e.cell) === '3,1')
+    t('Glyphe Agressif : le voisin n\'est pas touché', e2.life === 500)
+  }
+  { // Glyphe Enflammé (aura) : PM retirés dès la pose
+    const { f, r, e } = scene()
+    const mp = e.maxMp
+    cast(f, r, e, fx(1091, 4309, { diceSide: 6, rawZone: 'G2', targetMask: 'A', duration: 2 }))
+    fight._updateAuras(f)
+    t('Glyphe Enflammé : PM retirés à la pose', e.maxMp < mp)
+  }
+  { // Glyphe de Rétention : −20 % de dommages finaux au centre de la croix
+    const { f, r, e } = scene()
+    cast(f, r, e, fx(1091, 8255, { diceSide: 6, rawZone: 'X1,1', targetMask: 'A', duration: 1 }))
+    e.cell = at(4, 0); fight._updateAuras(f)
+    t('Glyphe de Rétention : dommages finaux réduits', e.carac.finalMalus === 20)
+  }
+  { // Glyphe d'Aveuglement (aura) : −6 PO
+    const { f, r, e } = scene()
+    cast(f, r, e, fx(1091, 1505, { diceSide: 6, rawZone: 'C4', targetMask: 'A', duration: 3 }))
+    fight._updateAuras(f)
+    t('Glyphe d\'Aveuglement : portée réduite', e.carac.range === -6)
+  }
+  { // Boomerang perfide : un seul des quatre éléments
+    const fx4 = [93, 91, 94, 92].map(id => ({ effectId: id, random: 25, group: 0 }))
+    let ok = true
+    const real = Math.random
+    for (const v of [0, 0.3, 0.6, 0.99]) { Math.random = () => v; if (fight._randomSkip(fx4).size !== 3) ok = false }
+    Math.random = real
+    t('Boomerang perfide : un élément sur quatre', ok)
+  }
   { // Glyphe d'Escapade (glyphe-aura 1091) : fuite tant qu'on est dedans
     const { f, r, a } = scene()
     cast(f, r, r, fx(1091, 4518, { diceSide: 6, rawZone: 'G2', duration: 2 }))

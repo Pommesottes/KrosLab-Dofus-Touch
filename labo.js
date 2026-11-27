@@ -245,7 +245,10 @@ const STAT_NAMES = { vitality: 'Vitalité', wisdom: 'Sagesse', strength: 'Force'
   fireElementReduction: 'Rés. Feu', waterElementReduction: 'Rés. Eau', airElementReduction: 'Rés. Air', neutralElementReduction: 'Rés. Neutre',
   tackleEvade: 'Fuite', tackleBlock: 'Tacle', earthDamageBonus: 'Dommages Terre', fireDamageBonus: 'Dommages Feu', waterDamageBonus: 'Dommages Eau',
   airDamageBonus: 'Dommages Air', neutralDamageBonus: 'Dommages Neutre', criticalDamageBonus: 'Dommages Critiques',
-  dealtDamageMultiplierIndirect: '% Dommages indirects', receivedDamageMultiplierIndirect: '% Dommages indirects subis' }
+  dealtDamageMultiplierIndirect: '% Dommages indirects', receivedDamageMultiplierIndirect: '% Dommages indirects subis',
+  dodgePALostProbability: 'Esquive PA', dodgePMLostProbability: 'Esquive PM', PAAttack: 'Retrait PA', PMAttack: 'Retrait PM',
+  pushDamageBonus: 'Dommages Poussée', pushDamageReduction: 'Rés. Poussée', criticalDamageReduction: 'Rés. Critiques',
+  reflect: 'Renvoi de dommages', trapBonus: 'Dommages Pièges', trapBonusPercent: 'Puissance (pièges)' }
 
 const DMG_NAMES = { 91: 'vol Eau', 92: 'vol Terre', 93: 'vol Air', 94: 'vol Feu', 95: 'vol Neutre', 96: 'dommages Eau', 97: 'dommages Terre',
   98: 'dommages Air', 99: 'dommages Feu', 100: 'dommages Neutre', 101: 'PA retirés' }
@@ -284,7 +287,9 @@ async function itemDetail(gid) {
   const lines = (await g.itemLines(gid)).map(l => ({ k: l.key, name: STAT_NAMES[l.key] || l.key, v: l.value, min: l.min, max: l.max }))
   const dmg = await g.weaponLines(gid)
   const byType = { 8: 'L1', 4: 'T1', 7: 'X1' }
-  return { id: gid, name: it.nameId, level: it.level, lines, dmg, zone: dmg ? (byType[it.typeId] || 'P') : null,
+  const variants = g.petVariants && await g.petVariants(gid)
+  return { id: gid, name: it.nameId, level: it.level, lines, dmg,
+    variants: variants && variants.map(v => v.map(l => ({ k: l.key, name: STAT_NAMES[l.key] || l.key, v: l.value }))), zone: dmg ? (byType[it.typeId] || 'P') : null,
     weapon: dmg ? { ap: it.apCost, minRange: it.minRange, range: it.range, crit: it.criticalHitProbability, critBonus: it.criticalHitBonus } : null }
 }
 

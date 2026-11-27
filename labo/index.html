@@ -114,6 +114,7 @@
         </div>
 
         <h2>Équipement</h2>
+        <div class="ie-add" id="copyRow"><select id="copyFrom" aria-label="Membre dont copier l'équipement"></select><button id="copyGear" class="ghost">Copier son stuff</button></div>
         <div id="slots" class="slots"></div>
         <ul id="equipProblems" class="problems" hidden></ul>
         <div id="itemEditor" class="picker" hidden>
@@ -122,6 +123,7 @@
           <label class="field ie-zone" id="ieZoneRow" hidden><span>Zone de l'arme (75 % hors case visée)</span>
             <select id="ieZone"><option value="P">Une case</option><option value="L1">Ligne de 2</option><option value="L2">Ligne de 3</option>
             <option value="T1">T (3 cases perpendiculaires)</option><option value="X1">Croix</option><option value="C1">Cercle de 1</option></select></label>
+          <div class="ie-exo" id="ieVariants" hidden></div>
           <table class="lines"><tbody id="ieLines"></tbody></table>
           <div class="ie-exo"><span>Exo :</span><button class="ghost" data-exo="actionPoints">+1 PA</button><button class="ghost" data-exo="movementPoints">+1 PM</button><button class="ghost" data-exo="range">+1 PO</button><button class="ghost" data-exo="summonableCreaturesBoost">+1 Invocation</button></div>
           <div class="ie-add"><select id="ieKey" aria-label="Ligne à ajouter"></select><button id="ieAdd" class="ghost">Ajouter une ligne</button></div>

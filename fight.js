@@ -179,6 +179,7 @@ async function characterFighter(c, cell) {
       range: total('range'), wisdom: total('wisdom'), prospecting: total('prospecting'),
       tackleBlock: total('tackleBlock'), tackleEvade: total('tackleEvade'), apAttack: total('PAAttack'), mpAttack: total('PMAttack'),
       pushDamage: total('pushDamageBonus'), pushResist: total('pushDamageReduction'),
+      critResist: total('criticalDamageReduction'), reflect: total('reflect'),
       indirectPct: total('dealtDamageMultiplierIndirect'), indirectResist: total('receivedDamageMultiplierIndirect') },
     dodgeAp: total('dodgePALostProbability'), dodgeMp: total('dodgePMLostProbability'),
     spells: c.spells || {}, weapon: c.labWeapon || null, itemMods: c.labSpellMods || [] }
@@ -222,7 +223,7 @@ async function slaveSwitch(fight, f) {
   const spells = ids.map((id, i) => G.T('SpellItem', { spellId: id, spellLevel: f.spells[id], position: i }))
   s.send('SlaveSwitchContextMessage', { summonerId: playerOf(fight).id, slaveId: f.id, slaveSpells: spells, slaveStats: await allyStats(f, fight) })
   // barre de sorts de l'allié (le client la range sur le personnage contrôlé)
-  s.send('ShortcutBarContentMessage', { barType: 1, shortcuts: ids.slice(0, 30).map((id, i) => G.T('ShortcutSpell', { slot: i, spellId: id })) })
+  s.send('ShortcutBarContentMessage', { barType: 1, shortcuts: G.spellBar(ids) })
 }
 // barre de sorts du personnage principal (entityType 0 : même si le client contrôlait un allié juste avant)
 async function mainBar(fight) {
@@ -230,7 +231,7 @@ async function mainBar(fight) {
   if (!p) return
   const ids = await spellOrder(p)
   fight.session.send('ShortcutBarContentMessage', { barType: 1, entityType: 0, entityId: p.id,
-    shortcuts: ids.slice(0, 30).map((id, i) => G.T('ShortcutSpell', { slot: i, spellId: id })) })
+    shortcuts: G.spellBar(ids) })
 }
 const occupied = (fight, cell, except) => fight.fighters.some(f => f.alive && f.cell === cell && f !== except && !f.carriedBy)
 function sequence(s, author, type, actionId, fn) {
@@ -595,6 +596,19 @@ const ELEMENT = { // effectId -> [élément, caractéristique]
   96: ['water', 'chance'], 97: ['earth', 'strength'], 98: ['air', 'agility'], 99: ['fire', 'intelligence'], 100: ['neutral', 'strength'],
   91: ['water', 'chance'], 92: ['earth', 'strength'], 93: ['air', 'agility'], 94: ['fire', 'intelligence'], 95: ['neutral', 'strength'],
 }
+// effets aléatoires (champ random, en %) : un seul par groupe est tiré à chaque lancer (Boomerang perfide : un élément sur quatre)
+function randomSkip(effects) {
+  const skip = new Set(), groups = {}
+  effects.forEach((e, i) => { if (e.random > 0) (groups[e.group || 0] = groups[e.group || 0] || []).push(i) })
+  for (const list of Object.values(groups)) {
+    const total = list.reduce((t, i) => t + effects[i].random, 0)
+    let r = Math.random() * Math.max(100, total), keep = -1
+    for (const i of list) { if (r < effects[i].random) { keep = i; break } r -= effects[i].random }
+    for (const i of list) if (i !== keep) skip.add(i)
+  }
+  return skip
+}
+exports._randomSkip = randomSkip
 const roll = e => { const a = e.diceNum || 0, b = e.diceSide || 0; return b > a ? a + Math.floor(Math.random() * (b - a + 1)) : a }
 
 // efficacité d'une zone selon la distance au centre, en % (client : getShapeEfficiency, parseZone)
@@ -635,6 +649,7 @@ function computeDamage(caster, target, e, crit) {
     - (melee ? target.carac.meleeResist || 0 : target.carac.rangeResist || 0) - (caster.carac.finalMalus || 0)
   if (pct) v = Math.floor(v * Math.max(0, 100 + pct) / 100)
   v = Math.floor(v * (100 - Math.min(100, target.res[el])) / 100) - (target.fixedRes[el] || 0)
+  if (crit) v -= (target.carac && target.carac.critResist) || 0 // résistance critique : retirée des coups critiques
   return Math.max(0, v)
 }
 
@@ -698,7 +713,7 @@ function loseLife(fight, source, target, amount, effectId) {
       else { gainLife(fight, target, target, Math.floor(amount * gamble.heal), 108); return 0 }
     }
     // renvoi de dommages (107) : une partie des dommages repart vers l'attaquant
-    const reflect = (target.buffs || []).filter(b => b.kind === 'reflect').reduce((t, b) => t + b.value, 0)
+    const reflect = (target.buffs || []).filter(b => b.kind === 'reflect').reduce((t, b) => t + b.value, (target.carac && target.carac.reflect) || 0)
     if (reflect > 0 && source.alive) {
       const back = Math.min(amount, reflect)
       amount -= back
@@ -1183,7 +1198,8 @@ function applyEffect(fight, caster, cell, e, crit, spellId) {
     else if (id === 127 || id === 169 || id === 77) removePoints(fight, caster, t, 'mp', roll(e), id !== 169, e)
     else if (PUSH_EFFECTS.has(id)) { // diceSide n'est pas un dé ici : c'est le mode de la poussée
       const pull = id === 6 || id === 1022
-      const dir = spellPushDir(caster, t, cell, e, pull)
+      if (e._pushRef !== undefined && t.cell === e._pushRef) continue // glyphe : celui qui est au centre ne bouge pas
+      const dir = spellPushDir(caster, t, e._pushRef !== undefined ? e._pushRef : cell, e, pull)
       if (dir) pushTarget(fight, caster, t, e.diceNum || 1, pull, { dir, noDamage: id === 1103, force: id === 1021 || id === 1022, stopAt: pull && e.diceSide === 4 ? cell : undefined })
     }
     else if (id === 78) { const v = roll(e); t.mp += v; fight.session.send('GameActionFightPointsVariationMessage', { actionId: 78, sourceId: caster.id, targetId: t.id, delta: v }) } // PM pour le tour
@@ -1290,7 +1306,8 @@ async function castSpell(fight, caster, spellId, cell) {
     journal(fight, `${nameOf(caster)} lance ${spell.nameId}${target && target !== caster ? ' sur ' + nameOf(target) : ''}${crit ? ' (coup critique)' : ''}`)
     const uids = effectUids(level.id, crit && effects === level.criticalEffect)
     const pre = effects.map(e => targetsFor(fight, caster, zoneCells(fight, caster, cell, e.rawZone), e.targetMask))
-    effects.forEach((e, i) => applyEffect(fight, caster, cell, { ...e, _uid: uids[i], _grade: grade, _targets: pre[i] }, crit, spellId))
+    const skip = randomSkip(effects)
+    effects.forEach((e, i) => skip.has(i) || applyEffect(fight, caster, cell, { ...e, _uid: uids[i], _grade: grade, _targets: pre[i] }, crit, spellId))
     if (crit) fireTriggers(fight, caster, { kind: 'crit' })
     const cost = effLevel(caster, level, spellId).apCost
     caster.ap -= cost
@@ -1976,7 +1993,7 @@ function addBuff(fight, caster, target, e, spellId) {
     }
     if (EXTRA_STAT[id]) { // stats propres au labo (érosion, poussée, % mêlée/distance/armes, retrait PA/PM…)
       const [stat, sign, label] = EXTRA_STAT[id]
-      base.kind = 'stat'; base.stat = stat; base.delta = sign * roll(e)
+      base.kind = 'stat'; base.stat = stat; base.delta = sign * (roll(e) || e.value || 0)
       target.buffs.push(base); applyStat(target, stat, base.delta, 1)
       journal(fight, `  ${nameOf(target)} : ${base.delta > 0 ? '+' : '−'}${Math.abs(base.delta)} ${label} (${turns >= 999 ? 'permanent' : turns + ' tour' + (turns > 1 ? 's' : '')})`)
       return boost(id, id, Math.abs(base.delta))
@@ -2088,7 +2105,8 @@ function castSub(fight, caster, cell, spellId, grade) {
     const uids = effectUids(lvl.id, false)
     const late = e => String(e.targetMask || '').split(',').includes('U') // vise le ressuscité : se calcule après la résurrection
     const pre = lvl.effects.map(e => late(e) ? null : targetsFor(fight, caster, zoneCells(fight, caster, cell, e.rawZone), e.targetMask))
-    lvl.effects.forEach((e, i) => applyEffect(fight, caster, cell, { ...e, _uid: uids[i], _grade: grade, ...(pre[i] ? { _targets: pre[i] } : {}) }, false, spellId))
+    const skip = randomSkip(lvl.effects)
+    lvl.effects.forEach((e, i) => skip.has(i) || applyEffect(fight, caster, cell, { ...e, _uid: uids[i], _grade: grade, ...(pre[i] ? { _targets: pre[i] } : {}) }, false, spellId))
   } finally { fight._depth-- }
 }
 // déclencheurs d'effets, mêmes codes que le client (verifyEffectTrigger) ; ev décrit ce qui vient d'arriver à la cible.
@@ -2379,9 +2397,9 @@ function fireMark(fight, m, f, unmark) {
     // retrait du dessin dans la séquence : hors séquence, le client gardait le piège affiché (pièges de Frizz)
     if (unmark) s.send('GameActionFightUnmarkCellsMessage', { actionId: 310, sourceId: m.author, markId: m.id })
     const uids = effectUids(lvl.id, false)
-    const before = m.endTurn && new Set(f.buffs || [])
+    const before = m.endTurn && new Set(f.buffs || []), skip = randomSkip(lvl.effects)
     withCtx(fight, m.trap ? { trap: true } : { glyph: !m.wall }, () =>
-      lvl.effects.forEach((e, i) => applyEffect(fight, author, m.trap ? m.center : f.cell, { ...e, _uid: uids[i], _grade: m.grade, _combo: combo }, false, m.spellId)))
+      lvl.effects.forEach((e, i) => skip.has(i) || applyEffect(fight, author, m.trap ? m.center : f.cell, { ...e, _uid: uids[i], _grade: m.grade, _combo: combo, ...(m.trap || m.wall ? {} : { _pushRef: m.center, _targets: targetsFor(fight, author, [f.cell], e.targetMask) }) }, false, m.spellId)))
     // glyphe de fin de tour (Klime) : ce qu'il donne dure jusqu'au prochain tour de celui qui a fini dessus,
     // pas jusqu'au tour de l'auteur du glyphe (sinon l'état protecteur tombait avant la vague de mort)
     if (before) for (const b of (f.buffs || []).filter(b => !before.has(b))) b.tickTarget = true

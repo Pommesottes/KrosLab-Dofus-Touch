@@ -556,7 +556,10 @@ const CHARAC = { 1: 'actionPoints', 10: 'strength', 11: 'vitality', 12: 'wisdom'
   37: 'neutralElementResistPercent', 44: 'initiative', 48: 'prospecting', 49: 'healBonus', 54: 'earthElementReduction',
   55: 'fireElementReduction', 56: 'waterElementReduction', 57: 'airElementReduction', 58: 'neutralElementReduction',
   78: 'tackleEvade', 79: 'tackleBlock', 86: 'criticalDamageBonus', 88: 'earthDamageBonus', 89: 'fireDamageBonus', 90: 'waterDamageBonus',
-  91: 'airDamageBonus', 92: 'neutralDamageBonus' }
+  91: 'airDamageBonus', 92: 'neutralDamageBonus',
+  // oubliés jusqu'au 27 novembre 2026 : trophées Fugitif, Engourdisseur, Rempart…, lignes d'esquive et de retrait des objets
+  27: 'dodgePALostProbability', 28: 'dodgePMLostProbability', 50: 'reflect', 69: 'trapBonusPercent', 70: 'trapBonus',
+  82: 'PAAttack', 83: 'PMAttack', 84: 'pushDamageBonus', 85: 'pushDamageReduction', 87: 'criticalDamageReduction' }
 
 const inv = c => (c.inventory = c.inventory || [])
 const objectItem = o => T('ObjectItem', { position: o.pos, objectGID: o.gid, effects: o.effects, objectUID: o.uid, quantity: o.qty })
@@ -626,9 +629,35 @@ async function itemLines(gid) {
     if (!min && !max) continue
     out.push({ key, value: sign > 0 ? max : max, min, max })
   }
+  // boucliers : caractéristiques qui montent avec le niveau du bouclier (bonusRatio × niveau, comme la fenêtre du client),
+  // au niveau maximal de leur modèle (ShieldModelsLevels : 100 niveaux en général)
+  if (it && it.shieldModelId > 0 && (it.shieldBonuses || []).length) {
+    const models = await exports.getClass('ShieldModelsLevels').catch(() => ({}))
+    const lvl = ((models[it.shieldModelId] || {}).requiredXpLevels || []).length || 100
+    for (const b of it.shieldBonuses) {
+      const def = effects[b.effectId], key = def && CHARAC[def.characteristic]
+      const v = Math.floor(Math.round(b.bonusRatio * lvl * 1000) / 1000) * (String(def && def.descriptionId || '').startsWith('-') ? -1 : 1)
+      if (key && v) out.push({ key, value: v, min: v, max: v })
+    }
+  }
+  // familiers : leurs caractéristiques viennent de la nourriture, absentes des données ; maximum d'après Papycha
+  const pet = it && (await petMax())[it.id]
+  if (pet) for (const l of pet) out.push({ key: l.key, value: l.value, min: l.value, max: l.value })
   return out
 }
 exports.itemLines = itemLines
+// variantes d'un familier (bonus « A / B » chez Papycha : selon la nourriture), pour l'éditeur d'objet
+exports.petVariants = async gid => { await petMax(); return (PETS_VAR || {})[gid] || null }
+let PETS_VAR = null
+// donnees/familiers.json (outils/papycha/5_familiers.js) : { gid: [{ key, value }] }, première variante de chaque familier
+let PETS = null
+async function petMax() {
+  if (!PETS) {
+    try { const j = JSON.parse(fs.readFileSync(path.join(__dirname, 'donnees', 'familiers.json'), 'utf8')); PETS = j.items || {}; PETS_VAR = j.variantes || {} }
+    catch { PETS = {}; PETS_VAR = {} }
+  }
+  return PETS
+}
 
 // Dégâts d'une arme : lignes { e (effet), min, max } (vol de vie 91-95, dommages 96-100, retrait PA 101)
 async function weaponLines(gid) {
@@ -862,6 +891,12 @@ async function reward(s, xp, loot) {
   s.send('CharacterStatsListMessage', await statsMessage(c))
   startRegen(s)
 }
+// barre de sorts : les sorts puis l'arme ou le coup de poing (sort 0, que le client crée tout seul)
+function spellBar(ids) {
+  const list = ids.slice(0, 30).map((id, i) => T('ShortcutSpell', { slot: i, spellId: id }))
+  list.push(T('ShortcutSpell', { slot: Math.min(ids.length, 30), spellId: 0 }))
+  return list
+}
 async function sendSpells(s) {
   const c = s.character
   const spells = await breedSpells(c)
@@ -869,7 +904,7 @@ async function sendSpells(s) {
   s.send('SpellListMessage', { spellPrevisualization: true, spells: spells.map(x => T('SpellItem', x)) })
   // entityType 0 + entityId : barre de TON personnage, même si le client contrôle un allié à ce moment-là
   s.send('ShortcutBarContentMessage', { barType: 1, entityType: 0, entityId: c.id,
-    shortcuts: spells.slice(0, 30).map((x, i) => T('ShortcutSpell', { slot: i, spellId: x.spellId })) })
+    shortcuts: spellBar(spells.map(x => x.spellId)) })
 }
 
 // ------------------------------------------------------------------ commandes de chat (« .aide »)
@@ -998,8 +1033,7 @@ async function selectCharacter(s, d) {
   s.send('InventoryContentMessage', { objects: inv(c).map(objectItem), kamas: c.kamas })
   await sendWeight(s)
   s.send('ShortcutBarContentMessage', { barType: 0, shortcuts: [] })
-  s.send('ShortcutBarContentMessage', { barType: 1, shortcuts: (await breedSpells(c)).slice(0, 30)
-    .map((x, i) => T('ShortcutSpell', { slot: i, spellId: x.spellId })) })
+  s.send('ShortcutBarContentMessage', { barType: 1, shortcuts: spellBar((await breedSpells(c)).map(x => x.spellId)) })
   const spells = await breedSpells(c)
   c.spells = Object.fromEntries(spells.map(x => [x.spellId, x.spellLevel]))
   s.send('SpellListMessage', { spellPrevisualization: true, spells: spells.map(x => T('SpellItem', x)) })
@@ -1027,6 +1061,7 @@ fight.init({
   labEnded: (s, won) => { s.labLast = { ...(s.labLast || {}), state: won ? 'victoire' : 'défaite', at: Date.now() } },
   getClass: (...a) => exports.getClass(...a),
   breedSpells: (...a) => breedSpells(...a),
+  spellBar: ids => spellBar(ids),
   log: (...a) => log(...a),
 })
 
