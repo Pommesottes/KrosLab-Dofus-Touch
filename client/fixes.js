@@ -156,3 +156,75 @@ for (var id in events) {
     cm.on('GameFightResumeMessage', clear)
   }, 500)
 })()
+
+// Labo : la frise des combattants garde l'ordre des vignettes de la phase de placement (le client n'insère que les
+// nouvelles). On la remet dans l'ordre des tours après chaque rafraîchissement.
+;(function () {
+  var hooked = false
+  setInterval(function () {
+    var tl = window.gui && window.gui.timeline, fm = window.gui && window.gui.fightManager
+    if (hooked || !tl || !fm || !tl.refreshTimeline) return
+    hooked = true
+    var orig = tl.refreshTimeline
+    tl.refreshTimeline = function () {
+      var r = orig.apply(this, arguments)
+      try {
+        var list = this.fighterList, root = list.rootElement, ids = fm.getFighters()
+        for (var i = 0; i < ids.length; i++) { var c = list.getChild(ids[i]); if (c && c.rootElement && c.rootElement.parentNode === root) root.appendChild(c.rootElement) }
+      } catch (e) {}
+      return r
+    }
+    try { tl.refreshTimeline() } catch (e) {}
+  }, 500)
+})()
+
+// Labo : états des combattants affichés au-dessus d'eux (invulnérable, pesanteur, jauges…), en pastilles colorées.
+// Touch n'a pas d'icônes d'état : on reprend le nom et la couleur du client (base SpellStates).
+;(function () {
+  var layer = null
+  function label(n) {
+    var m = /color="(#[0-9a-fA-F]{6})"/.exec(n || '')
+    return { txt: String(n || '').replace(/<[^>]+>/g, '').trim(), color: m ? m[1] : '#d8d2bc' }
+  }
+  function esc(s) { return s.replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c] }) }
+  setInterval(function () {
+    try {
+      var g = window.gui, fm = g && g.fightManager, ie = window.isoEngine, am = window.actorManager
+      var ms = ie && ie.mapScene, cv = ms && ms.canvas
+      if (!cv || !cv.parentElement) return
+      if (!layer || layer.parentElement !== cv.parentElement) {
+        if (layer) layer.remove()
+        layer = document.createElement('div'); layer.id = 'laboStates'
+        cv.parentElement.insertBefore(layer, cv.nextSibling)
+      }
+      if (!(g.playerData && g.playerData.isFighting) || !fm || !am) { if (layer.innerHTML) layer.innerHTML = ''; return }
+      var r = cv.getBoundingClientRect(), pr = cv.parentElement.getBoundingClientRect()
+      var kx = r.width / cv.width, ky = r.height / cv.height
+      var db = (g.databases && g.databases.SpellStates) || {}
+      var html = ''
+      ;(fm.getFighters ? fm.getFighters() : []).forEach(function (id) {
+        var f = fm.getFighter(id)
+        if (!f || !f.data || !f.data.alive || !f.states || !f.states.length) return
+        if (f.data.stats && f.data.stats.invisibilityState === 1) return
+        var a = am.getActor(id)
+        if (!a || !a.bbox) return
+        var seen = {}, pills = []
+        f.states.forEach(function (s) {
+          if (seen[s]) return; seen[s] = 1
+          var st = db[s], l = st && label(st.nameId)
+          if (l && l.txt) pills.push(l)
+        })
+        if (!pills.length) return
+        var p = ms.convertSceneToCanvasCoordinate((a.bbox[0] + a.bbox[1]) / 2, a.bbox[2])
+        var x = r.left - pr.left + p.x * kx, y = r.top - pr.top + p.y * ky
+        var more = pills.length > 4 ? '<i class="more">+' + (pills.length - 4) + '</i>' : ''
+        html += '<div class="laboStatePills" style="left:' + Math.round(x) + 'px;top:' + Math.round(y) + 'px">' +
+          pills.slice(0, 4).map(function (l) {
+            var t = l.txt.length > 16 ? l.txt.slice(0, 15) + '…' : l.txt
+            return '<i style="border-color:' + l.color + ';color:' + l.color + '" title="' + esc(l.txt) + '">' + esc(t) + '</i>'
+          }).join('') + more + '</div>'
+      })
+      if (layer.innerHTML !== html) layer.innerHTML = html
+    } catch (e) {}
+  }, 250)
+})()

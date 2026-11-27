@@ -203,5 +203,20 @@ const t = (name, ok) => { console.log(ok ? 'OK ' : 'ÉCHEC', name); if (!ok) pro
     t('Ébène : coup direct inchangé', e.life === 400)
   }
 
+  { // Glyphe d'Escapade (glyphe-aura 1091) : fuite tant qu'on est dedans
+    const { f, r, a } = scene()
+    cast(f, r, r, fx(1091, 4518, { diceSide: 6, rawZone: 'G2', duration: 2 }))
+    fight._updateAuras(f)
+    const aura = x => (x.buffs || []).filter(b => b.aura).length
+    t('aura : effet sur le lanceur dans le glyphe', aura(r) > 0)
+    t('aura : rien hors du glyphe', aura(a) === 0)
+    fight._updateAuras(f)
+    t('aura : pas de cumul', aura(r) === 1)
+    r.cell = at(5, 0); fight._updateAuras(f)
+    t('aura : retirée en sortant', aura(r) === 0)
+    a.cell = at(1, 1); fight._updateAuras(f)
+    t('aura : un allié qui entre la reçoit', aura(a) === 1)
+  }
+
   process.exit(process.exitCode || 0)
 })().catch(e => { console.error(e); process.exit(1) })

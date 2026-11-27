@@ -723,9 +723,10 @@ function critCheck(expr, ctx) {
       cur = code === code.toUpperCase() ? ctx.total(key) : ctx.base(key); label = name + (code === code.toUpperCase() ? '' : ' (base)')
     } else if (code === 'PL') { cur = ctx.level; label = 'Niveau' }
     else if (code === 'PG') { cur = ctx.breed; label = 'Classe' }
+    else if (code === 'Oo') { cur = ctx.weaponType; label = 'Arme' } // arme légendaire : une arme du même type équipée
     else return true
     const ok = op === '>' ? cur > v : op === '<' ? cur < v : op === '=' ? cur === v : op === '!' ? cur !== v : true
-    if (!ok) fails.push(op === '>' ? `${label} ≥ ${v + 1} (${cur})` : op === '<' ? `${label} ≤ ${v - 1} (${cur})` : code === 'PG' ? 'réservé à une autre classe' : `${label} ${op} ${v}`)
+    if (!ok) fails.push(op === '>' ? `${label} ≥ ${v + 1} (${cur})` : op === '<' ? `${label} ≤ ${v - 1} (${cur})` : code === 'PG' ? 'réservé à une autre classe' : code === 'Oo' ? `il faut une arme de type « ${(ctx.typeName && ctx.typeName(v)) || v} » équipée` : `${label} ${op} ${v}`)
     return ok
   }
   const evalExpr = s => {
@@ -738,7 +739,7 @@ function critCheck(expr, ctx) {
   return { ok, why: fails.join(', ') }
 }
 async function labValidate(c, entries) {
-  const items = await exports.getClass('Items')
+  const items = await exports.getClass('Items'), types = await exports.getClass('ItemTypes')
   let keep = (entries || []).filter(x => items[x.gid])
   const problems = []
   const drop = (x, why) => { problems.push({ pos: x.pos, gid: x.gid, name: items[x.gid].nameId, why }); keep = keep.filter(y => y !== x) }
@@ -758,7 +759,9 @@ async function labValidate(c, entries) {
     const probe = { ...c, labEquip: keep, labProblems: undefined }
     const stats = (await statsMessage(probe)).stats
     const val = (k, base) => { const s = stats[k]; if (!s) return 0; return base ? (s.base || 0) + (s.additionnal || 0) : (s.base || 0) + (s.additionnal || 0) + (s.objectsAndMountBonus || 0) + (s.alignGiftBonus || 0) + (s.contextModif || 0) }
-    const ctx = { total: k => val(k, false), base: k => val(k, true), level: c.level, breed: c.breed }
+    const weapon = keep.find(x => x.pos === 1)
+    const ctx = { total: k => val(k, false), base: k => val(k, true), level: c.level, breed: c.breed,
+      weaponType: weapon ? items[weapon.gid].typeId : 0, typeName: id => (types[id] || {}).nameId }
     const bad = keep.map(x => [x, critCheck(items[x.gid].criteria, ctx)]).filter(([, r]) => !r.ok)
     if (!bad.length) break
     for (const [x, r] of bad) drop(x, 'condition : ' + (r.why || items[x.gid].criteria))
@@ -1023,6 +1026,7 @@ fight.init({
   labWeapon: (...a) => labWeapon(...a),
   labEnded: (s, won) => { s.labLast = { ...(s.labLast || {}), state: won ? 'victoire' : 'défaite', at: Date.now() } },
   getClass: (...a) => exports.getClass(...a),
+  breedSpells: (...a) => breedSpells(...a),
   log: (...a) => log(...a),
 })
 

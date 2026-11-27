@@ -71,7 +71,7 @@ function fighterInfos(f) {
   }
   const m = f.monster
   return G.T('GameFightMonsterInformations', { ...base, creatureGenericId: m.id, creatureGrade: m.grade, creatureLevel: m.level,
-    monsterLevel: m.level, _name: m.name, _isBoss: false, _isBomb: false, _isCreature: !!f.summoner,
+    monsterLevel: m.level, _name: m.name, _isBoss: false, _isBomb: !!(DATA && DATA.bombs && DATA.bombs[m.id]), _isCreature: !!f.summoner,
     _canTackle: true, _canBePushed: true, _canBeCarried: true, _canSwitchPos: true, staticInfos: m.staticInfos })
 }
 
@@ -208,13 +208,29 @@ async function allyStats(f, fight) {
 }
 // après une action d'un allié : le client remet à jour les PA/PM/PV affichés du personnage contrôlé
 async function refreshAlly(fight, f) { if (f && (f.ally || f.controllable)) fight.session.send('FighterStatsListMessage', { stats: await allyStats(f, fight) }) }
+// ordre de la barre : celui de la classe puis les sorts communs (un objet aux clés numériques se trie tout seul par numéro)
+async function spellOrder(f) {
+  const ids = Object.keys(f.spells || {}).map(Number)
+  let order = []
+  if (f.character && G.breedSpells) order = (await G.breedSpells(f.character).catch(() => [])).map(x => x.spellId)
+  else if (f.monster) order = f.monster.spells || []
+  return [...order.filter(id => ids.includes(id)), ...ids.filter(id => !order.includes(id))]
+}
 async function slaveSwitch(fight, f) {
   const s = fight.session
-  const spells = Object.entries(f.spells || {}).map(([id, lvl], i) => G.T('SpellItem', { spellId: Number(id), spellLevel: lvl, position: i }))
+  const ids = await spellOrder(f)
+  const spells = ids.map((id, i) => G.T('SpellItem', { spellId: id, spellLevel: f.spells[id], position: i }))
   s.send('SlaveSwitchContextMessage', { summonerId: playerOf(fight).id, slaveId: f.id, slaveSpells: spells, slaveStats: await allyStats(f, fight) })
   // barre de sorts de l'allié (le client la range sur le personnage contrôlé)
-  s.send('ShortcutBarContentMessage', { barType: 1, shortcuts: Object.keys(f.spells || {}).slice(0, 20)
-    .map((id, i) => G.T('ShortcutSpell', { slot: i, spellId: Number(id) })) })
+  s.send('ShortcutBarContentMessage', { barType: 1, shortcuts: ids.slice(0, 30).map((id, i) => G.T('ShortcutSpell', { slot: i, spellId: id })) })
+}
+// barre de sorts du personnage principal (entityType 0 : même si le client contrôlait un allié juste avant)
+async function mainBar(fight) {
+  const p = playerOf(fight)
+  if (!p) return
+  const ids = await spellOrder(p)
+  fight.session.send('ShortcutBarContentMessage', { barType: 1, entityType: 0, entityId: p.id,
+    shortcuts: ids.slice(0, 30).map((id, i) => G.T('ShortcutSpell', { slot: i, spellId: id })) })
 }
 const occupied = (fight, cell, except) => fight.fighters.some(f => f.alive && f.cell === cell && f !== except && !f.carriedBy)
 function sequence(s, author, type, actionId, fn) {
@@ -222,7 +238,7 @@ function sequence(s, author, type, actionId, fn) {
   s._seqDepth = (s._seqDepth || 0) + 1
   try { fn() } finally { s._seqDepth-- }
   // murs de bombes recalculés après chaque action complète (pose, explosion, déplacement, poussée…)
-  if (!s._seqDepth && s.fight && s.fight.phase === 'fighting') { hareRapprochement(s.fight); updateWalls(s.fight) }
+  if (!s._seqDepth && s.fight && s.fight.phase === 'fighting') { hareRapprochement(s.fight); updateWalls(s.fight); updateAuras(s.fight) }
   s.send('SequenceEndMessage', { actionId, authorId: author, sequenceType: type })
 }
 
@@ -330,6 +346,7 @@ function endTurn(fight, f) {
   fireTriggers(fight, f, /TE/)
   wallsAtTurnEnd(fight, f)
   chTurnEnd(fight, f)
+  if (f.alive && f.monster && f.monster.id === 3120 && f.summoner) { journal(fight, `  ${nameOf(f)} explose à la fin de son tour`); sequence(s, f.id, 1, 0, () => kill(fight, f, f)) }
   s.send('GameFightTurnEndMessage', { id: f.id })
   // le client confirme qu'il a fini d'afficher le tour avant de passer au suivant
   fight.waitingReady = true
@@ -481,53 +498,51 @@ function lineOfSight(fight, from, to, caster) {
 }
 
 // ------------------------------------------------------------------ zones (rawZone : P, C2, X1, L3, T1, O2, G1, a…)
-function zoneCells(fight, caster, target, raw) {
-  const kind = (raw || 'P')[0]
-  const params = String(raw || '').slice(1).split(',').map(n => parseInt(n, 10))
-  const size = params[0] || 0
-  const minSize = ['C', 'X', 'G', '+', '*', 'V', 'U', 'D'].includes(kind) ? params[1] || 0 : 0
-  const t = P(target), cpos = P(caster.cell)
-  const dirX = Math.sign(t.x - cpos.x), dirY = Math.sign(t.y - cpos.y)
-  // axe principal lanceur -> cible (cônes, demi-cercles) ; lanceur sur la cible : son orientation
-  const ax = Math.abs(t.x - cpos.x) >= Math.abs(t.y - cpos.y) && (t.x !== cpos.x || t.y === cpos.y)
-  const sgn = (ax ? dirX : dirY) || 1
-  const out = []
-  for (let c = 0; c < 560; c++) {
-    const p = P(c), dx = p.x - t.x, dy = p.y - t.y, d = Math.abs(dx) + Math.abs(dy)
-    const along = (ax ? dx : dy) * sgn, perp = Math.abs(ax ? dy : dx)
-    const diag = Math.abs(dx) === Math.abs(dy), cheb = Math.max(Math.abs(dx), Math.abs(dy))
-    let ok = false
-    switch (kind) {
-      case 'P': ok = d === 0; break
-      case 'C': ok = d <= size; break
-      case 'O': ok = d === size; break
-      case 'X': ok = (dx === 0 || dy === 0) && d <= size; break
-      case 'Q': ok = (dx === 0 || dy === 0) && d <= size && d > 0; break // croix sans le centre
-      case '+': ok = diag && cheb <= size; break // croix en diagonale
-      case '#': ok = diag && cheb <= size && d > 0; break // croix diagonale sans le centre
-      case '*': ok = ((dx === 0 || dy === 0) && d <= size) || (diag && cheb <= size); break // étoile
-      case 'V': ok = along >= 0 && perp <= along && along <= size; break // cône qui s'ouvre en s'éloignant du lanceur
-      case 'U': ok = d <= size && along >= 0; break // demi-cercle
-      case 'D': ok = d <= size && d % 2 === 0; break // damier
-      case 'W': ok = cheb === size; break // contour de carré
-      case 'I': ok = d > size; break // cercle inversé : tout sauf le rayon
-      case 'R': ok = Math.abs(dx) <= size && Math.abs(dy) <= (params[1] || size); break // rectangle
-      case '-': ok = d <= size && (ax ? dx === 0 : dy === 0); break // ligne perpendiculaire
-      case '/': case 'l': ok = d <= size && perp === 0 && along >= 0; break // ligne
-      case 'G': case 'B': ok = Math.max(Math.abs(dx), Math.abs(dy)) <= size; break
-      case 'L': // ligne qui part de la cible en s'éloignant du lanceur
-        ok = d <= size && ((dirX !== 0 && dy === 0 && Math.sign(dx) !== -dirX) || (dirY !== 0 && dx === 0 && Math.sign(dy) !== -dirY))
-        break
-      case 'T': // perpendiculaire à l'axe lanceur -> cible
-        ok = d <= size && (dirX !== 0 ? dx === 0 : dy === 0)
-        break
-      case 'a': case 'A': ok = true; break
-      default: ok = d === 0
-    }
-    if (ok && minSize && d < minSize) ok = false
-    if (ok) out.push(c)
+// Copie des fonctions de forme du client (getSpellEffectZone) : mêmes cases des deux côtés.
+const SHAPE_MIN = new Set(['X', 'T', 'C', 'Q', '+', '#', '-', 'U', 'R'])
+const ZONE_FN = (() => {
+  const circle = (e, t, i, n) => { const o = []; if (i === 0) o.push([e, t]); for (let a = i || 1; a <= n; a++) for (let r = 0; r < a; r++) { const s = a - r; o.push([e + r, t - s], [e + s, t + r], [e - r, t + s], [e - s, t - r]) } return o }
+  const cross = (e, t, i, n) => { const o = []; if (i === 0) o.push([e, t]); for (let a = i || 1; a <= n; a++) o.push([e - a, t], [e + a, t], [e, t - a], [e, t + a]); return o }
+  const diag = (e, t, i, n) => { const o = []; if (i === 0) o.push([e, t]); for (let a = i || 1; a <= n; a++) o.push([e - a, t - a], [e - a, t + a], [e + a, t - a], [e + a, t + a]); return o }
+  const star = (e, t, i, n) => cross(e, t, i, n).concat(diag(e, t, 1, n))
+  const ring = (e, t, a) => { const o = [[e - a, t], [e + a, t], [e, t - a], [e, t + a], [e - a, t - a], [e - a, t + a], [e + a, t - a], [e + a, t + a]]; for (let r = 1; r < a; r++) o.push([e + a, t + r], [e + a, t - r], [e - a, t + r], [e - a, t - r], [e + r, t + a], [e - r, t + a], [e + r, t - a], [e - r, t - a]); return o }
+  const square = (e, t, i, n) => { const o = []; if (i === 0) o.push([e, t]); for (let a = i || 1; a <= n; a++) o.push(...ring(e, t, a)); return o }
+  const contour = (e, t, i, n) => { const o = []; for (let a = i || 1; a <= n; a++) o.push(...ring(e, t, a)); return o }
+  const cone = (e, t, i, n, o, a) => { const r = []; for (let s = i; s <= n; s++) { const c = e + s * o, l = t + s * a; r.push([c, l]); for (let d = 1; d <= s; d++) r.push([c + d * a, l - d * o], [c - d * a, l + d * o]) } return r }
+  const half = (e, t, i, n, o, a) => { const r = []; if (i === 0) r.push([e, t]); for (let s = i || 1; s <= n; s++) { const c = e - s * o, l = t - s * a; r.push([c + s * a, l - s * o], [c - s * a, l + s * o]) } return r }
+  const line = (e, t, i, n, o, a) => { const r = []; for (let s = i; s <= n; s++) r.push([e + o * s, t + a * s]); return r }
+  const perp = (e, t, i, n, o, a) => { const r = []; if (i === 0) r.push([e, t]); for (let s = i || 1; s <= n; s++) r.push([e + a * s, t - o * s], [e - a * s, t + o * s]); return r }
+  const rect = (e, t, i, n, o, a, r, s) => { const c = []; for (let l = r; l <= s; l++) for (let d = i; d <= n; d++) c.push([e + a * l + o * d, t - o * l + a * d], [e - a * l + o * d, t + o * l + a * d]); return c }
+  return {
+    X: [cross], L: [line, 1], T: [perp, 1], C: [circle], O: [(e, t, i, n) => circle(e, t, n, n)], '+': [diag], G: [square], B: [square],
+    V: [cone, 1], W: [contour], '/': [line, 1], '-': [perp, 1], U: [half, 1], Q: [cross, 0, 1], '#': [diag, 0, 1], '*': [star],
+    I: [(e, t, i, n) => circle(e, t, n, 39)], R: [rect, 1],
   }
-  return out
+})()
+function zoneCells(fight, caster, target, raw) {
+  raw = String(raw || 'P')
+  const kind = raw[0]
+  if (kind === 'a' || kind === 'A') { const all = []; for (let c = 0; c < 560; c++) all.push(c); return all }
+  const p = raw.length > 1 ? raw.slice(1).split(',').map(n => parseInt(n, 10)) : []
+  const shape = ZONE_FN[kind]
+  if (kind === 'D') { // damier (absent de la table du client)
+    const size = p[0] || 0, t = P(target), out = []
+    for (let c = 0; c < 560; c++) { const q = P(c), d = Math.abs(q.x - t.x) + Math.abs(q.y - t.y); if (d <= size && d % 2 === 0) out.push(c) }
+    return out
+  }
+  if (!shape) return [target]
+  // parseZone du client : taille 1 par défaut, taille minimale en 2e paramètre pour les formes qui en ont une
+  let size = 1, min = 0, minW = 0, width = 1
+  if (kind === 'R') { if (p[0] >= 0) size = p[0]; if (p[1] >= 0) width = p[1]; if (p[2] >= 0) min = p[2]; if (p[3] >= 0) minW = p[3] }
+  else { if (p.length) size = p[0] || 0; if (p.length >= 2 && SHAPE_MIN.has(kind) || p.length >= 4) min = p[1] || 0 }
+  const [fn, directed, noCenter] = shape
+  const t = P(target)
+  let dx = 0, dy = 0
+  if (directed) { const c = P(caster.cell); dx = Math.sign(t.x - c.x); dy = Math.sign(t.y - c.y) }
+  const pts = fn(t.x, t.y, noCenter ? min || 1 : min, size, dx, dy, minW, width)
+  const out = new Set()
+  for (const [x, y] of pts) { const c = cellAt(x, y); if (c >= 0) out.add(c) }
+  return [...out]
 }
 
 function targetsFor(fight, caster, cells, mask) {
@@ -635,6 +650,21 @@ function loseLife(fight, source, target, amount, effectId) {
       journal(fight, `  ${nameOf(guard)} intercepte les dommages destinés à ${nameOf(target)}`)
       return loseLife(fight, source, guard, amount, effectId)
     } finally { fight._intercepting = false }
+  }
+  // partage des dommages (1061, Harmonie de Hanshi et Shihan) : le coup est réparti entre tous ceux qui partagent
+  const share = !fight._sharing && amount > 0 && (target.buffs || []).find(b => b.kind === 'share')
+  if (share) {
+    const group = fight.fighters.filter(x => x.alive && (x.buffs || []).some(b => b.kind === 'share' && b.group === share.group))
+    if (group.length > 1) {
+      fight._sharing = true
+      try {
+        const part = Math.ceil(amount / group.length)
+        journal(fight, `  dommages partagés entre ${group.map(nameOf).join(', ')} (${part} chacun)`)
+        let total = 0
+        for (const x of group) total += loseLife(fight, source, x, part, effectId) || 0
+        return total
+      } finally { fight._sharing = false }
+    }
   }
   // dommages indirects (glyphe, piège, poison de début ou de fin de tour) : bonus du lanceur (Dofus Ébène) et de la cible
   const ctx = fight._ctx || {}
@@ -1055,6 +1085,9 @@ function applyEffect(fight, caster, cell, e, crit, spellId) {
   if (SUMMON_EFFECTS.has(id)) {
     const count = fight.fighters.length
     const zone = String(e.rawZone || 'P')
+    // bombe lancée sur une case occupée : pas de bombe, mais son explosion immédiate sur la cible (instantSpellId)
+    const bomb = DATA.bombs && DATA.bombs[e.diceNum]
+    if (bomb && bomb.instantSpellId && occupied(fight, cell)) { castSub(fight, caster, cell, bomb.instantSpellId, e.diceSide || 1); return }
     // « ;356 » : case fixe ; autre zone que P sur une case prise (Karne sous Dark Vlad) : la case libre la plus proche
     summon(fight, caster, zone[0] === ';' ? nearestFree(fight, Number(zone.slice(1))) : zone[0] !== 'P' && occupied(fight, cell) ? nearestFree(fight, cell) : cell, e)
     const born = fight.fighters.length > count && fight.fighters[fight.fighters.length - 1]
@@ -1132,8 +1165,15 @@ function applyEffect(fight, caster, cell, e, crit, spellId) {
     else if (id === 406) removeSpellEffects(fight, caster, t, e.value)
     else if (id === 1036) { // réduit le temps de relance d'un sort
       const sp = e.diceNum, n = e.value || roll(e) || 1
-      if (t.lastCast && t.lastCast[sp] !== undefined) t.lastCast[sp] -= n
-      fight.session.send('GameActionFightSpellCooldownVariationMessage', { actionId: 1036, sourceId: caster.id, targetId: t.id, spellId: sp, value: -n })
+      const spl0 = DATA.spells[sp], lv0 = spl0 && DATA.levels[spl0.spellLevels[Math.max(0, Math.min(spl0.spellLevels.length, (t.spells || t.spellGrades || {})[sp] || 1) - 1)]]
+      if (!(t.lastCast && t.lastCast[sp] !== undefined) && lv0 && lv0.initialCooldown) { t.initialCut = t.initialCut || {}; t.initialCut[sp] = (t.initialCut[sp] || 0) + n } // relance initiale (Shulshok d'Ul'Khan)
+      if (t.lastCast && t.lastCast[sp] !== undefined) {
+        t.lastCast[sp] -= n
+        // le client attend la relance restante (forceCooldown), pas la variation
+        const spl = DATA.spells[sp], lv = spl && DATA.levels[spl.spellLevels[Math.max(0, Math.min(spl.spellLevels.length, (t.spells || {})[sp] || 1) - 1)]]
+        const left = Math.max(0, ((lv && lv.minCastInterval) || 0) - (fight.round - t.lastCast[sp]))
+        fight.session.send('GameActionFightSpellCooldownVariationMessage', { actionId: 1036, sourceId: caster.id, targetId: t.id, spellId: sp, value: left })
+      }
     }
     else if (id === 2018) for (const m of [...(fight.marks || [])].filter(m => m.author === t.id)) removeMark(fight, m) // dissipe les glyphes de la cible
     else if (id === 141) kill(fight, caster, t)
@@ -1284,9 +1324,15 @@ function canCast(fight, caster, level, from, cell, spellId) {
     const done = target ? ((caster.castsOn || {})[spellId + ':' + target.id] || 0) : 0
     if (target && done >= level.maxCastPerTarget + ((caster.perTargetBonus || {})[spellId] || 0)) return 'Plus de lancers possibles sur cette cible ce tour.'
   }
-  const last = (caster.lastCast || {})[spellId]
-  if (level.minCastInterval && last !== undefined && fight.round - last < level.minCastInterval) return 'Sort en cours de relance.'
+  if (cooldownLeft(fight, caster, spellId, level) > 0) return 'Sort en cours de relance.'
   return null
+}
+// tours de relance restants ; relance initiale (initialCooldown) tant que le sort n'a jamais été lancé
+function cooldownLeft(fight, f, spellId, level) {
+  const last = (f.lastCast || {})[spellId]
+  if (last !== undefined) return Math.max(0, (level.minCastInterval || 0) - (fight.round - last))
+  if (level.initialCooldown) return Math.max(0, level.initialCooldown + 1 - fight.round - ((f.initialCut || {})[spellId] || 0))
+  return 0
 }
 
 function dirTo(from, to, fallback) {
@@ -1500,6 +1546,7 @@ async function monsterSpells(f) {
 // Profil choisi d'après les sorts (ou imposé dans le scénario)
 function aiProfile(fight, f, spells) {
   if (AI_PROFILES.includes(f.ai)) return f.ai
+  if (bossKind(f) === 'ulkhan') return 'aggressive' // ses sorts portent loin : en « tactique », il fuyait
   const dmg = spells.filter(sp => sp.lvl.effects.some(e => ELEMENT[e.effectId] && !(e.duration > 0)))
   const helps = spells.some(sp => sp.lvl.range > 0 && sp.lvl.effects.some(e => e.effectId === 108 ||
     (e.duration > 0 && STAT[e.effectId] && STAT[e.effectId][1] && /a/.test(String(e.targetMask || '')))))
@@ -1743,9 +1790,17 @@ function aiPlanOf(profile, g) {
 async function monsterTurn(fight, f) {
   const alive = () => fight.phase === 'fighting' && f.alive && fight.timeline[fight.turn] === f
   await sleep(500)
-  const spells = await monsterSpells(f)
-  const profile = aiProfile(fight, f, spells)
+  const all = await monsterSpells(f)
+  const profile = aiProfile(fight, f, all)
   const ctx = { moved: {}, casts: 0 }
+  // sorts d'illusions (1097, Multicomte…) : lancés en fin de tour, une fois les déplacements faits, sinon le lanceur
+  // bouge après coup et le dédoublement ne sert à rien
+  // sorts de mécanique lancés dès que possible (Shulshok d'Ul'Khan : retour aux positions de départ)
+  for (const sp of all.filter(sp => (BOSS_OPENERS[bossKind(f)] || []).includes(sp.id))) {
+    if (alive() && !canCast(fight, f, sp.lvl, f.cell, f.cell, sp.id) && await castSpell(fight, f, sp.id, f.cell)) await sleep(1000)
+  }
+  const late = all.filter(sp => sp.lvl.effects.some(e => e.effectId === 1097))
+  let spells = all.filter(sp => !late.includes(sp)), lastPhase = false
   for (let step = 0; step < 15 && alive(); step++) {
     const enemies = fight.fighters.filter(x => x.alive && x.team !== f.team && !(x.buffs || []).some(b => b.kind === 'invisible'))
     if (!enemies.length) break
@@ -1757,11 +1812,12 @@ async function monsterTurn(fight, f) {
     ctx.main = enemies.slice().sort((a, b) => weight(a) - weight(b))[0]
     const g = aiGenerators(fight, f, spells, ctx)
     let action = null
-    for (const name of aiPlan(profile, g)) {
+    for (const name of lastPhase ? ['attack', 'boostSelf'] : aiPlan(profile, g)) {
       if (!name || !g[name]) continue
       action = g[name]()
       if (action) break
     }
+    if (!action && !lastPhase && late.length) { lastPhase = true; spells = late; step--; continue }
     if (!action) break
     if (action.type === 'cast') {
       const ok = await castSpell(fight, f, action.sp.id, action.cell)
@@ -1886,6 +1942,7 @@ function addBuff(fight, caster, target, e, spellId) {
   if (id === 9) { base.kind = 'dodgeBack'; base.pct = e.diceNum || 0; base.cells = e.diceSide || 1; target.buffs.push(base); return triggered(base.pct, base.cells, 0) }
   if (id === 79) { base.kind = 'gamble'; base.pct = e.value || 50; base.mul = e.diceNum || 2; base.heal = e.diceSide || 1; target.buffs.push(base); return triggered(e.diceNum, e.diceSide, e.value) }
   if (id === 1044) { base.kind = 'immune'; base.spell = e.diceNum; target.buffs.push(base); const sp = DATA && DATA.spells[e.diceNum]; journal(fight, `  ${nameOf(target)} : immunisé contre ${sp ? sp.nameId : 'sort ' + e.diceNum}`); return triggered(e.diceNum, 0, 0) }
+  if (id === 1061) { base.kind = 'share'; base.group = `${spellId}:${caster.id}`; target.buffs.push(base); journal(fight, `  ${nameOf(target)} : dommages partagés`); return triggered(0, 0, 0) }
   if (id === 781) { base.kind = 'minimize'; target.buffs.push(base); journal(fight, `  ${nameOf(target)} : effets minimisés`); return triggered(0, 0, 0) }
   if (id === 140) { base.kind = 'skipTurn'; target.buffs.push(base); journal(fight, `  ${nameOf(target)} passera son prochain tour`); return triggered(0, 0, 0) }
   if (id === 1134 || id === 1136) { // chaque x PA / PM utilisés font perdre y PV
@@ -2055,8 +2112,8 @@ function trigToken(tok, ev) {
     case 'DG': return dmg && !!ev.glyph
     case 'DP': return dmg && !!ev.trap
     case 'DI': return dmg && !!ev.summon
-    case 'DM': return dmg && !!ev.melee
-    case 'DR': return dmg && !ev.melee
+    case 'DM': return dmg && !!ev.melee && !ev.push // dommages de poussée : ni mêlée ni distance (échange de Nileza)
+    case 'DR': return dmg && !ev.melee && !ev.push
     case 'DTB': return dmg && ev.phase === 'start'
     case 'DTE': return dmg && ev.phase === 'end'
     case 'H': return heal
@@ -2089,7 +2146,7 @@ const trigMatches = (trig, ev) => String(trig).split('|').some(alt => alt.split(
 function damageEvent(fight, source, target, effectId) {
   const c = fight._ctx || {}
   return { kind: 'damage', el: (ELEMENT[effectId] || [])[0], ally: source.team === target.team, melee: G.dist(source.cell, target.cell) <= 1,
-    weapon: !!fight._weaponHit, glyph: !!c.glyph, trap: !!c.trap, phase: c.phase, summon: !!source.summoner }
+    weapon: !!fight._weaponHit, glyph: !!c.glyph, trap: !!c.trap, phase: c.phase, summon: !!source.summoner, push: effectId === 80 }
 }
 function withCtx(fight, ctx, fn) {
   const before = fight._ctx
@@ -2136,7 +2193,7 @@ function removeBuff(f, b, fight) {
 function tickBuffs(fight, who) {
   for (const f of fight.fighters) for (const b of [...(f.buffs || [])]) {
     const src = byId(fight, b.sourceId)
-    if (b.sourceId === who.id || ((!src || !src.alive) && f === who)) {
+    if (b.tickTarget ? f === who : (b.sourceId === who.id || ((!src || !src.alive) && f === who))) {
       b.turns--
       if (b.turns <= 0) removeBuff(f, b, fight)
     }
@@ -2179,7 +2236,7 @@ function armorReduce(fight, source, target, amount) {
 // les données survivent au rechargement à chaud : un mur ou un glyphe peut se déclencher sans passer par loadData
 let DATA = global.__laboData || null
 async function loadData() {
-  if (DATA) return DATA
+  if (DATA) { if (!DATA.playable) DATA.playable = playableSummons(DATA); return DATA }
   const [monsters, spells, levels, spellEffects, states, bombs] = await Promise.all(['Monsters', 'Spells', 'SpellLevels', 'SpellEffects', 'SpellStates', 'SpellBombs']
     .map(c => G.getClass(c).catch(e => { G.log(`données ${c} indisponibles : ${e.message}`); return {} })))
   // SpellEffects : identifiants des effets par niveau de sort (dans l'ordre), utilisés par le client pour dessiner les glyphes
@@ -2190,7 +2247,22 @@ async function loadData() {
   }
   for (const k in byLevel) byLevel[k].sort((a, b) => a - b)
   DATA = global.__laboData = { monsters, spells, levels, byLevel, spellEffects: spellEffects || {}, states: states || {}, bombs: bombs || {} }
+  DATA.playable = playableSummons(DATA)
   return DATA
+}
+// Monstres qu'un sort décrit comme « contrôlable » ou « maîtrisable » (Roublabot, Chaton, Arbre de vie, Épée Volante, Masque Grimaçant…) :
+// aucune donnée ne le dit, seule la description du sort d'invocation. On suit les sous-sorts sur 2 niveaux.
+function playableSummons(D) {
+  const out = new Set()
+  const walk = (id, depth) => {
+    const sp = D.spells[id]
+    for (const lid of (sp && sp.spellLevels) || []) for (const e of (D.levels[lid] || {}).effects || []) {
+      if ([181, 1011, 180].includes(e.effectId) && D.monsters[e.diceNum] && D.monsters[e.diceNum].canPlay) out.add(e.diceNum)
+      else if (depth < 2 && [1160, 792, 793, 1017, 1018, 1019, 2160, 2794].includes(e.effectId)) walk(e.diceNum, depth + 1)
+    }
+  }
+  for (const sp of Object.values(D.spells)) if (/contr[ôo]lable|ma[îi]trisable/i.test(String(sp.descriptionId || ''))) walk(sp.id, 0)
+  return out
 }
 const effectUids = (levelId, crit) => (DATA && DATA.byLevel[`${levelId}:${crit ? 1 : 0}`]) || []
 
@@ -2244,6 +2316,8 @@ function summon(fight, caster, cell, e) {
   const s = fight.session
   s.send('GameActionFightSummonMessage', { actionId: e.effectId, sourceId: caster.id, summon: fighterInfos(f) })
   s.send('GameFightTurnListMessage', turnList(fight))
+  // invocation jouable : le joueur la contrôle à son tour
+  if ((caster.isPlayer || caster.controllable) && DATA.playable && DATA.playable.has(data.id)) makeControllable(fight, caster, f)
 }
 
 // =================================================================== GLYPHES ET PIÈGES
@@ -2260,7 +2334,7 @@ function addMark(fight, caster, cell, e, castSpellId) {
   const raw = e.rawZone || (se && se.rawZone)
   const trap = e.effectId === 400
   const m = { id: nextMarkId++, author: caster.id, team: caster.team, spellId: e.diceNum, grade: e.diceSide || 1, castSpellId,
-    trap, endTurn: e.effectId === 402, mask: String(e.targetMask || 'A'), center: cell, cells: zoneCells(fight, caster, cell, raw), turns: trap ? 999 : (e.duration > 0 ? e.duration : 1) }
+    trap, endTurn: e.effectId === 402, aura: e.effectId === 1091, mask: String(e.targetMask || 'A'), center: cell, cells: zoneCells(fight, caster, cell, raw), turns: trap ? 999 : (e.duration > 0 ? e.duration : 1) }
   fight.marks = fight.marks || []
   fight.marks.push(m)
   const size = parseInt(String(raw).slice(1), 10) || 0
@@ -2290,28 +2364,36 @@ function markStopsPush(fight, f, cell) {
   return m.cells.includes(f.cell) || isWallBomb(fight, m, f) ? null : m
 }
 
-function fireMark(fight, m, f) {
+function fireMark(fight, m, f, unmark) {
   const author = byId(fight, m.author)
   if (!author) return
   const sp = DATA.spells[m.spellId]
   const lvl = sp && DATA.levels[sp.spellLevels[Math.max(0, Math.min(sp.spellLevels.length, m.grade) - 1)]]
-  if (!lvl) return
+  if (!lvl) { if (unmark) fight.session.send('GameActionFightUnmarkCellsMessage', { actionId: 310, sourceId: m.author, markId: m.id }); return }
   const s = fight.session
   const combo = m.wall ? wallCombo(fight, m) : 0
   if (m.wall) journal(fight, `  ${nameOf(f)} déclenche ${sp.nameId}${combo ? ` (combo +${combo} %)` : ''}`)
   sequence(s, author.id, 1, 0, () => {
     s.send('GameActionFightTriggerGlyphTrapMessage', { actionId: m.trap ? 306 : 307, sourceId: author.id, markId: m.id,
       triggeringCharacterId: f.id, triggeredSpellId: m.spellId })
+    // retrait du dessin dans la séquence : hors séquence, le client gardait le piège affiché (pièges de Frizz)
+    if (unmark) s.send('GameActionFightUnmarkCellsMessage', { actionId: 310, sourceId: m.author, markId: m.id })
     const uids = effectUids(lvl.id, false)
+    const before = m.endTurn && new Set(f.buffs || [])
     withCtx(fight, m.trap ? { trap: true } : { glyph: !m.wall }, () =>
       lvl.effects.forEach((e, i) => applyEffect(fight, author, m.trap ? m.center : f.cell, { ...e, _uid: uids[i], _grade: m.grade, _combo: combo }, false, m.spellId)))
+    // glyphe de fin de tour (Klime) : ce qu'il donne dure jusqu'au prochain tour de celui qui a fini dessus,
+    // pas jusqu'au tour de l'auteur du glyphe (sinon l'état protecteur tombait avant la vague de mort)
+    if (before) for (const b of (f.buffs || []).filter(b => !before.has(b))) b.tickTarget = true
   })
 }
 
 function triggerTrap(fight, f, m) {
   if (!m) return
-  if (!m.wall) removeMark(fight, m) // un mur reste en place
-  fireMark(fight, m, f)
+  if (m.wall) return fireMark(fight, m, f) // un mur reste en place
+  fight.marks = (fight.marks || []).filter(x => x !== m)
+  if (byId(fight, m.author)) fireMark(fight, m, f, true)
+  else fight.session.send('GameActionFightUnmarkCellsMessage', { actionId: 310, sourceId: m.author, markId: m.id })
 }
 
 // glyphes : au début du tour de chaque combattant qui s'y trouve ; durée décomptée au tour de leur auteur
@@ -2320,7 +2402,7 @@ function tickMarks(fight, f) {
   for (const m of [...(fight.marks || [])]) if (m.author === f.id && !m.trap && --m.turns <= 0) removeMark(fight, m)
 }
 function glyphsAtTurnStart(fight, f) {
-  for (const m of [...(fight.marks || [])].filter(m => !m.trap && !m.endTurn && m.cells.includes(f.cell) && concerns(m, f))) {
+  for (const m of [...(fight.marks || [])].filter(m => !m.trap && !m.endTurn && !m.aura && m.cells.includes(f.cell) && concerns(m, f))) {
     if (!f.alive) break
     fireMark(fight, m, f)
   }
@@ -2328,8 +2410,31 @@ function glyphsAtTurnStart(fight, f) {
 
 // Téléglyphe (1026) : déclenche les glyphes du lanceur sur la case visée, pour ceux qui s'y trouvent
 function forceGlyphs(fight, caster, cell) {
-  for (const m of [...(fight.marks || [])].filter(m => !m.trap && !m.wall && m.author === caster.id && m.cells.includes(cell)))
+  for (const m of [...(fight.marks || [])].filter(m => !m.trap && !m.wall && !m.aura && m.author === caster.id && m.cells.includes(cell)))
     for (const f of fight.fighters.filter(f => f.alive && m.cells.includes(f.cell) && concerns(m, f))) fireMark(fight, m, f)
+}
+
+// glyphe-aura (1091, Glyphe d'Escapade…) : ses effets valent tant qu'on est dedans, retirés dès qu'on en sort
+function updateAuras(fight) {
+  const marks = (fight.marks || []).filter(m => m.aura)
+  for (const f of fight.fighters) {
+    for (const b of [...(f.buffs || [])].filter(b => b.aura)) {
+      const m = marks.find(m => m.id === b.aura)
+      if (m && f.alive && m.cells.includes(f.cell) && concerns(m, f)) continue
+      removeBuff(f, b, fight)
+      fight.session.send('GameActionFightDispellEffectMessage', { actionId: 951, sourceId: b.sourceId, targetId: f.id, boostUID: b.uid, boostEffectId: b.uid })
+    }
+    if (!f.alive) continue
+    for (const m of marks) {
+      if (!m.cells.includes(f.cell) || !concerns(m, f) || (f.buffs || []).some(b => b.aura === m.id)) continue
+      const author = byId(fight, m.author), sp = DATA.spells[m.spellId]
+      const lvl = author && sp && DATA.levels[sp.spellLevels[Math.max(0, Math.min(sp.spellLevels.length, m.grade) - 1)]]
+      if (!lvl) continue
+      const before = new Set(f.buffs || []), uids = effectUids(lvl.id, false)
+      withCtx(fight, { glyph: true }, () => lvl.effects.forEach((e, i) => applyEffect(fight, author, f.cell, { ...e, _uid: uids[i], _grade: m.grade, _targets: [f] }, false, m.spellId)))
+      for (const b of (f.buffs || []).filter(b => !before.has(b))) { b.aura = m.id; b.turns = 999 }
+    }
+  }
 }
 
 // fin de tour : les murs (description des bombes) et les glyphes de fin de tour (effet 402)
@@ -2363,11 +2468,13 @@ function makeVulnerable(fight, f, by, why, turns = 1) {
   f.vulnUntil = controllerOf(fight, by).id
   f.vulnTurns = turns
   journal(fight, `  ★ ${nameOf(f)} devient vulnérable (${why}) jusqu'au prochain tour de ${nameOf(controllerOf(fight, by))}`)
+  G.info(fight.session, `★ ${nameOf(f)} devient vulnérable (${why})`) // signalé aussi dans le chat du jeu
   return true
 }
 // sorts passifs des boss : ils sont dans les données mais n'appartiennent à aucun monstre (comme ceux de Harebourg)
 const BOSS_PASSIVES = { klime: [3485], frizz: [3517], nileza: [3545], sylargh: [3606],
-  coeur: [6140], damadrya: [6112], belladone: [10833], mucane: [4208], vlad: [9219], ulkhan: [4254] }
+  coeur: [6140], damadrya: [6112], dojo: [4721], belladone: [10833], mucane: [4208], vlad: [9219], ulkhan: [4254] }
+const BOSS_OPENERS = { ulkhan: [4253] }
 // Glourséleste : un passif par version du boss, chacun visant son propre identifiant
 const GLOURS_PASSIVES = { 2864: 2511, 4347: 8285, 4745: 9617 }
 const passivesOf = f => { const k = bossKind(f); return k === 'glourseleste' ? [GLOURS_PASSIVES[f.monster.id]] : BOSS_PASSIVES[k] || null }
@@ -2380,24 +2487,29 @@ function bossStart(fight) {
   for (const f of fight.fighters.filter(f => f.alive && f.monster)) {
     const k = bossKind(f)
     if (k && !passivesOf(f)) setInvulnerable(fight, f)
-    if (k === 'dojo') for (const st of [435, 446]) addState(fight, f, f, { value: st, duration: -1 }, 0) // jauges Wukin et Wukang
     if (k === 'harebourg') {
       addState(fight, f, f, { value: 97, duration: -1 }, 0)
       // Carillon : à chaque début de tour, Bon vieux temps pose une croix de 3 sans son centre, qui tue au début du tour
       addBuff(fight, f, f, { effectId: 793, diceNum: 3644, diceSide: 1, value: 0, duration: -1, triggers: 'TB', targetMask: 'c', rawZone: 'P' }, 3642)
     }
   }
-  for (const f of fight.fighters.filter(f => f.alive && passivesOf(f))) {
-    for (const id of passivesOf(f)) castSub(fight, f, f.cell, id, 1)
-    // le sort est posé avant le premier tour : le retardement ne compte pas ce tour-là
-    for (const x of fight.fighters) for (const b of (x.buffs || []).filter(b => b.kind === 'delayed' && b.sourceId === f.id)) b.left++
-  }
+  // Ul'Khan : Démonstration de force invoque tout de suite (puis aux deux tours suivants) : lancée à son premier tour
+  for (const f of fight.fighters.filter(f => f.alive && passivesOf(f) && bossKind(f) !== 'ulkhan')) castPassives(fight, f)
+  // Souffle du Wukin : jauges Wukin et Wukang des élèves du Dojo (Fangshu, Ino-Naru, Kurookin, Lichangoro, Uchiwang)
+  if (kinds.has('dojo')) for (const f of fight.fighters.filter(f => f.alive && f.monster && [3922, 3926, 3928, 3930, 3934].includes(f.monster.id))) castSub(fight, f, f.cell, 4561, 1)
   // Végétation indomptable : le passif de chaque monstre de la salle de Belladone
   if (kinds.has('belladone')) for (const f of fight.fighters.filter(f => f.alive && f.monster && f.team === TEAM_DEFENDER && bossKind(f) !== 'belladone')) castSub(fight, f, f.cell, 10561, 1)
   for (const f of fight.fighters) for (const b of (f.buffs || []).filter(b => b.kind === 'state' && b.state === 56)) b.boss = true
   if (kinds.size) journal(fight, `Mécaniques de boss actives : ${[...kinds].join(', ')}`)
 }
+// le sort est posé avant le début du tour (combat ou tour du boss) : le retardement ne compte pas ce tour-là
+function castPassives(fight, f) {
+  f.passivesCast = true
+  for (const id of passivesOf(f)) castSub(fight, f, f.cell, id, 1)
+  for (const x of fight.fighters) for (const b of (x.buffs || []).filter(b => b.kind === 'delayed' && b.sourceId === f.id)) b.left++
+}
 function bossTurnStart(fight, f) {
+  if (bossKind(f) === 'ulkhan' && !f.passivesCast) castPassives(fight, f)
   hareTurnStart(fight, f)
   // Dark Vlad : les 10 coups doivent tomber dans le même tour
   const vlad = fight.fighters.find(x => x.alive && bossKind(x) === 'vlad')
@@ -2405,7 +2517,7 @@ function bossTurnStart(fight, f) {
   for (const x of fight.fighters.filter(x => x.vulnUntil === f.id)) {
     if (--x.vulnTurns > 0) continue
     x.vulnUntil = null
-    if (x.alive && !(bossKind(x) === 'mucane' && !hasState(x, 200))) { setInvulnerable(fight, x); journal(fight, `  ★ ${nameOf(x)} redevient invulnérable`) }
+    if (x.alive && !(bossKind(x) === 'mucane' && !hasState(x, 200))) { setInvulnerable(fight, x); journal(fight, `  ★ ${nameOf(x)} redevient invulnérable`); G.info(fight.session, `★ ${nameOf(x)} redevient invulnérable`) }
   }
 }
 // Klime : un allié poussé contre lui. Nileza : elle subit des dommages de poussée. Missiz Frizz : l'onde secondaire.
@@ -2669,6 +2781,11 @@ exports.labEdit = async function (s, b) {
     f.cell = c
     changes.push(`case ${c}`)
   }
+  if (b.cooldowns) { // relances et lancers du tour remis à zéro
+    for (const sp of Object.keys(f.lastCast || {})) s.send('GameActionFightSpellCooldownVariationMessage', { actionId: 1036, sourceId: f.id, targetId: f.id, spellId: Number(sp), value: 0 })
+    f.lastCast = {}; f.casts = {}; f.castsOn = {}
+    changes.push('relances remises à zéro')
+  }
   if (b.kill) { kill(fight, f, f); changes.push('tué') }
   s.send('GameFightSynchronizeMessage', { fighters: fight.fighters.map(fighterInfos) })
   // le personnage contrôlé : ses PA/PM/PV affichés
@@ -2690,7 +2807,8 @@ exports.fighters = s => {
   const cur = fight.timeline[fight.turn]
   return fight.timeline.filter(f => f.alive).map(f => ({ id: f.id, name: nameOf(f), team: f.team === TEAM_CHALLENGER ? 'allies' : 'enemies',
     life: f.life, maxLife: f.maxLife, ap: f.ap, mp: f.mp, maxAp: f.maxAp, maxMp: f.maxMp, cell: f.cell, current: f === cur,
-    summon: !!f.summoner, states: (f.buffs || []).filter(b => b.kind === 'state').map(b => DATA && DATA.states[b.state] ? String(DATA.states[b.state].nameId).replace(/<[^>]+>/g, '') : b.state),
+    summon: !!f.summoner, states: [...(f.vulnUntil ? [`★ Vulnérable (${f.vulnTurns || 1} tour${(f.vulnTurns || 1) > 1 ? 's' : ''})`] : []),
+      ...(f.buffs || []).filter(b => b.kind === 'state').map(b => DATA && DATA.states[b.state] ? String(DATA.states[b.state].nameId).replace(/<[^>]+>/g, '') : b.state)],
     buffs: (f.buffs || []).length }))
 }
 
@@ -2925,6 +3043,8 @@ exports.restore = async function (s, snap) {
   fight.ch = st.ch || []; fight.chs = st.chs || null; fight.deaths = st.deaths || []
   s.labLog = fight.log
   journal(fight, `— Rechargement : ${snap.label} —`)
+  // état ancien : les sorts ajoutés depuis (sorts communs…) rejoignent la barre du personnage
+  { const me = fight.fighters.find(f => f.isPlayer && !f.ally); if (me && s.character.spells) me.spells = { ...s.character.spells, ...(me.spells || {}) } }
   fight.timeline = st.timeline.map(id => fight.fighters.find(f => f.id === id))
   s.fight = fight
   const p = playerOf(fight)
@@ -2945,7 +3065,9 @@ exports.restore = async function (s, snap) {
     if (left > 0) cooldowns.push(G.T('GameFightSpellCooldown', { spellId: Number(spellId), cooldown: left }))
   }
   s.send('GameFightResumeMessage', { effects, marks: fight.marks.filter(m => m.msg).map(m => m.msg), gameTurn: fight.round,
-    fightStart: Math.floor(fight.started / 1000), idols: [], spellCooldowns: cooldowns, spellCasts: [], slavesInfo: [], summonCount: 0, bombCount: 0 })
+    fightStart: Math.floor(fight.started / 1000), idols: [], spellCooldowns: cooldowns, spellCasts: [], slavesInfo: [],
+    summonCount: fight.fighters.filter(f => f.alive && f.summoner === p.id && !(f.monster && DATA.bombs[f.monster.id])).length,
+    bombCount: fight.fighters.filter(f => f.alive && f.summoner === p.id && f.monster && DATA.bombs[f.monster.id]).length })
   s.send('GameFightTurnListMessage', turnList(fight))
   s.send('GameFightSynchronizeMessage', { fighters: fight.fighters.map(fighterInfos) })
   // caractéristiques du personnage à l'instant sauvegardé (PV, PA/PM restants)
@@ -2966,6 +3088,7 @@ exports.restore = async function (s, snap) {
   await new Promise(r => setTimeout(r, 1500))
   if (s.fight !== fight || fight.phase !== 'fighting') return
   s.send('GameFightTurnResumeMessage', { id: cur.id, ...turnClock(fight), remainingTime: fight.turnTime > 0 ? fight.turnTime / 100 : 0 })
+  if (cur === p) await mainBar(fight) // les bascules sur les alliés ont laissé la barre d'un allié
   playTurn(fight, cur)
   G.log(`état rechargé : ${snap.label}`)
 }
@@ -2996,4 +3119,5 @@ exports._removePoints = removePoints
 exports._teleport = teleport
 exports._targetsFor = targetsFor
 exports._spellPushDir = spellPushDir
+exports._updateAuras = (...a) => updateAuras(...a)
 exports._boss = { bossStart, bossTurnStart, pushTarget, kill, loseLife, hasState, removeState, rotateCell, hareRapprochement }

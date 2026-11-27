@@ -190,7 +190,9 @@ function setup(fighters) { const s = { send() {} }; const f = { id: 1, map, sess
     const a = pl(1, at(0, 6)), h = mon(-1, 3924, at(0, 0), 'Hanshi'), s = mon(-2, 3932, at(3, 0), 'Shihan')
     const f = setup([a, h, s])
     t('Hanshi et Shihan invulnérables', B.hasState(h, 56) && B.hasState(s, 56))
-    t('jauges de départ', B.hasState(h, 435) && B.hasState(h, 446))
+    t('jauges de départ à 5/10', B.hasState(h, 439) && B.hasState(h, 450) && B.hasState(s, 439) && B.hasState(s, 450))
+    B.loseLife(f, a, h, 50, 99)
+    t('coup reçu : Wukin monte, Wukang descend', B.hasState(h, 440) && !B.hasState(h, 439) && B.hasState(h, 449) && !B.hasState(h, 450))
     f.timeline = [a, h, s]; f.turn = 0
     F._castSub(f, h, h.cell, 4725, 2)
     t('Souffles Jumeaux : l\'autre devient vulnérable', !B.hasState(s, 56) && B.hasState(h, 56))
@@ -262,10 +264,13 @@ function setup(fighters) { const s = { send() {} }; const f = { id: 1, map, sess
   }
   { // Ul'Khan
     const a = pl(1, at(0, 5)), u = mon(-1, 3647, at(0, 0), 'Ul\'Khan'); const f = setup([a, u])
-    t('Ul\'Khan : Lourd et Enraciné au premier tour', (F._startOfTurn(f, u), B.hasState(u, 63) && B.hasState(u, 6)))
+    const turn = () => { B.bossTurnStart(f, u); F._startOfTurn(f, u) }
+    t('pas d\'invocation avant son premier tour', !f.fighters.some(x => x.monster && x.monster.id === 3655))
+    t('Ul\'Khan : Lourd et Enraciné au premier tour', (turn(), B.hasState(u, 63) && B.hasState(u, 6)))
     t('Shushen invoqué au tour 1', f.fighters.some(x => x.monster && x.monster.id === 3655))
-    F._startOfTurn(f, u); t('Shushkebab au tour 2', f.fighters.some(x => x.monster && x.monster.id === 3653))
-    F._startOfTurn(f, u); t('Shushuaïa au tour 3', f.fighters.some(x => x.monster && x.monster.id === 3654))
+    t('un seul Shushu au tour 1', !f.fighters.some(x => x.monster && [3653, 3654].includes(x.monster.id)))
+    turn(); t('Shushkebab au tour 2', f.fighters.some(x => x.monster && x.monster.id === 3653))
+    turn(); t('Shushuaïa au tour 3', f.fighters.some(x => x.monster && x.monster.id === 3654))
     a.cell = at(3, 5); F._castSub(f, u, u.cell, 4253, 1)
     t('Shulshok : retour aux positions de départ', rel(a.cell) === '0,5')
     t('Shulshok : invulnérable', B.hasState(u, 56))

@@ -135,7 +135,7 @@ async function listPresets(q) {
     return o && o !== 'test' ? o : 'donjon'
   }
   return presetRows.filter(p => !n || norm(p.name).includes(n) || p.monsters.some(id => all[id] && norm(all[id].nameId).includes(n))).map(p => ({
-    id: p.id, name: p.name, level: p.level, mapId: p.mapId, kind: kindOf(p), source: p.source === 'données' ? 'données' : 'papycha',
+    id: p.id, name: p.name, level: p.level, mapId: p.mapId, kind: kindOf(p), source: p.source === 'données' ? 'données' : p.source === 'vérifié en jeu' ? 'vérifié' : 'papycha',
     monsters: p.monsters.map(id => all[id]).filter(m => m && (m.grades || []).length).map(m => ({
       id: m.id, name: m.nameId, boss: !!m.isBoss, origin: originOf(m, races), stats: statSource(m.id),
       grades: m.grades.map(g => ({ grade: g.grade, level: g.level, life: g.lifePoints, ap: g.actionPoints, mp: g.movementPoints })),

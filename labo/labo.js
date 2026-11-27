@@ -766,7 +766,7 @@ function renderPresets() {
       const li = document.createElement('li')
       const boss = p.monsters.find(m => m.boss) || p.monsters[0]
       const names = p.monsters.map(m => m.name)
-      li.innerHTML = `<button title="${p.source === 'données' ? 'Salle absente de Papycha : compagnons estimés selon les monstres du donjon' : 'Salle du boss d\'après Papycha'}"><img alt="" loading="lazy" src="${boss ? boss.image : ''}" onerror="this.style.visibility='hidden'"><span><strong>${esc(p.name)}${p.kind !== 'donjon' ? originBadge(p.kind) : ''}</strong><small>Niv. ${p.level}${p.source === 'données' ? ', compagnons estimés' : ''}</small><small>${esc(names.join(', '))}</small></span></button>`
+      li.innerHTML = `<button title="${p.source === 'données' ? 'Salle absente de Papycha : compagnons estimés selon les monstres du donjon' : p.source === 'vérifié' ? 'Salle corrigée d\'après tes tests en jeu' : 'Salle du boss d\'après Papycha'}"><img alt="" loading="lazy" src="${boss ? boss.image : ''}" onerror="this.style.visibility='hidden'"><span><strong>${esc(p.name)}${p.kind !== 'donjon' ? originBadge(p.kind) : ''}</strong><small>Niv. ${p.level}${p.source === 'données' ? ', compagnons estimés' : ''}</small><small>${esc(names.join(', '))}</small></span></button>`
       li.querySelector('button').addEventListener('click', () => applyPreset(p))
       presetList.append(li)
     }
@@ -1027,7 +1027,7 @@ function renderFighters() {
       </div>
       <div class="grid" style="margin-top:4px"><label>Case<input type="number" data-k="cell" value="${f.cell}"></label></div>
       ${f.states.length ? `<small class="st">États : ${esc(f.states.join(', '))}</small>` : ''}
-      <div class="acts"><button class="ghost" data-a="apply">Appliquer</button><button class="ghost" data-a="dispel" ${f.buffs ? '' : 'disabled'}>Retirer les effets</button><button class="ghost" data-a="kill">Tuer</button></div>`
+      <div class="acts"><button class="ghost" data-a="apply">Appliquer</button><button class="ghost" data-a="dispel" ${f.buffs ? '' : 'disabled'}>Retirer les effets</button><button class="ghost" data-a="cd" title="Relances des sorts et lancers du tour remis à zéro">Relances à zéro</button><button class="ghost" data-a="kill">Tuer</button></div>`
     const send = async extra => {
       const body = { id: f.id, ...extra }
       try { await api('states/edit', { method: 'POST', body }); fightersSig = ''; toast(`${f.name} modifié.`); setTimeout(pollStates, 400) } catch (e) { toast(e.message, true) }
@@ -1040,6 +1040,7 @@ function renderFighters() {
     })
     li.querySelector('[data-a="dispel"]').addEventListener('click', () => send({ dispel: true }))
     li.querySelector('[data-a="kill"]').addEventListener('click', () => send({ kill: true }))
+    li.querySelector('[data-a="cd"]').addEventListener('click', () => send({ cooldowns: true }))
     li.querySelectorAll('input').forEach(i => i.addEventListener('keydown', e => { if (e.key === 'Enter') li.querySelector('[data-a="apply"]').click() }))
     ul.append(li)
   }
