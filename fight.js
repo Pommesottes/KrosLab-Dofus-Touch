@@ -1521,14 +1521,20 @@ function removePoints(fight, caster, t, k, n, dodgeable, e) {
 // Tacle : en quittant une case au contact d'ennemis, on perd une part de ses PM et PA
 // (chaque tacleur : fuite + 2 / (2 × (tacle + 2)), les parts se multiplient)
 const enemiesAround = (fight, f, cell) => fight.fighters.filter(x => x.alive && x !== f && x.team !== f.team && G.dist(x.cell, cell) === 1)
-function tackle(fight, f, cell) {
-  if (hasState(f, 96)) return // intaclable
+// PA et PM perdus en quittant cette case avec ces PM et PA (rien si personne ne tacle ou si la fuite suffit)
+function tackleLoss(fight, f, cell, mp, ap) {
+  if (hasState(f, 96)) return null // intaclable
   const tacklers = enemiesAround(fight, f, cell).filter(x => !hasState(x, 95)) // intacleur : ne tacle pas
-  if (!tacklers.length) return
+  if (!tacklers.length) return null
   let ratio = 1
   for (const t of tacklers) ratio *= Math.max(0, Math.min(1, (evadeOf(f) + 2) / (2 * (tackleOf(t) + 2))))
-  const mpLost = Math.floor(f.mp * (1 - ratio) + 0.5), apLost = Math.floor(f.ap * (1 - ratio) + 0.5)
-  if (!mpLost && !apLost) return
+  const mpLost = Math.floor(mp * (1 - ratio) + 0.5), apLost = Math.floor(ap * (1 - ratio) + 0.5)
+  return mpLost || apLost ? { tacklers, mpLost, apLost } : null
+}
+function tackle(fight, f, cell) {
+  const t = tackleLoss(fight, f, cell, f.mp, f.ap)
+  if (!t) return
+  const { tacklers, mpLost, apLost } = t
   journal(fight, `  ${nameOf(f)} est taclé : −${apLost} PA, −${mpLost} PM`)
   chTackled(fight, f)
   const s = fight.session
@@ -1538,14 +1544,16 @@ function tackle(fight, f, cell) {
     if (mpLost) { f.mp -= mpLost; s.send('GameActionFightPointsVariationMessage', { actionId: 127, sourceId: f.id, targetId: f.id, delta: -mpLost }) }
   })
 }
-// Parcourt un chemin en appliquant le tacle à chaque case quittée au contact d'un ennemi
+// Parcourt un chemin en appliquant le tacle à chaque case quittée au contact d'un ennemi (le chemin est coupé là)
 function walkPath(fight, f, path) {
   let cur = 0
   while (cur < path.length - 1 && f.mp > 0 && f.alive && fight.phase === 'fighting') {
     tackle(fight, f, path[cur])
     if (f.mp <= 0) break
     let end = cur + 1
-    while (end < path.length - 1 && end - cur < f.mp && !enemiesAround(fight, f, path[end]).length) end++
+    // le chemin n'est coupé que là où le tacle retire vraiment des PA ou des PM : passer au contact d'un ennemi sans être
+    // taclé (fuite suffisante, intaclable) reste un seul déplacement, sans arrêt ni animation de marche
+    while (end < path.length - 1 && end - cur < f.mp && !tackleLoss(fight, f, path[end], f.mp - (end - cur), f.ap)) end++
     end = Math.min(end, cur + f.mp)
     moveFighter(fight, f, path.slice(cur, end + 1))
     if (f.cell !== path[end]) break // piège
@@ -3314,4 +3322,4 @@ exports._targetsFor = targetsFor
 exports._spellPushDir = spellPushDir
 exports._updateAuras = (...a) => updateAuras(...a)
 exports._boss = { bossStart, bossTurnStart, pushTarget, kill, loseLife, hasState, removeState, rotateCell, hareRapprochement }
-exports._ch = { chStart, chTurnStart, chTurnEnd, chWin, chKill, chRemoval, tackle, ascScore }
+exports._ch = { chStart, chTurnStart, chTurnEnd, chWin, chKill, chRemoval, tackle, ascScore, walkPath }

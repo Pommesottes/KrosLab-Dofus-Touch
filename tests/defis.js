@@ -109,5 +109,19 @@ const t = (name, ok) => { console.log(ok ? 'OK ' : 'ÉCHEC', name); if (!ok) pro
     const line = x.f.log.map(l => l.t || l).find(l => /Ascension/.test(l)) || ''
     t('Score : 100 + 200 + 90 + combo 15 = 405', /405 points/.test(line)) }
 
+  // ---- tacle : un chemin qui longe un ennemi sans être taclé reste un seul déplacement
+  { const x = scene([]); x.r.mp = 6
+    x.e.cell = at(2, 1); x.r.carac.agility = 500 // fuite 50 contre tacle 0 : aucun tacle
+    const path = [0, 1, 2, 3, 4].map(i => at(i, 0))
+    x.sent.length = 0; C.walkPath(x.f, x.r, path)
+    const moves = x.sent.filter(m => m[0] === 'GameMapMovementMessage').length
+    t('Tacle : longer un ennemi sans être taclé = 1 déplacement', moves === 1 && x.r.cell === path[4] && x.r.mp === 2) }
+  { const x = scene([]); x.r.mp = 6
+    x.e.cell = at(2, 1); x.e.carac.agility = 500 // tacle 50 : taclé en quittant la case au contact
+    const path = [0, 1, 2, 3, 4].map(i => at(i, 0))
+    x.sent.length = 0; C.walkPath(x.f, x.r, path)
+    const moves = x.sent.filter(m => m[0] === 'GameMapMovementMessage').length
+    t('Tacle : taclé, le chemin est coupé au contact', moves >= 1 && x.sent.some(m => m[0] === 'GameActionFightTackledMessage') && x.r.cell !== path[4]) }
+
   process.exit()
 })()
