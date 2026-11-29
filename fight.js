@@ -2765,7 +2765,7 @@ exports.debugSummon = async function (s, monsterId) {
 // ------------------------------------------------------------------ journal du combat (affiché dans la page du labo)
 function journal(fight, text) {
   if (!fight.log) return
-  fight.log.push({ r: fight.round, t: text })
+  fight.log.push({ r: fight.round, t: text, n: (fight.logSeq = (fight.logSeq || 0) + 1) }) // n : numéro, pour les tests par script
   if (fight.log.length > 400) fight.log.splice(0, fight.log.length - 400)
 }
 

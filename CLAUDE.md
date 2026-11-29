@@ -153,7 +153,7 @@ Les fichiers sont à la racine de `dossier du projet`. Node.js, dépendances `pr
   - `node tests/run.js "Nom du monstre" ["Monstre 2"]` : tour d'IA d'un monstre.
 
   `tests/donnees.js` lit `donnees/raw/fr` puis `cache/data/map`. Ces tests tournent depuis ce dossier Windows (vérifié le 5 novembre 2026, Node 24). ⚠ `hare.js` renvoie le code de sortie 0 même en cas d'échec : chercher les lignes `ÉCHEC` dans la sortie. `walls.js` et `sorts.js` signalent leurs `ÉCHEC` et renvoient 1. `zones.js` et `run.js` n'ont pas de vérification automatique, leur sortie se lit à la main.
-- **Tester en jeu par script** : dans la console de la page `/labo`, des globales existent : `sc` (scénario courant), `api(path, {method, body})`, `launch()`, `gameFrame`. Exemples :
+- **Tester en jeu par script** : compétence `test-en-jeu` (`.claude/skills/test-en-jeu/SKILL.md`). Elle charge `labo/tests-jeu.js` (`window.laboTest` : `preset`, `start`, `cast`, `endTurn`, `turns`, `edit`, `errors`, `finish`, `backup`/`restore`), qui s'appuie sur la route `log` (lignes de `labo.log`), sur `phase` dans `states` et sur le numéro `n` des lignes du journal de combat. Sous la compétence, des globales existent aussi dans la console de la page `/labo` : `sc` (scénario courant), `api(path, {method, body})`, `launch()`, `gameFrame`. Exemples :
   - `gameFrame.contentWindow.dofus.sendMessage('GameFightReadyMessage', {isReady:true})` ;
   - `GameFightTurnFinishMessage` `{isAfk:false}` ;
   - `GameActionFightCastRequestMessage` `{spellId, cellId}` (spellId 0 = coup d'arme) ;

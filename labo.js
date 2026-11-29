@@ -358,7 +358,7 @@ async function states(method, id, action, body) {
   const fight = s.fight && s.fight.phase === 'fighting' ? s.fight : null
   const F0 = require('./fight')
   if (method === 'GET') return {
-    inFight: !!fight, round: fight ? fight.round : 0, turnTime: fight ? fight.turnTime : null,
+    inFight: !!fight, phase: s.fight ? s.fight.phase : null, round: fight ? fight.round : 0, turnTime: fight ? fight.turnTime : null,
     log: (s.labLog || []).slice(-120), fighters: F0.fighters(s),
     head: s.labHead || null,
     list: list.map(x => ({ id: x.id, label: x.label, kind: x.kind, round: x.round, at: x.at, current: x.current, life: x.life, scenario: x.scenario, pinned: !!x.pinned, parent: x.parent || null, replays: x.replays || [] })).reverse(),
@@ -397,6 +397,13 @@ async function states(method, id, action, body) {
 exports.api = async function (method, route, q, body) {
   const [head, arg] = route.split('/')
   if (head === 'status') return status()
+  // journal du serveur (labo.log) pour les tests par script : lignes après « since », filtrées par « grep » (expression régulière)
+  if (head === 'log') {
+    let lines = []
+    try { lines = require('fs').readFileSync(require('path').join(__dirname, 'labo.log'), 'utf8').split(/\r?\n/).filter(Boolean) } catch (e) {}
+    const since = Number(q.since) || 0, re = q.grep ? new RegExp(q.grep, 'i') : null
+    return { total: lines.length, lines: lines.slice(since).filter(l => !re || re.test(l)).slice(-300) }
+  }
   if (head === 'maps') return searchMaps(q.q, q.offset)
   if (head === 'map') return mapDetail(Number(arg))
   if (head === 'monsters') return searchMonsters(q.q)
