@@ -230,6 +230,33 @@ const t = (name, ok) => { console.log(ok ? 'OK ' : 'ÉCHEC', name); if (!ok) pro
     fight._updateAuras(f)
     t('Glyphe d\'Aveuglement : portée réduite', e.carac.range === -6)
   }
+  { // suffixe C : le porteur fait l'action (Fanfaronnade : HC|MPC)
+    t('HC, HAC, HEC', m('HC', { kind: 'healDone' }) && m('HAC', { kind: 'healDone', ally: true }) && !m('HEC', { kind: 'healDone', ally: true }) && !m('HC', { kind: 'heal' }))
+    t('MPC, MLC, MC', m('MPC', { kind: 'moveDone', how: 'push' }) && !m('MPC', { kind: 'moveDone', how: 'pull' }) && m('MLC', { kind: 'moveDone', how: 'pull' }) && m('MC', { kind: 'moveDone', how: 'swap' }))
+    const s1 = scene()
+    cast(s1.f, s1.r, s1.r, fx(108, 10, { triggers: 'HC|MPC', duration: 2, targetMask: 'C' }))
+    s1.r.buffs.find(b => b.kind === 'trigger').e = fx(100, 10, { targetMask: 'A', rawZone: 'C9' })
+    fight._pushTarget(s1.f, s1.r, s1.e, 1, false)
+    t('MPC : part quand le lanceur pousse', s1.e.life < 500)
+    const s2 = scene(); s2.r.life = 400
+    cast(s2.f, s2.r, s2.r, fx(108, 10, { triggers: 'HC', duration: 2, targetMask: 'C' }))
+    s2.r.buffs.find(b => b.kind === 'trigger').e = fx(108, 10, { targetMask: 'C' })
+    s2.a.life = 400; fight._gainLife(s2.f, s2.r, s2.a, 10, 108)
+    t('HC : part quand le lanceur soigne un allié', s2.r.life > 400)
+  }
+  { // damier : distances de même parité que la taille
+    const { f, r } = scene(), c0 = at(0, 0)
+    const z2 = fight._zoneCells(f, r, c0, 'D2'), z3 = fight._zoneCells(f, r, c0, 'D3')
+    t('damier D2 : centre et distance 2', z2.includes(c0) && z2.includes(at(2, 0)) && !z2.includes(at(1, 0)))
+    t('damier D3 : distances 1 et 3, pas le centre', !z3.includes(c0) && z3.includes(at(1, 0)) && z3.includes(at(2, 1)) && !z3.includes(at(2, 0)))
+  }
+  { // masque T : seulement qui a été téléporté pendant le lancer
+    const { f, r, e, e2 } = scene()
+    f._tp = new Set()
+    fight._teleport(f, r, e, at(2, 0), 'test')
+    const tg = fight._targetsFor(f, r, [e.cell, e2.cell], 'A,T')
+    t('T : le téléporté seulement', tg.length === 1 && tg[0] === e)
+  }
   { // Boomerang perfide : un seul des quatre éléments
     const fx4 = [93, 91, 94, 92].map(id => ({ effectId: id, random: 25, group: 0 }))
     let ok = true

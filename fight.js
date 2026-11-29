@@ -532,9 +532,10 @@ function zoneCells(fight, caster, target, raw) {
   if (kind === 'a' || kind === 'A') { const all = []; for (let c = 0; c < 560; c++) all.push(c); return all }
   const p = raw.length > 1 ? raw.slice(1).split(',').map(n => parseInt(n, 10)) : []
   const shape = ZONE_FN[kind]
-  if (kind === 'D') { // damier (absent de la table du client)
+  if (kind === 'D') { // damier (absent de la table du client) : distances de même parité que la taille
+    // (Glyphe Pair D60 / Glyphe Impair D61 du Kimbo, Brasier et Embruns posent D62 et D63 ensemble)
     const size = p[0] || 0, t = P(target), out = []
-    for (let c = 0; c < 560; c++) { const q = P(c), d = Math.abs(q.x - t.x) + Math.abs(q.y - t.y); if (d <= size && d % 2 === 0) out.push(c) }
+    for (let c = 0; c < 560; c++) { const q = P(c), d = Math.abs(q.x - t.x) + Math.abs(q.y - t.y); if (d <= size && d % 2 === size % 2) out.push(c) }
     return out
   }
   if (!shape) return [target]
@@ -552,6 +553,7 @@ function zoneCells(fight, caster, target, raw) {
   return [...out]
 }
 
+const maskHas = (e, k) => String(e.targetMask || '').split(',').map(x => x.trim()).includes(k)
 function targetsFor(fight, caster, cells, mask) {
   // masque de cible, mêmes règles que le client (verifySpellEffectMask) :
   // a : alliés, lanceur compris ; g : alliés sans le lanceur ; A : ennemis ; c/C : lanceur ; h/H personnages ; m/M monstres ;
@@ -563,6 +565,7 @@ function targetsFor(fight, caster, cells, mask) {
   const only = st(/^F\d+$/), not = st(/^f\d+$/), breeds = st(/^B\d+$/), notBreeds = st(/^b\d+$/), lifeAbove = st(/^v\d+$/), lifeBelow = st(/^V\d+$/)
   const related = parts.includes('P'), unrelated = parts.includes('p'), carried = parts.includes('K')
   const byTrigger = parts.includes('O') || parts.includes('o'), revived = parts.includes('U')
+  const teleported = parts.includes('T') // téléporté pendant le lancer en cours (client : isFighterTeleported)
   const mid = f => f.monster ? f.monster.id : -1
   if (cNeed.some(s => !hasState(caster, s)) || cForbid.some(s => hasState(caster, s))) return []
   // conditions sur le lanceur (préfixe *) : monstre, classe, seuil de PV (Shushubversion : *F3656 = lancé par ce Shushboul)
@@ -598,6 +601,7 @@ function targetsFor(fight, caster, cells, mask) {
     if (related && !linked(f)) return false
     if (unrelated && linked(f)) return false
     if (carried && !f.carriedBy) return false
+    if (teleported && !(fight._tp && fight._tp.has(f.id))) return false
     return true
   })
 }
@@ -769,6 +773,7 @@ function gainLife(fight, source, target, amount, effectId) {
   journal(fight, `  ${nameOf(target)} : +${gain} PV → ${target.life}/${target.maxLife}`)
   fight.session.send('GameActionFightLifePointsGainMessage', { actionId: effectId, effectId, sourceId: source.id, targetId: target.id, delta: gain })
   fireTriggers(fight, target, { kind: 'heal', ally: source.team === target.team }, source)
+  if (source && source.alive) fireTriggers(fight, source, { kind: 'healDone', ally: source.team === target.team }, target) // Fanfaronnade
   return gain
 }
 function kill(fight, source, target) {
@@ -890,6 +895,7 @@ function teleport(fight, source, f, cell, why) {
   journal(fight, `  ${nameOf(f)} ${why} : case ${f.cell} → ${cell}`)
   f.prevCell = f.cell
   f.cell = cell
+  ;(fight._tp = fight._tp || new Set()).add(f.id)
   fireTriggers(fight, f, { kind: 'teleport' })
 }
 // téléportation sur une case prise : les deux échangent leur place, c'est un téléfrag
@@ -944,6 +950,7 @@ function swapPositions(fight, a, b) {
   fight.session.send('GameActionFightExchangePositionsMessage', { actionId: 8, sourceId: a.id, targetId: b.id, casterCellId: cb, targetCellId: ca })
   a.prevCell = ca; b.prevCell = cb
   a.cell = cb; b.cell = ca
+  fight._tp = fight._tp || new Set(); fight._tp.add(a.id); fight._tp.add(b.id)
   journal(fight, `  ${nameOf(a)} et ${nameOf(b)} échangent leurs places`)
   fireTriggers(fight, a, { kind: 'teleport' }); fireTriggers(fight, b, { kind: 'teleport' })
 }
@@ -1035,6 +1042,7 @@ function pushTarget(fight, source, target, cells, towardSource, o = {}) {
   if (!dir) return
   const { sx, sy, step } = dir
   let cur = target.cell, left = 0, hit = null, mark = null
+  const start = target.cell
   for (let i = 0; i < cells; i += step) {
     if (o.stopAt === cur) break
     const p = P(cur), nxt = cellAt(p.x + sx, p.y + sy)
@@ -1054,12 +1062,14 @@ function pushTarget(fight, source, target, cells, towardSource, o = {}) {
     fireTriggers(fight, target, { kind: 'moved', direct: !fight._depth, enemy: source.team !== target.team }) // combo d'Aimantation, poussée en chaîne de Frizz…
     if (o.noDamage) fireTriggers(fight, target, { kind: 'pushed' })
   }
+  // le lanceur a poussé ou attiré (Fanfaronnade : MPC), même si la cible est bloquée
+  if (source !== target && source.alive && (cur !== start || left > 0)) fireTriggers(fight, source, { kind: 'moveDone', how: towardSource ? 'pull' : 'push' }, target)
   if (!towardSource) bossOnPush(fight, source, target, hit, left, sx, sy)
   // poussée bloquée (obstacle ou combattant) : dommages de poussée, seulement quand on repousse (pas quand on attire)
   if (!towardSource && left > 0 && !o.noDamage) {
     const base = (levelOf(source) / 2 + (source.carac.pushDamage || 0) + 32) * left / 4
     const dmg = Math.max(0, Math.floor(base) - (target.carac.pushResist || 0))
-    if (dmg > 0) { journal(fight, `  ${nameOf(target)} est bloqué (${left} case${left > 1 ? 's' : ''} restante${left > 1 ? 's' : ''})`); loseLife(fight, source, target, dmg, 80); fireTriggers(fight, target, { kind: 'pushDamage' }, source) }
+    if (dmg > 0) { journal(fight, `  ${nameOf(target)} est bloqué (${left} case${left > 1 ? 's' : ''} restante${left > 1 ? 's' : ''})`); loseLife(fight, source, target, dmg, 80); fireTriggers(fight, target, { kind: 'pushDamage' }, source); if (source.alive) fireTriggers(fight, source, { kind: 'pushDamageDone' }, target) }
     if (hit && hit !== source && hit.alive) {
       const d2 = Math.max(0, Math.floor(base / 2) - (hit.carac.pushResist || 0))
       if (d2 > 0) loseLife(fight, source, hit, d2, 80)
@@ -1330,9 +1340,11 @@ async function castSpell(fight, caster, spellId, cell) {
     chCast(fight, caster, spellId)
     journal(fight, `${nameOf(caster)} lance ${spell.nameId}${target && target !== caster ? ' sur ' + nameOf(target) : ''}${crit ? ' (coup critique)' : ''}`)
     const uids = effectUids(level.id, crit && effects === level.criticalEffect)
-    const pre = effects.map(e => targetsFor(fight, caster, zoneCells(fight, caster, cell, e.rawZone), e.targetMask))
+    fight._tp = new Set() // téléportés pendant ce lancer (masque T)
+    // masque T : cibles calculées au moment de l'effet, après les téléportations des effets précédents
+    const pre = effects.map(e => maskHas(e, 'T') ? null : targetsFor(fight, caster, zoneCells(fight, caster, cell, e.rawZone), e.targetMask))
     const skip = randomSkip(effects)
-    effects.forEach((e, i) => skip.has(i) || applyEffect(fight, caster, cell, { ...e, _uid: uids[i], _grade: grade, _targets: pre[i] }, crit, spellId))
+    effects.forEach((e, i) => skip.has(i) || applyEffect(fight, caster, cell, { ...e, _uid: uids[i], _grade: grade, ...(pre[i] ? { _targets: pre[i] } : {}) }, crit, spellId))
     if (crit) fireTriggers(fight, caster, { kind: 'crit' })
     const cost = effLevel(caster, level, spellId).apCost
     caster.ap -= cost
@@ -2143,7 +2155,7 @@ function castSub(fight, caster, cell, spellId, grade) {
   fight._depth = (fight._depth || 0) + 1
   try {
     const uids = effectUids(lvl.id, false)
-    const late = e => String(e.targetMask || '').split(',').includes('U') // vise le ressuscité : se calcule après la résurrection
+    const late = e => maskHas(e, 'U') || maskHas(e, 'T') // vise le ressuscité ou un téléporté : se calcule au moment de l'effet
     const pre = lvl.effects.map(e => late(e) ? null : targetsFor(fight, caster, zoneCells(fight, caster, cell, e.rawZone), e.targetMask))
     const skip = randomSkip(lvl.effects)
     lvl.effects.forEach((e, i) => skip.has(i) || applyEffect(fight, caster, cell, { ...e, _uid: uids[i], _grade: grade, ...(pre[i] ? { _targets: pre[i] } : {}) }, false, spellId))
@@ -2177,6 +2189,14 @@ function trigToken(tok, ev) {
     case 'H': return heal
     case 'HA': return heal && !!ev.ally
     case 'HE': return heal && !ev.ally
+    // suffixe C : c'est le porteur qui fait l'action (sorts « Test trigger : le lanceur effectue… ») ; HCP traité comme HC
+    case 'HC': case 'HCP': return ev.kind === 'healDone'
+    case 'HAC': return ev.kind === 'healDone' && !!ev.ally
+    case 'HEC': return ev.kind === 'healDone' && !ev.ally
+    case 'MC': return ev.kind === 'moveDone'
+    case 'MPC': return ev.kind === 'moveDone' && ev.how === 'push'
+    case 'MLC': return ev.kind === 'moveDone' && ev.how === 'pull'
+    case 'MDC': return ev.kind === 'pushDamageDone'
     case 'MD': case 'MDM': return ev.kind === 'pushDamage'
     case 'MDP': return ev.kind === 'pushed'
     case 'M': case 'ML': return ev.kind === 'moved'
