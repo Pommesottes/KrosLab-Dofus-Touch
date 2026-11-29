@@ -1064,9 +1064,10 @@ function pushTarget(fight, source, target, cells, towardSource, o = {}) {
 const spellName = id => (DATA && DATA.spells[id] && DATA.spells[id].nameId) || 'sort'
 const PUSH_EFFECTS = new Set([5, 6, 1021, 1022, 1103])
 // effets qui s'appliquent tout de suite même si les données leur donnent une durée
-const DIRECT_EFFECTS = new Set([...PUSH_EFFECTS, 4, 8, 78, 120, 141, 406, 1009, 1094, 1123, 1125, 1200, 2027, 2909, 2911, 2913, 2915])
+const DIRECT_EFFECTS = new Set([...PUSH_EFFECTS, 4, 8, 78, 120, 141, 406, 1009, 1094, 1123, 1125, 1200, 2027, 2909, 2911, 2913, 2915, 1190])
 // pur affichage ou sans effet
-const COSMETIC_EFFECTS = new Set([149, 335, 666, 2905])
+// 2945, 2947 : sans description, inactifs dans Effects ; leur valeur est un identifiant de texte (Ataraxie, Fanfaronnade…)
+const COSMETIC_EFFECTS = new Set([149, 335, 666, 2905, 2945, 2947])
 // traités après la boucle des cibles, qui n'a donc rien à signaler
 const AFTER_TARGETS = new Set([4, 51, 780, 783, 1026, 1034, 1097, 1041, 1042, 1099, 1100])
 const unhandled = new Set()
@@ -1197,6 +1198,9 @@ function applyEffect(fight, caster, cell, e, crit, spellId) {
       }
     }
     else if (id === 2018) for (const m of [...(fight.marks || [])].filter(m => m.author === t.id)) removeMark(fight, m) // dissipe les glyphes de la cible
+    // Carcassetagne (3486, lancée par Galuchat au début du tour de chaque monstre) : d'après Papycha, Klime
+    // n'est pris en compte qu'à partir du tour 5 (les autres monstres dès le tour 3)
+    else if (id === 141 && spellId === 3486 && bossKind(caster) === 'klime' && fight.round < 5) journal(fight, `  ${nameOf(caster)} : Carcassetagne sans effet avant le tour 5`)
     else if (id === 141) kill(fight, caster, t)
     else if (id === 8) swapPositions(fight, caster, t)
     else if (id === 108) gainLife(fight, caster, t, Math.floor(roll(e) * (100 + caster.carac.intelligence) / 100) + caster.carac.heal, id)
@@ -1212,6 +1216,8 @@ function applyEffect(fight, caster, cell, e, crit, spellId) {
     else if (id === 784 && t.startCell != null) teleport(fight, caster, t, t.startCell, 'revient à sa position de départ')
     else if (id === 2913) t.carac.moveResist = (t.carac.moveResist || 0) + (e.value || 1) // déplacements subis réduits
     else if (id === 2915) t.carac.moveResist = (t.carac.moveResist || 0) - (e.value || 1) // déplacements subis augmentés
+    // 1190 : « +N bombes » (caractéristique 93, nombre maximal de bombes). Flamme éternelle (Dark Vlad) donne +10 : sans effet visible
+    else if (id === 1190) t.carac.bombLimit = (t.carac.bombLimit || 0) + (e.diceNum || 1)
     else if (id === 2909) t.carac.pushForce = (t.carac.pushForce || 0) + (e.value || 1) // déplacements occasionnés augmentés
     else if (id === 2911) t.carac.pushForce = (t.carac.pushForce || 0) - (e.value || 1) // déplacements occasionnés réduits
     else if (id === 1033) addBuff(fight, caster, t, { ...e, duration: e.duration || 2 }, spellId) // % de vitalité
@@ -2313,7 +2319,8 @@ function summon(fight, caster, cell, e) {
   const mine = fight.fighters.filter(f => f.alive && f.summoner === caster.id && !(f.monster && DATA.bombs && DATA.bombs[f.monster.id])).length
   const isBomb = !!(DATA.bombs && DATA.bombs[e.diceNum])
   const mineBombs = fight.fighters.filter(f => f.alive && f.summoner === caster.id && f.monster && DATA.bombs && DATA.bombs[f.monster.id]).length
-  if (isBomb && mineBombs >= 3) return caster.isPlayer && G.info(fight.session, 'Tu ne peux pas poser plus de 3 bombes.')
+  const maxBombs = 3 + ((caster.carac && caster.carac.bombLimit) || 0)
+  if (isBomb && mineBombs >= maxBombs) return caster.isPlayer && G.info(fight.session, `Tu ne peux pas poser plus de ${maxBombs} bombes.`)
   const limit = isBomb ? 99 : caster.isPlayer ? 1 + Math.max(0, (caster.carac.summons || 0)) : MAX_SUMMONS_MONSTER
   if (mine >= limit) return caster.isPlayer && G.info(fight.session, "Tu ne peux pas invoquer plus de créatures.")
   const g = data.grades[Math.max(0, Math.min(data.grades.length, e.diceSide || 1) - 1)] || {}

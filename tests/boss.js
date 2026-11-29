@@ -40,7 +40,17 @@ function setup(fighters) { const s = { send() {} }; const f = { id: 1, map, sess
     t('glyphe sur une seule case', f.marks.find(x => x.endTurn).cells.length === 1)
     B.removeState(f, a, a, 152)
     F._startOfTurn(f, k)
-    t('sans Peau lisse : mort', !a.alive)
+    t('Klime avant le tour 5 : pas de mort sans Peau lisse', a.alive)
+    f.round = 5
+    F._startOfTurn(f, k)
+    t('Klime au tour 5 : mort sans Peau lisse', !a.alive)
+  }
+  { // les autres monstres tuent sans Peau lisse dès qu'elle est tombée
+    const a = pl(1, at(0, 0)), k = mon(-1, 3384, at(3, 0), 'Klime'), m = mon(-2, 999, at(3, 3), 'Mob')
+    const f = setup([a, k, m]); f.round = 3
+    B.removeState(f, a, a, 152)
+    F._startOfTurn(f, m)
+    t('autre monstre au tour 3 : mort sans Peau lisse', !a.alive)
   }
   { // Klime : finir son tour sur une glyphe rend Peau lisse
     const a = pl(1, at(0, 0)), k = mon(-1, 3384, at(3, 0), 'Klime'), m = mon(-2, 999, at(3, 3), 'Mob')
