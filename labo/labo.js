@@ -676,7 +676,7 @@ function renderRoster() {
         <span class="token blue">${img}</span>
         <span class="who"><strong>${esc(m.name)}${originBadge(m.origin)}${statBadge(m.stats)}</strong>
           <small class="${m.cell == null ? 'todo' : ''}">${m.cell == null ? 'À placer' : 'Case ' + m.cell}</small>
-          <span class="grades">${m.grades.map(g => `<button aria-pressed="${g.grade === m.grade}" data-g="${g.grade}" title="${g.life} PV, ${g.ap} PA, ${g.mp} PM">Niv. ${g.level}</button>`).join('')}</span>
+          <span class="grades">${m.grades.map(g => `<button aria-pressed="${g.grade === m.grade}" data-g="${g.grade}" title="${g.life} PV, ${g.ap} PA, ${g.mp} PM">Niv. ${g.level}</button>`).join('')}<input class="lvl" type="number" min="1" max="300" placeholder="niv." value="${m.level || ''}" title="Niveau imposé (jusqu'à 300) : PV et caractéristiques ramenés au niveau, au prorata du grade choisi" aria-label="Niveau imposé de ${esc(m.name)}"></span>
           <select class="ai" aria-label="Comportement de ${esc(m.name)}">${AI_NAMES.map(([k, n]) => `<option value="${k}" ${k === (m.ai || '') ? 'selected' : ''}>${n}</option>`).join('')}</select>
         </span></div>
       <button class="remove" aria-label="Retirer ${esc(m.name)}">×</button>`
@@ -687,6 +687,9 @@ function renderRoster() {
     const aiSel = li.querySelector('.ai')
     aiSel.addEventListener('click', e => e.stopPropagation())
     aiSel.addEventListener('change', () => { m.ai = aiSel.value || null; changed() })
+    const lvl = li.querySelector('.lvl')
+    lvl.addEventListener('click', e => e.stopPropagation())
+    lvl.addEventListener('change', () => { const v = Math.round(Number(lvl.value)); m.level = v > 0 ? Math.min(300, v) : null; changed() })
     li.querySelectorAll('.grades button').forEach(b => b.addEventListener('click', () => { m.grade = Number(b.dataset.g); renderRoster(); changed(); updateHint() }))
     li.querySelector('.remove').addEventListener('click', () => {
       sc.monsters.splice(i, 1)
@@ -805,9 +808,12 @@ async function applyPreset(p) {
   await selectMap(p.mapId)
   if (sc.mapId !== p.mapId) return
   sc.monsters = p.monsters.map(m => ({ id: m.id, name: m.name, image: m.image, grades: m.grades, origin: m.origin, stats: m.stats,
-    grade: m.grades[m.grades.length - 1].grade, cell: null, ai: null }))
+    grade: m.grades[m.grades.length - 1].grade, cell: null, ai: null, level: m.level || null }))
   sc.monsters.forEach(portrait)
   sc.name = p.name; nameInput.value = p.name; sc.achievements = []
+  // étage de l'Ascension : défis de la rotation (ceux que le labo suit) et données du score
+  sc.ascension = p.ascension || null
+  if (p.ascension) { sc.challenges = p.ascension.challenges.filter(c => c.id).map(c => c.id).slice(0, 6); renderChallenges() }
   // ton personnage d'un côté de la salle, la salle du boss en face
   const red = (map.red || []).filter(walk)
   if (!sc.playerCells.length && red.length) sc.playerCells = [red[0]]
@@ -820,6 +826,85 @@ async function applyPreset(p) {
   $('#autoPlace').click()
   toast(`${p.name} : carte et ${p.monsters.length} monstre(s) en place. Tout reste modifiable.`)
 }
+
+// ------------------------------------------------------------------ Ascension
+// Rotation saisie en texte (familles par palier, défis et monstres par étage), puis un étage se prépare comme une préconfiguration.
+let asc = null, ascMode = store.get('labo:ascMode') || 'classique'
+async function loadAscension() {
+  try { asc = await api('ascension') } catch (err) { toast(err.message, true); return }
+  if (!$('#ascText').value || $('#ascText').dataset.saved === '1') { $('#ascText').value = asc.text; $('#ascText').dataset.saved = '1' }
+  if (!asc.text) $('#ascEdit').open = true
+  renderAscension()
+}
+function renderAscension() {
+  if (!asc) return
+  $$('.asc-modes button').forEach(b => b.setAttribute('aria-checked', String(b.dataset.mode === ascMode)))
+  const filled = asc.floors.filter(f => f.family || f.monsters || f.challenges.length).length
+  $('#ascTitle').textContent = asc.text ? `${asc.title || 'Rotation sans titre'} · ${filled} étage(s) renseigné(s)` : 'Aucune rotation enregistrée : renseigne-la ci-dessous.'
+  const cur = sc.ascension && sc.ascension.floor
+  let lastPal = 0
+  $('#ascFloors').innerHTML = asc.floors.filter(f => f.mode === ascMode).map(f => {
+    const pal = f.palier > 18 ? f.palier - 18 : f.palier, newPal = f.palier !== lastPal; lastPal = f.palier
+    const who = f.monsters ? f.monsters.join(', ') : f.family ? f.family.name + (f.boss === 'famille' ? ' + boss' : '') : ''
+    const kind = f.boss === 'special' ? 'boss spécial' : f.boss === 'famille' ? 'étage de boss' : ''
+    const ch = f.challenges.map(c => esc(c.name) + (c.id ? '' : ' <span title="Défi non suivi par le labo">⚠</span>')).join(', ')
+    const ready = f.monsters || f.family
+    return `<li class="${newPal ? 'pal' : ''} ${cur === f.floor ? 'cur' : ''}">
+      <span class="n">É${f.floor}<small>P${pal} · niv. ${f.level}</small></span>
+      <span class="d">${who ? esc(who) : '<span class="todo">famille à renseigner</span>'}${kind ? ` · <small style="display:inline">${kind}</small>` : ''}
+        <small>${ch || 'défis à renseigner'}${asc.layouts.includes(f.floor) ? ' · disposition gardée' : ''}</small></span>
+      <button class="ghost" data-floor="${f.floor}" ${ready ? '' : 'disabled'}>Préparer</button></li>`
+  }).join('')
+  $$('#ascFloors button[data-floor]').forEach(b => b.addEventListener('click', () => prepareFloor(Number(b.dataset.floor))))
+  $('#ascKeep').hidden = !cur
+  if (cur) $('#ascKeep').textContent = `Garder cette disposition pour l'étage ${cur}`
+  $('#ascWarn').innerHTML = asc.warnings.map(w => `<li>${esc(w)}</li>`).join('')
+  $('#ascChList').innerHTML = asc.challenges.map(c => `<span title="${esc(c.desc)}">${esc(c.name)} (${c.points})${c.id ? '' : ' ⚠'}</span>`).join(' · ') +
+    '<br>⚠ : défi que le labo ne suit pas encore (il reste affiché dans la rotation, sans réussite ni échec en combat).'
+}
+async function prepareFloor(n) {
+  let p
+  try { p = await api('ascension/etage/' + n) } catch (err) { toast(err.message, true); return }
+  await applyPreset(p)
+  if (sc.mapId !== p.mapId) return
+  // disposition gardée pour cet étage : obstacles, cases de départ, place des monstres
+  if (p.layout) {
+    sc.terrain = p.layout.terrain || {}
+    if (p.layout.playerCells.length) sc.playerCells = p.layout.playerCells
+    sc.monsters.forEach((m, i) => { if (p.layout.monsterCells[i] != null) m.cell = p.layout.monsterCells[i] })
+    renderRoster(); renderTeams(); draw(); changed()
+  }
+  const off = p.ascension.challenges.filter(c => !c.id).map(c => c.name)
+  if (off.length) toast(`Étage ${n} prêt. Non suivis par le labo : ${off.join(', ')}.`)
+  renderAscension()
+}
+$$('.asc-modes button').forEach(b => b.addEventListener('click', () => { ascMode = b.dataset.mode; store.set('labo:ascMode', ascMode); renderAscension() }))
+$('#ascText').addEventListener('input', e => { e.target.dataset.saved = '0' })
+$('#ascSave').addEventListener('click', async () => {
+  try { asc = await api('ascension', { method: 'POST', body: { text: $('#ascText').value } }) } catch (err) { toast(err.message, true); return }
+  $('#ascText').dataset.saved = '1'
+  renderAscension()
+  toast(asc.warnings.length ? `Rotation enregistrée, ${asc.warnings.length} ligne(s) à revoir.` : 'Rotation enregistrée.', asc.warnings.length > 0)
+})
+$('#ascCopy').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText($('#ascText').value); toast('Rotation copiée : tu peux la coller sur Discord ou dans un fichier.') }
+  catch { $('#ascText').select(); toast('Copie refusée par le navigateur : le texte est sélectionné, Ctrl+C pour le copier.', true) }
+})
+$('#ascExample').addEventListener('click', () => {
+  const t = $('#ascText')
+  if (t.value.trim() && !confirm('Remplacer le texte actuel par l\'exemple ?')) return
+  t.value = asc ? asc.example : ''; t.dataset.saved = '0'
+})
+$('#ascKeep').addEventListener('click', async () => {
+  const n = sc.ascension && sc.ascension.floor
+  if (!n) return
+  try {
+    await api('ascension/disposition/' + n, { method: 'POST', body: { terrain: sc.terrain, playerCells: sc.playerCells, monsterCells: sc.monsters.map(m => m.cell) } })
+    asc = await api('ascension'); renderAscension()
+    toast(`Disposition gardée pour l'étage ${n} : elle reviendra à chaque préparation de cet étage.`)
+  } catch (err) { toast(err.message, true) }
+})
+$('.tabs button[data-tab="ascension"]').addEventListener('click', () => { if (!asc) loadAscension(); else renderAscension() })
 
 // ------------------------------------------------------------------ terrain
 $$('.brush').forEach(b => b.addEventListener('click', () => {
@@ -836,7 +921,7 @@ function changed() { saveDraft() }
 const turnTimeSel = $('#turnTime')
 turnTimeSel.value = '30'
 turnTimeSel.addEventListener('change', () => { sc.turnTime = Number(turnTimeSel.value); changed() })
-const payload = (draft = false) => ({ ...sc, name: nameInput.value.trim() || 'Sans nom', monsters: sc.monsters.map(m => ({ id: m.id, grade: m.grade, cell: m.cell, ai: m.ai || null })), draft })
+const payload = (draft = false) => ({ ...sc, name: nameInput.value.trim() || 'Sans nom', monsters: sc.monsters.map(m => ({ id: m.id, grade: m.grade, cell: m.cell, ai: m.ai || null, ...(m.level ? { level: m.level } : {}) })), draft })
 
 $('#saveBtn').addEventListener('click', async () => {
   try { await api('scenarios', { method: 'POST', body: payload(true) }); toast(`Scénario « ${nameInput.value.trim() || 'Sans nom'} » enregistré.`) }
@@ -870,7 +955,7 @@ document.addEventListener('click', e => { if (!openMenu.contains(e.target)) open
 
 async function hydrate(raw, meta) {
   sc = { name: raw.name, mapId: raw.mapId, terrain: raw.terrain || {}, playerCells: raw.playerCells || [], monsters: [],
-    allies: (raw.allies || []).map(a => ({ ...a })), self: raw.self || {}, challenges: raw.challenges || [], achievements: raw.achievements || [],
+    allies: (raw.allies || []).map(a => ({ ...a })), self: raw.self || {}, challenges: raw.challenges || [], achievements: raw.achievements || [], ascension: raw.ascension || null,
     turnTime: raw.turnTime === undefined ? 30 : raw.turnTime }
   nameInput.value = sc.name
   turnTimeSel.value = String(sc.turnTime)
@@ -881,7 +966,7 @@ async function hydrate(raw, meta) {
       info = found || info
     }
     if (!info) continue
-    sc.monsters.push({ id: m.id, name: info.name, image: info.image, grades: info.grades, grade: m.grade, cell: m.cell, ai: m.ai || null })
+    sc.monsters.push({ id: m.id, name: info.name, image: info.image, grades: info.grades, grade: m.grade, cell: m.cell, ai: m.ai || null, level: m.level || null })
     portrait({ id: m.id, image: info.image })
   }
   if (sc.mapId) await selectMap(sc.mapId, true)

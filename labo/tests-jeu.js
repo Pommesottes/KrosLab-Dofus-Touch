@@ -33,7 +33,8 @@ const T = {
   },
   // sauvegarde et remise du scénario de la page (à faire avant / après chaque test)
   backup() { scBackup = JSON.stringify(sc); return { ok: true } },
-  restore() { if (scBackup) { const o = JSON.parse(scBackup); for (const k of Object.keys(sc)) delete sc[k]; Object.assign(sc, o) } return { ok: !!scBackup } },
+  // le brouillon de la page (localStorage) est réécrit aussi : sinon un rechargement ramène le scénario du test
+  restore() { if (scBackup) { const o = JSON.parse(scBackup); for (const k of Object.keys(sc)) delete sc[k]; Object.assign(sc, o); try { saveDraft() } catch (e) {} } return { ok: !!scBackup } },
   // préconfiguration de donjon par nom (sous-chaîne, sans accents) ou identifiant
   async preset(q) {
     const n = s => String(s).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()

@@ -129,13 +129,13 @@ async function listPresets(q) {
   const v = await X.assetsVersion()
   const dungeons = await X.getClass('Dungeons').catch(() => ({}))
   const n = norm(q)
-  // catégorie : type de donjon des données (1 donjon, 4 tanière, 2 raid, 5 Dédale), sinon origine du boss, sinon donjon classique
+  // catégorie : type de donjon des données (1 donjon, 4 tanière, 2 raid, 5 paliers de l'Ascension), sinon origine du boss, sinon donjon classique
   const kindOf = p => {
     if (p.kind) return p.kind // fixée par 4_corrections.js (salles sans donjon dans les données)
     const t = (dungeons[p.dungeon] || {}).dungeonType
     if (t === 4) return 'taniere'
     if (t === 2) return 'raid'
-    if (t === 5) return 'dedale'
+    if (t === 5) return 'ascension'
     // donjon ordinaire (type 1), même si ses monstres viennent de l'île de l'Ascension (Pyramide du Roi Skaille)
     if (t === 1) return 'donjon'
     const o = p.monsters.map(id => all[id]).filter(m => m && m.isBoss).map(m => originOf(m, races)).find(Boolean)
@@ -345,9 +345,13 @@ function clean(sc) {
     self: build(sc.self || {}),
     challenges: (sc.challenges || []).map(Number).filter(id => require('./fight').CHALLENGES[id]).slice(0, 6),
     achievements: [...new Set((sc.achievements || []).map(Number).filter(id => id > 0))].slice(0, 4),
+    // étage de l'Ascension préparé (score estimé en fin de combat)
+    ...(sc.ascension && Number(sc.ascension.floor) ? { ascension: { floor: Math.max(1, Math.min(100, Number(sc.ascension.floor))),
+      challenges: (sc.ascension.challenges || []).slice(0, 5).map(c => ({ name: String(c.name || '').slice(0, 40), id: Number(c.id) || 0, points: Number(c.points) || 0 })) } } : {}),
     allies: (sc.allies || []).slice(0, 7).map(a => ({ name: String(a.name || '').slice(0, 30), breed: Number(a.breed) || 1, sex: !!a.sex,
       level: Math.max(1, Math.min(200, Number(a.level) || 1)), cell: a.cell == null ? null : Number(a.cell), ...build(a) })),
     monsters: sc.monsters.map(m => ({ id: Number(m.id), grade: Number(m.grade) || 1, cell: Number(m.cell),
+      ...(Number(m.level) > 0 ? { level: Math.min(300, Math.round(Number(m.level))) } : {}),
       ai: ['aggressive', 'tactical', 'support', 'runaway', 'blocking', 'fixed'].includes(m.ai) ? m.ai : null })) }
 }
 
@@ -394,6 +398,161 @@ async function states(method, id, action, body) {
   return fail('Action inconnue.', 404)
 }
 
+// ------------------------------------------------------------------ Ascension
+// 100 étages : Classique 1 à 50 (monstres niveau 100 à 200), Cauchemar 51 à 100 (200 à 300). Paliers de 3 étages (le 3e est un
+// étage de boss), sauf les paliers 9, 18, 27 et 36 : un seul étage de boss spécial (25, 50, 75, 100). Cartes : MapPositions
+// « Palier X - étage Y » (sans cases de placement : la disposition change à chaque rotation). La rotation (familles par palier,
+// défis et monstres par étage) est saisie en texte (save/labo/_ascension.json), facile à recopier d'un guide ou à partager.
+const ASC_FILE = () => path.join(DIR(), '_ascension.json')
+const ascRead = () => { try { return JSON.parse(fs.readFileSync(ASC_FILE(), 'utf8')) } catch { return { text: '', layouts: {} } } }
+const ascWrite = d => { fs.mkdirSync(DIR(), { recursive: true }); fs.writeFileSync(ASC_FILE(), JSON.stringify(d, null, 1)) }
+// niveau des monstres d'un étage : réparti de façon linéaire sur le mode (estimation, modifiable monstre par monstre)
+const ascLevel = e => e <= 50 ? 100 + Math.round((e - 1) * 100 / 49) : 200 + Math.round((e - 51) * 100 / 49)
+const ASC_EXAMPLE = `# Rotation du … (les accents et les majuscules ne comptent pas)
+# P<palier> = famille de monstres (nom de la famille dans le bestiaire, ou d'un de ses monstres) ; P1-3 = plusieurs paliers
+# E<étage> = les 5 défis, séparés par des virgules / monstres exacts (facultatif ; « x2 » pour en mettre deux)
+[Classique]
+P1 = Bouftous
+E1 = Mystique, Statue, Zombie, Focus, Hardi
+E2 = Versatile, Économe, Nomade, Barbare, Collant
+E3 = Duel, Focus, Hardi, Mystique, Survivant / Bouftou Royal, Bouftou x2, Boufton Blanc
+[Cauchemar]
+P1 = Larves
+E51 = Mystique, Statue, Zombie, Focus, Hardi`
+
+async function ascFloors() {
+  const pos = await X.getClass('MapPositions')
+  const floors = {}
+  for (const m of Object.values(pos)) {
+    const r = /^Palier (\d+) - étage (\d+)$/.exec(m.nameId || '')
+    if (r && !floors[r[2]]) floors[r[2]] = { floor: Number(r[2]), palier: Number(r[1]), mapId: m.id }
+  }
+  const all = Object.values(floors)
+  return all.sort((a, b) => a.floor - b.floor).map(f => {
+    const inPal = all.filter(x => x.palier === f.palier).map(x => x.floor).sort((a, b) => a - b)
+    return { ...f, mode: f.floor > 50 ? 'cauchemar' : 'classique', level: ascLevel(f.floor),
+      boss: inPal.length === 1 ? 'special' : f.floor === inPal[inPal.length - 1] ? 'famille' : null }
+  })
+}
+
+// défis de l'Ascension (catégorie 9 de Challenge.json) ; points et suivi par le labo d'après le défi classique du même nom
+async function ascChallenges() {
+  const all = Object.values(await X.getClass('Challenge').catch(() => ({})))
+  const C = require('./fight').CHALLENGES, key = s => norm(s).replace(/ /g, '')
+  const classic = new Map(all.filter(c => c.categoryId === 1).map(c => [key(c.nameId), c]))
+  return all.filter(c => c.categoryId === 9).map(c => {
+    const k = classic.get(key(c.nameId))
+    return { name: c.nameId, desc: String(c.descriptionId || '').replace(/<[^>]+>/g, ''), points: k ? k.points : 0, id: k && C[k.id] ? k.id : 0 }
+  })
+}
+
+async function ascParse(text) {
+  const [floors, pool, mons, races] = await Promise.all([ascFloors(), ascChallenges(), X.getClass('Monsters'), X.getClass('MonsterRaces').catch(() => ({}))])
+  const warnings = [], families = {}, perFloor = {}
+  let mode = 'classique', title = ''
+  const raceList = Object.values(races).filter(r => r.nameId && r.id > 1)
+  const monList = Object.values(mons).filter(m => m.nameId && (m.grades || []).length)
+  const sing = s => s.replace(/(s|x)\b/g, '')
+  const findMonster = q => {
+    const n = norm(q)
+    const pick = l => l.sort((a, b) => (!!originOf(a, races) - !!originOf(b, races)) || ((b.isVisibleInBestiary !== false) - (a.isVisibleInBestiary !== false)))[0]
+    return pick(monList.filter(m => norm(m.nameId) === n)) || pick(monList.filter(m => norm(m.nameId).startsWith(n)))
+  }
+  const findRace = q => {
+    const n = norm(q)
+    const r = raceList.find(r => norm(r.nameId) === n) || raceList.find(r => sing(norm(r.nameId)) === sing(n)) ||
+      raceList.filter(r => norm(r.nameId).includes(n)).sort((a, b) => a.nameId.length - b.nameId.length)[0]
+    if (r) return r
+    const m = findMonster(q)
+    return m && races[m.race]
+  }
+  for (const [i, raw] of String(text || '').split(/\r?\n/).entries()) {
+    const line = raw.replace(/\s+#.*$/, '').trim()
+    if (!line) continue
+    if (line.startsWith('#')) { if (!title) title = line.replace(/^#+\s*/, ''); continue }
+    const sect = /^\[(.+)\]$/.exec(line)
+    if (sect) { mode = /cauch/i.test(sect[1]) ? 'cauchemar' : 'classique'; continue }
+    const m = /^([PE])\s*(\d+)(?:\s*-\s*(\d+))?\s*[=:]\s*(.*)$/i.exec(line)
+    if (!m) { warnings.push(`ligne ${i + 1} : « ${line} » non comprise (attendu P1 = … ou E1 = …)`); continue }
+    const a = Number(m[2]), b = Math.max(a, Number(m[3] || m[2])), rest = m[4].trim()
+    if (m[1].toUpperCase() === 'P') {
+      const r = findRace(rest)
+      if (!r) { warnings.push(`ligne ${i + 1} : famille « ${rest} » inconnue`); continue }
+      // en Cauchemar, P1 à P18 = paliers 19 à 36 des données (étages 51 à 100)
+      for (let p = a; p <= b; p++) families[mode === 'cauchemar' && p <= 18 ? p + 18 : p] = { id: r.id, name: r.nameId }
+      continue
+    }
+    const [chPart, monPart] = rest.split('/')
+    const challenges = chPart.split(',').map(s => s.trim()).filter(Boolean).map(s => {
+      const c = pool.find(c => norm(c.name) === norm(s)) || pool.find(c => norm(c.name).startsWith(norm(s)))
+      if (!c) warnings.push(`ligne ${i + 1} : défi « ${s} » inconnu`)
+      return c && { name: c.name, id: c.id, points: c.points }
+    }).filter(Boolean)
+    if (challenges.length > 5) warnings.push(`ligne ${i + 1} : plus de 5 défis, seuls les 5 premiers sont gardés`)
+    const monsters = []
+    for (const s of (monPart || '').split(',').map(s => s.trim()).filter(Boolean)) {
+      const x = /^(.*?)\s*(?:x\s*(\d+))?$/i.exec(s), mo = findMonster(x[1])
+      if (!mo) { warnings.push(`ligne ${i + 1} : monstre « ${x[1]} » inconnu`); continue }
+      for (let k = 0; k < Math.min(8, Number(x[2]) || 1); k++) monsters.push(mo.id)
+    }
+    for (let e = a; e <= b; e++) perFloor[e] = { challenges: challenges.slice(0, 5), monsters }
+  }
+  return { title, warnings, floors: floors.map(f => {
+    const own = perFloor[f.floor] || { challenges: [], monsters: [] }
+    return { ...f, family: families[f.palier] || null, challenges: own.challenges, monsters: own.monsters.length ? own.monsters : null }
+  }) }
+}
+
+// monstres d'un étage sans liste exacte : 4 ou 5 monstres de la famille (son boss en premier sur l'étage de boss),
+// tirés avec une graine fixe par étage et par famille : le même étage donne toujours le même groupe
+function ascDraw(f, mons, races) {
+  const fam = Object.values(mons).filter(m => m.race === f.family.id && (m.grades || []).length && m.nameId && !originOf(m, races))
+  const boss = fam.filter(m => m.isBoss), common = fam.filter(m => !m.isBoss && m.isVisibleInBestiary !== false)
+  const list = common.length ? common : fam.filter(m => !m.isBoss)
+  let seed = f.floor * 7919 + f.family.id * 104729
+  const rnd = n => { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.floor(seed / 2147483648 * n) }
+  const out = f.boss === 'famille' && boss.length ? [boss[rnd(boss.length)].id] : []
+  const count = 4 + rnd(2)
+  while (list.length && out.length < count) out.push(list[rnd(list.length)].id)
+  return out
+}
+
+async function ascension(method, arg, sub, body) {
+  const d = ascRead()
+  if (method === 'POST' && !arg) ascWrite({ ...d, text: String(body.text || '').slice(0, 20000), savedAt: Date.now() })
+  // disposition d'un étage (obstacles et cases de départ de la rotation en cours) : gardée d'un essai à l'autre
+  if (method === 'POST' && arg === 'disposition') {
+    const n = Number(sub)
+    if (!(n >= 1 && n <= 100)) return fail('Étage inconnu.')
+    d.layouts = d.layouts || {}
+    if (body.clear) delete d.layouts[n]
+    else d.layouts[n] = { terrain: body.terrain || {}, playerCells: (body.playerCells || []).map(Number), monsterCells: (body.monsterCells || []).map(Number) }
+    ascWrite(d)
+    return { ok: true }
+  }
+  const cur = ascRead(), parsed = await ascParse(cur.text)
+  const [mons, races] = await Promise.all([X.getClass('Monsters'), X.getClass('MonsterRaces').catch(() => ({}))])
+  if (arg === 'etage') {
+    const f = parsed.floors.find(x => x.floor === Number(sub))
+    if (!f) return fail('Étage inconnu.', 404)
+    const ids = f.monsters || (f.family ? ascDraw(f, mons, races) : [])
+    if (!ids.length) return fail(`Étage ${f.floor} : la rotation ne donne ni sa famille (ligne P${f.palier > 18 ? f.palier - 18 : f.palier}) ni ses monstres (ligne E${f.floor}).`)
+    const v = await X.assetsVersion()
+    return { id: 'ascension-' + f.floor, name: `Ascension – étage ${f.floor}`, mapId: f.mapId, kind: 'ascension',
+      layout: (cur.layouts || {})[f.floor] || null,
+      ascension: { floor: f.floor, mode: f.mode, level: f.level, challenges: f.challenges },
+      monsters: ids.map(id => mons[id]).filter(Boolean).map(m => ({
+        id: m.id, name: m.nameId, boss: !!m.isBoss, origin: originOf(m, races), stats: statSource(m.id),
+        level: f.level > m.grades[m.grades.length - 1].level ? f.level : null,
+        grades: m.grades.map(g => ({ grade: g.grade, level: g.level, life: g.lifePoints, ap: g.actionPoints, mp: g.movementPoints })),
+        image: `/assets/${v}/gfx/monsters/${m.id}.png` })) }
+  }
+  return { text: cur.text || '', example: ASC_EXAMPLE, title: parsed.title, warnings: parsed.warnings, savedAt: cur.savedAt || null,
+    layouts: Object.keys(cur.layouts || {}).map(Number),
+    floors: parsed.floors.map(f => ({ ...f, monsters: f.monsters && f.monsters.map(id => (mons[id] || {}).nameId) })),
+    challenges: await ascChallenges() }
+}
+
 // ------------------------------------------------------------------ routeur
 exports.api = async function (method, route, q, body) {
   const [head, arg] = route.split('/')
@@ -410,6 +569,7 @@ exports.api = async function (method, route, q, body) {
   if (head === 'monsters') return searchMonsters(q.q)
   if (head === 'breeds') return listBreeds()
   if (head === 'presets') return listPresets(q.q)
+  if (head === 'ascension') return ascension(method, arg, route.split('/')[2], body || {})
   if (head === 'succes') return listAchievements(q.monsters)
   if (head === 'challenges') { const C = require('./fight').CHALLENGES; const all = await X.getClass('Challenge').catch(() => ({}))
     return Object.keys(C).map(Number).map(id => ({ id, name: C[id], desc: String((all[id] || {}).descriptionId || '').replace(/<[^>]+>/g, '').split('\n')[0] })) }

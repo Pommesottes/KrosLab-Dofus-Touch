@@ -1194,12 +1194,12 @@ async function startLabFight(s, scen) {
   const members = scen.monsters.map(x => {
     const m = monsters[x.id]
     const grade = Math.max(1, Math.min(m.grades.length, x.grade || 1))
-    return { id: m.id, grade, look: parseLook(m.look), level: m.grades[grade - 1].level, xp: 0, cell: x.cell, ai: x.ai || null }
+    return { id: m.id, grade, look: parseLook(m.look), level: Math.max(m.grades[grade - 1].level, Math.min(300, Number(x.level) || 0)), xp: 0, cell: x.cell, ai: x.ai || null }
   })
   const group = { id: nextGroupId--, cell: members[0].cell, direction: 1, members }
   await enrichGroup(group)
   s.labLast = { ...s.labLast, state: 'en cours' }
   await fight.start(s, group.id, { group, map, playerCells: scen.playerCells, allies: scen.allies || [], terrain: scen.terrain || {}, name: scen.name || '',
-    challenges: scen.challenges || [], achievements: await labAchievements(scen.achievements),
+    challenges: scen.challenges || [], achievements: await labAchievements(scen.achievements), ascension: scen.ascension || null,
     turnTime: scen.turnTime === undefined ? undefined : scen.turnTime * 1000 })
 }

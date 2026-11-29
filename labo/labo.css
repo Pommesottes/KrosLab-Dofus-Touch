@@ -101,6 +101,7 @@ button { cursor: pointer; }
 .roster li { position: relative; }
 .grades { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
 .grades button { background: var(--raised); border: 1px solid var(--line); border-radius: 4px; padding: 1px 6px; font-size: 13px; color: var(--muted); }
+.grades .lvl { width: 4.2em; background: var(--raised); border: 1px solid var(--line); border-radius: 4px; padding: 1px 4px; font-size: 13px; color: var(--text); }
 .grades button[aria-pressed="true"] { background: var(--blue); border-color: var(--blue); color: #fff; }
 .remove { position: absolute; top: 6px; right: 6px; background: none; border: 0; color: var(--muted); font-size: 18px; line-height: 1; padding: 2px 6px; border-radius: 4px; }
 .remove:hover { color: var(--red); background: var(--raised); }
@@ -327,3 +328,23 @@ button { cursor: pointer; }
 #presetResults .preset-kinds button small { display: inline; opacity: .65; }
 .preset-kinds .origin.chip { margin-left: 0; }
 .origin-test { color: #d5d5d5; background: rgba(160, 160, 160, .25); }
+
+/* ---- Ascension */
+.asc-modes { display: flex; gap: 6px; margin-bottom: 8px; }
+.asc-modes button { flex: 1; background: var(--raised); border: 1px solid var(--line); border-radius: var(--radius); padding: 6px 8px; }
+.asc-modes button small { display: block; font-size: 11px; color: var(--muted); }
+.asc-modes button[aria-checked="true"] { border-color: var(--accent); }
+.asc-floors { list-style: none; margin: 0 0 8px; padding: 0; max-height: 46vh; overflow-y: auto; overscroll-behavior: contain; border-bottom: 1px solid var(--line); }
+.asc-floors li { display: grid; grid-template-columns: 3.2em 1fr auto; gap: 2px 8px; align-items: center; padding: 6px 4px; border-top: 1px solid var(--line); }
+.asc-floors li.pal { border-top: 2px solid var(--line); }
+.asc-floors li.cur { background: var(--raised); }
+.asc-floors .n { font-weight: 600; font-variant-numeric: tabular-nums; }
+.asc-floors .n small { display: block; font-weight: 400; font-size: 11px; color: var(--muted); }
+.asc-floors .d { font-size: 13px; min-width: 0; }
+.asc-floors .d small { display: block; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.asc-floors .d .todo { color: var(--muted); font-style: italic; }
+.asc-floors button { padding: 4px 8px; font-size: 13px; }
+.asc-edit summary, .asc-edit details summary { cursor: pointer; color: var(--muted); font-size: 14px; margin: 8px 0; }
+.asc-edit textarea { width: 100%; background: var(--page); border: 1px solid var(--line); border-radius: var(--radius); padding: 8px; color: var(--text); font: 13px/1.45 ui-monospace, Consolas, monospace; resize: vertical; }
+.asc-warn { margin: 8px 0; padding-left: 18px; font-size: 13px; color: var(--accent); }
+.asc-chlist { font-size: 13px; color: var(--muted); line-height: 1.6; }

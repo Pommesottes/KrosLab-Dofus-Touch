@@ -110,7 +110,7 @@ exports.start = async function (s, groupId, lab) {
   if (lab) s.labHead = null // nouveau combat : nouveau déroulé
   const fight = { id: nextFightId++, mapId: c.mapId, map, group, session: s, phase: 'placement', lab: !!lab,
     turnTime: lab && lab.turnTime !== undefined ? lab.turnTime : TURN_TIME, labTerrain: lab ? lab.terrain || {} : {}, labName: lab ? lab.name : '',
-    labChallenges: lab ? lab.challenges || [] : [], labAchievements: lab ? lab.achievements || [] : [],
+    labChallenges: lab ? lab.challenges || [] : [], labAchievements: lab ? lab.achievements || [] : [], ascension: lab && lab.ascension || null,
     started: Date.now(), round: 0, timeline: [], turn: -1, timer: null, waitingReady: false }
 
   const used = new Set()
@@ -136,15 +136,17 @@ exports.start = async function (s, groupId, lab) {
   const monsters = group.members.map((m, i) => {
     const data = allMonsters[m.id] || { grades: [] }
     const g = data.grades[m.grade - 1] || {}
+    // niveau imposé (Ascension) : PV et caractéristiques ramenés au niveau, au prorata (estimation)
+    const k = m.level > (g.level || 0) && g.level ? m.level / g.level : 1, hp = Math.round((g.lifePoints || 10) * k)
     return { id: -(fight.id * 100 + i + 1), team: TEAM_DEFENDER, isPlayer: false, look: m.look, ai: m.ai || null,
       cell: fight.cells[1][i] ?? fight.cells[1][0], dir: 5, alive: true,
-      life: g.lifePoints || 10, maxLife: g.lifePoints || 10, ap: g.actionPoints || 6, maxAp: g.actionPoints || 6,
+      life: hp, maxLife: hp, ap: g.actionPoints || 6, maxAp: g.actionPoints || 6,
       mp: g.movementPoints || 3, maxMp: g.movementPoints || 3, initiative: 0, dodgeAp: g.paDodge, dodgeMp: g.pmDodge,
       res: { neutral: g.neutralResistance || 0, earth: g.earthResistance || 0, water: g.waterResistance || 0,
         air: g.airResistance || 0, fire: g.fireResistance || 0 },
       fixedRes: { neutral: 0, earth: 0, water: 0, air: 0, fire: 0 },
-      carac: { ...monsterStats(g, data), wisdom: g.wisdom || 0, heal: 0, crit: 0, range: 0 },
-      monster: { id: m.id, grade: m.grade, level: m.level, xp: g.gradeXp || 0, name: data.nameId, staticInfos: m.staticInfos, spells: data.spells || [] } }
+      carac: { ...monsterStats(g, data, k), wisdom: Math.floor((g.wisdom || 0) * k), heal: 0, crit: 0, range: 0 },
+      monster: { id: m.id, grade: m.grade, level: m.level, scaled: k > 1, xp: g.gradeXp || 0, name: data.nameId, staticInfos: m.staticInfos, spells: data.spells || [] } }
   })
 
   fight.fighters = [player, ...allies, ...monsters]
@@ -782,6 +784,7 @@ function kill(fight, source, target) {
   target.alive = false
   bossOnKill(fight, source, target)
   ;(fight.deaths = fight.deaths || []).push(target.id)
+  if (isTeam(target)) fight.teamDeaths = (fight.teamDeaths || 0) + 1 // score de l'Ascension (les résurrections n'effacent pas la mort)
   chKill(fight, source, target)
   journal(fight, `  ✝ ${nameOf(target)} meurt`)
   fight.session.send('GameActionFightDeathMessage', { actionId: 103, sourceId: source.id, targetId: target.id })
@@ -1403,7 +1406,7 @@ function checkEnd(fight) {
   if (!won && !lost) return
   fight.phase = 'ending' // plus aucune action ni tour suivant
   clearTimeout(fight.timer); clearTimeout(fight.readyTimer)
-  if (won) chWin(fight)
+  if (won) { chWin(fight); ascScore(fight) }
   setTimeout(() => finish(fight, won), 300)
 }
 
@@ -2997,6 +3000,21 @@ function chWin(fight) {
     journal(fight, c.ach ? `✓ Succès ${chName(c)} réussi` : `✓ Défi ${CHALLENGES[c.id]} réussi`)
   }
 }
+// Ascension (d'après Papycha) : 100 points par étage en Classique, 150 en Cauchemar, +200 / +300 au dernier étage du mode,
+// points des défis réussis, bonus de combo (2 défis : 15, 3 : 30, 4 : 50, 5 : 75), malus par mort (valeur inconnue)
+const ASC_COMBO = [0, 0, 15, 30, 50, 75]
+function ascScore(fight) {
+  const a = fight.ascension
+  if (!a || !a.floor) return
+  const night = a.floor > 50, base = night ? 150 : 100, end = a.floor === 50 ? 200 : a.floor === 100 ? 300 : 0
+  const done = (a.challenges || []).filter(c => c.id && (fight.ch || []).some(x => x.id === c.id && x.ok === true))
+  const open = (a.challenges || []).filter(c => !c.id).map(c => c.name)
+  const pts = done.reduce((t, c) => t + (c.points || 0), 0), combo = ASC_COMBO[Math.min(5, done.length)]
+  const total = base + end + pts + combo, deaths = fight.teamDeaths || 0
+  journal(fight, `★ Ascension, étage ${a.floor} : ${total} points estimés (étage ${base}${end ? `, fin du mode ${end}` : ''}, défis ${pts}, combo ${combo})`)
+  if (open.length) journal(fight, `  à compter toi-même (défis non suivis) : ${open.join(', ')}`)
+  if (deaths) journal(fight, `  ${deaths} mort(s) dans l'équipe : malus à retirer (valeur inconnue)`)
+}
 // début / fin de tour d'un personnage
 function chTurnStart(fight, f) {
   if (!fight.ch || !fight.ch.length) return
@@ -3097,7 +3115,7 @@ function snapshot(fight, label, kind = 'manuel') {
   const state = {
     mapId: fight.mapId, terrain: fight.labTerrain || {}, turnTime: fight.turnTime, group: fight.group, cells: fight.cells,
     round: fight.round, turn: fight.turn, elapsed: Date.now() - fight.started, summonCount: fight.summonCount || 0, log: (fight.log || []).slice(-150),
-    ch: fight.ch || [], chs: fight.chs || null, deaths: fight.deaths || [],
+    ch: fight.ch || [], chs: fight.chs || null, deaths: fight.deaths || [], teamDeaths: fight.teamDeaths || 0, ascension: fight.ascension || null,
     marks: fight.marks || [], timeline: fight.timeline.map(f => f.id),
     fighters: fight.fighters.map(f => ({ ...f, _spells: undefined, character: f.ally ? f.character : undefined, charId: f.isPlayer && !f.ally ? f.character.id : undefined })),
   }
@@ -3135,6 +3153,7 @@ exports.restore = async function (s, snap) {
   fight.fighters = st.fighters.map(f => f.charId !== undefined ? { ...f, character: s.character } : f)
   fight.log = (st.log || []).slice()
   fight.ch = st.ch || []; fight.chs = st.chs || null; fight.deaths = st.deaths || []
+  fight.teamDeaths = st.teamDeaths || 0; fight.ascension = st.ascension || null
   s.labLog = fight.log
   journal(fight, `— Rechargement : ${snap.label} —`)
   // état ancien : les sorts ajoutés depuis (sorts communs…) rejoignent la barre du personnage
