@@ -442,7 +442,7 @@ async function ascChallenges() {
   const classic = new Map(all.filter(c => c.categoryId === 1).map(c => [key(c.nameId), c]))
   return all.filter(c => c.categoryId === 9).map(c => {
     const k = classic.get(key(c.nameId))
-    return { name: c.nameId, desc: String(c.descriptionId || '').replace(/<[^>]+>/g, ''), points: k ? k.points : 0, id: k && C[k.id] ? k.id : 0 }
+    return { name: c.nameId, desc: String(c.descriptionId || '').replace(/<[^>]+>/g, ''), points: k ? k.points : 0, id: k && C[k.id] ? k.id : C[c.id] ? c.id : 0 }
   })
 }
 

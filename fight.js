@@ -742,6 +742,7 @@ function loseLife(fight, source, target, amount, effectId) {
   const shieldLoss = Math.min(target.shield || 0, amount)
   if (shieldLoss) { target.shield -= shieldLoss; amount -= shieldLoss }
   const loss = Math.min(target.life, amount)
+  if (loss > 0 || shieldLoss > 0) chHurt(fight, target)
   target.life -= loss
   target.lastDamage = loss
   if (loss > 0) { fight._lastHit = loss; fight._lastHitEffect = effectId }
@@ -1101,6 +1102,7 @@ function applyEffect(fight, caster, cell, e, crit, spellId) {
   for (let i = targets.length - 1; i >= 0; i--) if ((targets[i].buffs || []).some(b => b.kind === 'immune' && b.spell === spellId)) targets.splice(i, 1)
   const id = e.effectId
   const trig = !e.triggers || e.triggers === 'DT' ? 'I' : e.triggers // DT : effet direct pour le client
+  if (trig === 'I') chEffect(fight, caster, id, targets)
   if (e.delay > 0) { // effet à retardement : il part au début d'un prochain tour du lanceur
     for (const t of targets) if (t.alive) (t.buffs = t.buffs || []).push({ uid: nextBuffUid++, sourceId: caster.id, targetId: t.id, turns: 999, spellId, effectId: id, kind: 'delayed', left: e.delay, e: { ...e, delay: 0, rawZone: 'P' }, crit })
     return
@@ -1528,6 +1530,7 @@ function tackle(fight, f, cell) {
   const mpLost = Math.floor(f.mp * (1 - ratio) + 0.5), apLost = Math.floor(f.ap * (1 - ratio) + 0.5)
   if (!mpLost && !apLost) return
   journal(fight, `  ${nameOf(f)} est taclé : −${apLost} PA, −${mpLost} PM`)
+  chTackled(fight, f)
   const s = fight.session
   sequence(s, f.id, SEQ_MOVE, 104, () => {
     s.send('GameActionFightTackledMessage', { actionId: 104, sourceId: f.id, tacklersIds: tacklers.map(t => t.id) })
@@ -2917,14 +2920,25 @@ const CHALLENGES = {
   10: 'Cruel', 11: 'Mystique', 17: 'Intouchable', 18: 'Incurable', 19: 'Mains propres', 20: 'Elémentaire', 21: 'Circulez !',
   22: 'Le temps qui court', 23: 'Perdu de vue', 25: 'Ordonné', 31: 'Focus', 33: 'Survivant', 36: 'Hardi', 37: 'Collant',
   38: 'Blitzkrieg', 39: 'Anachorète', 40: 'Pusillanime', 41: 'Pétulant', 43: 'Abnégation', 44: 'Partage', 45: 'Duel',
+  30: "Les petits d'abord", 34: 'Imprévisible', 42: "Deux pour le prix d'un", 47: 'Contamination', 366: 'Rapide et furieux',
+  368: 'Prévoyant', 369: 'Sans se presser', 370: 'Statique', 373: 'Insaisissable', 422: 'Chrono 5 tours', 423: 'Planté dans le sol',
+  // défis de l'Ascension sans équivalent classique (catégorie 9)
+  348: 'Chrono (10 tours)', 389: 'Instable', 393: 'Frontal',
 }
+// tours maximum des défis Chrono (terminer en moins de N tours) ; icônes des défis de l'Ascension sans icône propre
+const CH_CHRONO = { 422: 5, 348: 10 }
+const CH_GFX = { 348: 388, 389: 20, 393: 19 }
+// effets qui téléportent ou échangent (Planté dans le sol) et qui poussent ou attirent (Statique)
+const CH_TP = new Set([4, 8, 784, 1099, 1100, 1104, 1105, 1106])
+const CH_PUSH = new Set([5, 6, 1021, 1022, 1041, 1042, 1103])
 exports.CHALLENGES = CHALLENGES
 
 // Succès de donjon : défis de la catégorie 3 de Challenge.json (« Comte Harebourg (Duo) ») ; le critère du succès (EH>263)
 // renvoie à ce défi. Le mot entre parenthèses donne la règle : un défi classique, Duo, Chrono, Premier, Dernier…
 const ACH_BASE = { 'Zombie': 1, 'Statue': 2, 'Économe': 5, 'Versatile': 6, 'Nomade': 8, 'Barbare': 9, 'Mystique': 11, 'Intouchable': 17,
   'Mains propres': 19, 'Circulez': 21, 'Le temps qui court': 22, 'Temps qui court': 22, 'Perdu de vue': 23, 'Focus': 31, 'Survivant': 33,
-  'Hardi': 36, 'Collant': 37, 'Blitzkrieg': 38, 'Anachorète': 39, 'Pusillanime': 40, 'Pétulant': 41, 'Duel': 45 }
+  'Hardi': 36, 'Collant': 37, 'Blitzkrieg': 38, 'Anachorète': 39, 'Pusillanime': 40, 'Pétulant': 41, 'Duel': 45,
+  'Insaisissable': 373, 'Statique': 370, 'Rapide et furieux': 366, 'Contamination': 47, 'Planté dans le sol': 423 }
 const plain = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim()
 function achievementRule(c) {
   const name = String(c.nameId || ''), desc = String(c.descriptionId || '')
@@ -2936,6 +2950,7 @@ function achievementRule(c) {
   if (/^Chrono/.test(kind) && turns) return { type: 'chrono', turns, text: `finir en moins de ${turns} tours` }
   if (kind === 'Premier' || kind === 'Dernier') return { type: kind === 'Premier' ? 'first' : 'last', monster: subject, text: `achever ${subject} en ${kind.toLowerCase()}` }
   if (kind === 'Sans se presser') return { type: 'keepmp', text: 'garder au moins 1 PM à la fin de chaque tour' }
+  if (kind === 'Liberté') return { type: 'liberte', text: 'ne retirer ni PM ni PO aux adversaires' }
   const base = Object.entries(ACH_BASE).find(([k]) => plain(k) === plain(kind))
   if (base) return { type: 'challenge', track: base[1], text: `règle du défi ${CHALLENGES[base[1]]}` }
   return null // règle pas encore gérée par le moteur
@@ -2960,7 +2975,7 @@ function sendChallenge(s, c, withResult) {
   G.getClass('Challenge').catch(() => ({})).then(all => {
     const d = all[c.id] || {}
     s.send('ChallengeInfoMessage', { challengeId: c.id, targetId: c.target || 0, xpBonus: 0, dropBonus: 0,
-      _name: d.nameId || c.name || CHALLENGES[c.id] || '', _description: d.descriptionId || '', _gfxId: d.gfxId || c.id, _categoryId: d.categoryId || 1, _points: d.points || 0 })
+      _name: d.nameId || c.name || CHALLENGES[c.id] || '', _description: d.descriptionId || '', _gfxId: d.gfxId || CH_GFX[c.id] || c.id, _categoryId: d.categoryId || 1, _points: d.points || 0 })
     if (withResult && c.ok !== null) s.send('ChallengeResultMessage', { challengeId: c.id, success: c.ok })
   })
 }
@@ -2974,7 +2989,8 @@ function chStart(fight, ids, achs) {
     sendChallenge(fight.session, c)
     journal(fight, c.ach ? `★ Succès : ${chName(c)} (${c.rule.text})` : `⚑ Défi : ${CHALLENGES[c.id]}${c.target ? ' (cible : ' + nameOf(byId(fight, c.target)) + ')' : ''}`)
   }
-  fight.chs = { usedFight: {}, usedTurn: {}, element: null, attacked: null, attackedBy: {}, blitz: {}, killers: {} }
+  fight.chs = { usedFight: {}, usedTurn: {}, element: null, attacked: null, attackedBy: {}, blitz: {}, killers: {},
+    hitRound: {}, lastEl: {}, turnKills: {}, contam: {} }
   for (const c of achOn(fight, 'duo')) {
     const n = fight.fighters.filter(isTeam).length
     if (n > 2) achFail(fight, c, `${n} personnages dans l'équipe`)
@@ -2993,6 +3009,7 @@ const chOn = (fight, id) => (fight.ch || []).some(c => chKey(c) === id && c.ok =
 function chWin(fight) {
   for (const c of fight.ch || []) if (c.ok === null) {
     if (c.id === 44 && fight.fighters.filter(isTeam).some(p => !fight.chs.killers[p.id])) { chFail(fight, 44, 'un personnage n\'a rien achevé'); continue }
+    if (c.id === 42 && Object.values(fight.chs.turnKills || {}).some(n => n === 1)) { chFail(fight, 42, 'le dernier adversaire a été achevé seul'); continue }
     if (c.ach && c.rule.type === 'duo' && fight.round > c.rule.turns) { achFail(fight, c, `${fight.round} tours`); continue }
     if (c.ach && c.rule.type === 'chrono' && fight.round >= c.rule.turns) { achFail(fight, c, `${fight.round} tours`); continue }
     c.ok = true
@@ -3021,8 +3038,27 @@ function chTurnStart(fight, f) {
   if (isFoe(f) && chOn(fight, 38) && fight.chs.blitz[f.id]) chFail(fight, 38, `${nameOf(f)} a joué après avoir été attaqué`)
   for (const c of achOn(fight, 'duo')) if (fight.round > c.rule.turns) achFail(fight, c, `plus de ${c.rule.turns} tours`)
   for (const c of achOn(fight, 'chrono')) if (fight.round >= c.rule.turns) achFail(fight, c, `${c.rule.turns} tours atteints`)
+  for (const [id, n] of Object.entries(CH_CHRONO)) if (chOn(fight, Number(id)) && fight.round >= n) chFail(fight, Number(id), `${n} tours atteints`)
+  const chs = fight.chs
+  if (chOn(fight, 366)) for (const x of foesAlive(fight)) {
+    const r = chs.hitRound[x.id]
+    if (r && fight.round > r + 2) { chFail(fight, 366, `${nameOf(x)} attaqué au tour ${r} et encore en vie`); break }
+  }
   if (!isTeam(f)) return
-  f._chStart = f.cell; f._chMp = 0; fight.chs.usedTurn = {}
+  f._chStart = f.cell; f._chMp = 0; chs.usedTurn = {}
+  chs.turnKills = {}
+  // Contamination : l'allié touché a 5 tours de jeu pour mourir
+  if (chOn(fight, 47) && chs.contam[f.id] != null && ++chs.contam[f.id] > 5) chFail(fight, 47, `${nameOf(f)} est touché depuis 5 tours et toujours en vie`)
+  if (chOn(fight, 34)) chPickTarget(fight)
+}
+// Imprévisible : une nouvelle cible à chaque tour d'un personnage (et quand la cible meurt)
+function chPickTarget(fight) {
+  const c = (fight.ch || []).find(c => c.id === 34 && c.ok === null)
+  const foes = foesAlive(fight)
+  if (!c || !foes.length) return
+  c.target = foes[Math.floor(Math.random() * foes.length)].id
+  sendChallenge(fight.session, c)
+  journal(fight, `  Imprévisible : cible ${nameOf(byId(fight, c.target))}`)
 }
 function chTurnEnd(fight, f) {
   if (!fight.ch || !fight.ch.length || !isTeam(f) || !f.alive) return
@@ -3036,7 +3072,22 @@ function chTurnEnd(fight, f) {
   if (chOn(fight, 37) && !near(true)) chFail(fight, 37, `${nameOf(f)} n'est pas à côté d'un allié`)
   if (chOn(fight, 39) && near(true)) chFail(fight, 39, `${nameOf(f)} est à côté d'un allié`)
   for (const c of achOn(fight, 'keepmp')) if (f.mp < 1) achFail(fight, c, `${nameOf(f)} a fini son tour sans PM`)
+  if (chOn(fight, 368) && f.ap <= 0) chFail(fight, 368, `${nameOf(f)} a utilisé tous ses PA`)
+  if (chOn(fight, 369) && f.mp < 1) chFail(fight, 369, `${nameOf(f)} a fini son tour sans PM`)
+  if (chOn(fight, 42) && fight.chs.turnKills[f.id] === 1) chFail(fight, 42, `${nameOf(f)} n'a achevé qu'un adversaire ce tour`)
 }
+// effet lancé : tentative de téléportation (Planté dans le sol) ou de poussée (Statique), invocations comprises
+function chEffect(fight, caster, id, targets) {
+  if (!fight.ch || !fight.ch.length || !caster) return
+  const author = caster.summoner ? byId(fight, caster.summoner) || caster : caster
+  if (!author || author.team !== TEAM_CHALLENGER) return
+  if (CH_TP.has(id) && chOn(fight, 423)) chFail(fight, 423, `${nameOf(caster)} a tenté une téléportation`)
+  if (CH_PUSH.has(id) && chOn(fight, 370) && targets.some(t => t !== caster)) chFail(fight, 370, `${nameOf(caster)} a tenté de pousser ou d'attirer`)
+}
+// tacle subi (Insaisissable)
+function chTackled(fight, f) { if (fight.ch && isTeam(f) && chOn(fight, 373)) chFail(fight, 373, `${nameOf(f)} a été taclé`) }
+// PV ou bouclier perdus par un personnage (Contamination)
+function chHurt(fight, target) { if (fight.ch && isTeam(target) && chOn(fight, 47) && fight.chs.contam[target.id] == null) { fight.chs.contam[target.id] = 0; journal(fight, `  Contamination : ${nameOf(target)} est touché`) } }
 function chMove(fight, f, cost) { if (fight.ch && isTeam(f)) f._chMp = (f._chMp || 0) + cost }
 function chCast(fight, f, spellId) {
   if (!fight.ch || !fight.ch.length || !isTeam(f)) return
@@ -3052,6 +3103,22 @@ function chDamage(fight, source, target, loss, effectId) {
   if (isTeam(target) && isFoe(source) && G.dist(source.cell, target.cell) <= 1 && chOn(fight, 17)) chFail(fight, 17, `${nameOf(target)} a perdu des PV en mêlée`)
   if (!(author && author.team === TEAM_CHALLENGER && isFoe(target))) return
   if (chOn(fight, 19) && ELEMENT[effectId]) chFail(fight, 19, `${nameOf(target)} a subi des dégâts directs`)
+  const ctx = fight._ctx || {}
+  if (chOn(fight, 393)) {
+    const why = source.summoner ? `attaque de ${nameOf(source)}` : ctx.trap ? 'piège' : ctx.glyph ? 'glyphe' : ctx.phase ? 'dommages de début ou de fin de tour' :
+      effectId === 80 ? 'dommages de poussée' : fight._reflecting ? 'renvoi de dommages' : null
+    if (why) chFail(fight, 393, `${nameOf(target)} a subi des dégâts indirects (${why})`)
+  }
+  if (chOn(fight, 389) && ELEMENT[effectId]) {
+    const el = ELEMENT[effectId][0]
+    if (fight.chs.lastEl[author.id] === el) chFail(fight, 389, `${nameOf(author)} a frappé deux fois de suite en ${el}`)
+    fight.chs.lastEl[author.id] = el
+  }
+  if (chOn(fight, 34)) {
+    const c = (fight.ch || []).find(c => c.id === 34)
+    if (c && c.target && c.target !== target.id) chFail(fight, 34, `${nameOf(target)} attaqué au lieu de ${nameOf(byId(fight, c.target))}`)
+  }
+  if (!fight.chs.hitRound[target.id]) fight.chs.hitRound[target.id] = fight.round
   if (chOn(fight, 20) && ELEMENT[effectId]) {
     const el = ELEMENT[effectId][0]
     if (fight.chs.element && fight.chs.element !== el) chFail(fight, 20, 'un autre élément a été utilisé')
@@ -3079,6 +3146,7 @@ function chRemoval(fight, caster, t, k) {
   if (k === 'mp' && chOn(fight, 21)) chFail(fight, 21, 'des PM ont été retirés')
   if (k === 'ap' && chOn(fight, 22)) chFail(fight, 22, 'des PA ont été retirés')
   if (k === 'range' && chOn(fight, 23)) chFail(fight, 23, 'de la portée a été retirée')
+  if (k !== 'ap') for (const c of achOn(fight, 'liberte')) achFail(fight, c, k === 'mp' ? 'des PM ont été retirés' : 'de la portée a été retirée')
 }
 function chKill(fight, source, target) {
   if (!fight.ch || !fight.ch.length) return
@@ -3086,6 +3154,18 @@ function chKill(fight, source, target) {
   if (!isFoe(target) || target.summoner) return
   const author = source && source.summoner ? byId(fight, source.summoner) || source : source
   if (author && author.team === TEAM_CHALLENGER) fight.chs.killers[author.id] = 1
+  if (chOn(fight, 34) && (fight.ch.find(c => c.id === 34) || {}).target === target.id) chPickTarget(fight)
+  if (chOn(fight, 30) && author && author.team === TEAM_CHALLENGER) {
+    const min = Math.min(...fight.fighters.filter(isTeam).map(levelOf))
+    if (levelOf(author) > min) chFail(fight, 30, `${nameOf(target)} achevé par ${nameOf(author)}, qui n'est pas le plus petit niveau`)
+  }
+  if (chOn(fight, 42) && author && isTeam(author)) {
+    const cur = fight.timeline[fight.turn], playing = cur && (cur === author || cur.summoner === author.id)
+    if (playing) {
+      const n = fight.chs.turnKills[author.id] = (fight.chs.turnKills[author.id] || 0) + 1
+      if (n > 2) chFail(fight, 42, `${nameOf(author)} a achevé plus de deux adversaires ce tour`)
+    }
+  }
   const others = foesAlive(fight).filter(x => x !== target)
   const lvl = x => x.monster ? x.monster.level : 0
   if (chOn(fight, 10) && others.some(x => lvl(x) < lvl(target))) chFail(fight, 10, `${nameOf(target)} achevé avant un adversaire de plus petit niveau`)
@@ -3152,7 +3232,7 @@ exports.restore = async function (s, snap) {
     round: st.round, turn: st.turn, timer: null, waitingReady: false, marks: st.marks, cells: st.cells, summonCount: st.summonCount }
   fight.fighters = st.fighters.map(f => f.charId !== undefined ? { ...f, character: s.character } : f)
   fight.log = (st.log || []).slice()
-  fight.ch = st.ch || []; fight.chs = st.chs || null; fight.deaths = st.deaths || []
+  fight.ch = st.ch || []; fight.chs = st.chs ? { hitRound: {}, lastEl: {}, turnKills: {}, contam: {}, ...st.chs } : null; fight.deaths = st.deaths || []
   fight.teamDeaths = st.teamDeaths || 0; fight.ascension = st.ascension || null
   s.labLog = fight.log
   journal(fight, `— Rechargement : ${snap.label} —`)
@@ -3234,3 +3314,4 @@ exports._targetsFor = targetsFor
 exports._spellPushDir = spellPushDir
 exports._updateAuras = (...a) => updateAuras(...a)
 exports._boss = { bossStart, bossTurnStart, pushTarget, kill, loseLife, hasState, removeState, rotateCell, hareRapprochement }
+exports._ch = { chStart, chTurnStart, chTurnEnd, chWin, chKill, chRemoval, tackle, ascScore }
