@@ -94,50 +94,58 @@ for (var id in events) {
   }, 400)
 })()
 
-// Labo : bouton « fenêtre de fin de combat » dans la colonne de boutons, à la place du bouton spectateur.
-// Allumé : la fenêtre s'affiche ; éteint : elle se ferme d'elle-même. Réglage gardé dans le navigateur.
+// Labo : boutons à bascule dans la colonne de boutons du combat (icône « œil » du client, à la place du bouton spectateur).
+// Fenêtre de fin de combat (« Fin ») et états au-dessus des combattants (« États »). Réglages gardés dans le navigateur.
 ;(function () {
-  var KEY = 'labo:finDeCombat'
-  function shown() { try { return localStorage.getItem(KEY) !== '0' } catch (e) { return true } }
+  var TOGGLES = [
+    { key: 'labo:finDeCombat', cls: 'laboEndFightButton', tag: 'Fin', what: 'Fenêtre de fin de combat', on: 'affichée', off: 'masquée' },
+    { key: 'labo:etats', cls: 'laboStatesButton', tag: 'États', what: 'États des combattants', on: 'affichés', off: 'masqués' },
+  ]
+  function shown(key) { try { return localStorage.getItem(key) !== '0' } catch (e) { return true } }
+  window.laboToggleOn = shown
   function tap(el) {
     var r = el.getBoundingClientRect(), o = { bubbles: true, cancelable: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, view: window }
     el.dispatchEvent(new MouseEvent('mousedown', o)); el.dispatchEvent(new MouseEvent('mouseup', o))
   }
-  function paint(btn) {
+  function paint(btn, t) {
     var ref = document.querySelector('.buttonBox .creatureModeButton')
     var bg = ref ? getComputedStyle(ref).backgroundImage : ''
-    if (bg && bg !== 'none') btn.style.backgroundImage = bg.replace(/btn_creature_frame\d/, 'btn_show_frame' + (shown() ? '2' : '0'))
-    btn.classList.toggle('on', shown())
-    btn.title = shown() ? 'Fenêtre de fin de combat : affichée' : 'Fenêtre de fin de combat : masquée'
+    if (bg && bg !== 'none') btn.style.backgroundImage = bg.replace(/btn_creature_frame\d/, 'btn_show_frame' + (shown(t.key) ? '2' : '0'))
+    btn.classList.toggle('on', shown(t.key))
+    btn.title = t.what + ' : ' + (shown(t.key) ? t.on : t.off)
+  }
+  function make(box, t) {
+    var b = document.createElement('div')
+    b.className = t.cls + ' laboToggleButton alwaysShowButton controlsButton Button scaleOnPress'
+    b.setAttribute('data-tag', t.tag)
+    var toggle = function (e) {
+      e.stopPropagation(); e.preventDefault()
+      if (Date.now() - (b._last || 0) < 400) return // toucher puis souris : une seule bascule
+      b._last = Date.now()
+      try { localStorage.setItem(t.key, shown(t.key) ? '0' : '1') } catch (err) {}
+      paint(b, t)
+      try { window.gui.chat.logMsg(t.what + ' ' + (shown(t.key) ? t.on : t.off) + '.') } catch (err) {}
+    }
+    b.addEventListener('mouseup', toggle); b.addEventListener('touchend', toggle)
+    // effet enfoncé pendant l'appui, comme les boutons du client (classe pressed)
+    var press = function (e) { e.stopPropagation(); b.classList.add('pressed') }
+    var release = function () { b.classList.remove('pressed') }
+    b.addEventListener('mousedown', press); b.addEventListener('touchstart', press)
+    ;['mouseup', 'mouseleave', 'touchend', 'touchcancel'].forEach(function (n) { b.addEventListener(n, release) })
+    document.addEventListener('mouseup', release, true)
+    box.insertBefore(b, box.querySelector('.leaveButton'))
+    paint(b, t)
   }
   setInterval(function () {
-    var box = document.querySelector('.buttonBox .leaveButton') && document.querySelector('.buttonBox .leaveButton').parentElement
-    if (box && !box.querySelector('.laboEndFightButton')) {
-      var b = document.createElement('div')
-      b.className = 'laboEndFightButton alwaysShowButton controlsButton Button scaleOnPress'
-      var toggle = function (e) {
-        e.stopPropagation(); e.preventDefault()
-        if (Date.now() - (b._last || 0) < 400) return // toucher puis souris : une seule bascule
-        b._last = Date.now()
-        try { localStorage.setItem(KEY, shown() ? '0' : '1') } catch (err) {}
-        paint(b)
-        try { window.gui.chat.logMsg(shown() ? 'Fenêtre de fin de combat affichée.' : 'Fenêtre de fin de combat masquée.') } catch (err) {}
-      }
-      b.addEventListener('mouseup', toggle); b.addEventListener('touchend', toggle)
-      // effet enfoncé pendant l'appui, comme les boutons du client (classe pressed)
-      var press = function (e) { e.stopPropagation(); b.classList.add('pressed') }
-      var release = function () { b.classList.remove('pressed') }
-      b.addEventListener('mousedown', press); b.addEventListener('touchstart', press)
-      ;['mouseup', 'mouseleave', 'touchend', 'touchcancel'].forEach(function (n) { b.addEventListener(n, release) })
-      document.addEventListener('mouseup', release, true)
-      box.insertBefore(b, box.querySelector('.leaveButton'))
-      paint(b)
-    }
-    var lb = document.querySelector('.laboEndFightButton')
-    if (lb && !lb.style.backgroundImage) paint(lb)
-    // fenêtre de fin de combat refermée si le bouton est éteint
+    var leave = document.querySelector('.buttonBox .leaveButton'), box = leave && leave.parentElement
+    TOGGLES.forEach(function (t) {
+      if (box && !box.querySelector('.' + t.cls)) make(box, t)
+      var b = document.querySelector('.' + t.cls)
+      if (b && !b.style.backgroundImage) paint(b, t)
+    })
+    // fenêtre de fin de combat refermée si son bouton est éteint
     var w = document.querySelector('.FightEndWindow')
-    if (w && w.offsetParent && !shown()) { var c = w.querySelector('.closeButton'); if (c) tap(c) }
+    if (w && w.offsetParent && !shown('labo:finDeCombat')) { var c = w.querySelector('.closeButton'); if (c) tap(c) }
   }, 300)
 })()
 
@@ -205,7 +213,7 @@ for (var id in events) {
         layer = document.createElement('div'); layer.id = 'laboStates'
         cv.parentElement.insertBefore(layer, cv.nextSibling)
       }
-      if (!(g.playerData && g.playerData.isFighting) || !fm || !am) { if (layer.innerHTML) layer.innerHTML = ''; return }
+      if (!(g.playerData && g.playerData.isFighting) || !fm || !am || !window.laboToggleOn('labo:etats')) { if (layer.innerHTML) layer.innerHTML = ''; return }
       var r = cv.getBoundingClientRect(), pr = cv.parentElement.getBoundingClientRect()
       var kx = r.width / cv.width, ky = r.height / cv.height
       var db = (g.databases && g.databases.SpellStates) || {}

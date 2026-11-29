@@ -46,7 +46,9 @@ body, html {
 .fightLockButton, .buttonBox .helpButton, .secretButton, .smileysButton, .attitudesButton, .networkIndicator,
 .presetButtons .presetButton:nth-child(n+3) { display: none !important; }
 /* bouton du labo : afficher ou non la fenêtre de fin de combat (icône « œil » du client) */
-.buttonBox .laboEndFightButton { display: block !important; }
+.buttonBox .laboToggleButton { display: block !important; position: relative; }
+.buttonBox .laboToggleButton::after { content: attr(data-tag); position: absolute; left: 0; right: 0; bottom: 2px; text-align: center; pointer-events: none;
+  font: bold 9px/1 sans-serif; color: #fff; text-shadow: 0 0 2px #000, 0 0 2px #000; }
 
 /* Labo : touche du raccourci sur chaque sort de la barre */
 .laboKey { position: absolute; left: 2px; bottom: 1px; z-index: 5; pointer-events: none; font: bold 11px/1 sans-serif;
