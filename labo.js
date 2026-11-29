@@ -131,6 +131,7 @@ async function listPresets(q) {
   const n = norm(q)
   // catégorie : type de donjon des données (1 donjon, 4 tanière, 2 raid, 5 Dédale), sinon origine du boss, sinon donjon classique
   const kindOf = p => {
+    if (p.kind) return p.kind // fixée par 4_corrections.js (salles sans donjon dans les données)
     const t = (dungeons[p.dungeon] || {}).dungeonType
     if (t === 4) return 'taniere'
     if (t === 2) return 'raid'

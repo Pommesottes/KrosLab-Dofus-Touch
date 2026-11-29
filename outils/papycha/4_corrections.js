@@ -76,6 +76,20 @@ for (const p of data.presets) {
 if (!out.some(p => /^Donjon des Blops \(/.test(p.name))) {
   const old = data.presets.filter(p => /^Donjon des Blops \(/.test(p.name)); out.push(...old)
 }
+// salles sans donjon dans les données (29 novembre 2026) : monstres de Papycha, carte trouvée par le nom des salles (MapPositions)
+// ou la sous-zone des monstres. Paliers de l'Ascension : pas de cases de placement, le placement automatique s'en charge.
+const P = 'https://papycha.fr/'
+const EXTRA = [
+  { id: 'ascension-mucane', name: "Palier de Mucane (île de l'Ascension)", level: 150, mapId: 126091272, boss: 3652, monsters: [3652, 3618, 3614, 3616], kind: 'ascension', source: P + 'boss-mucane/' },
+  { id: 'ascension-ulkhan', name: "Palier d'Ul'Khan (île de l'Ascension)", level: 200, mapId: 126092296, boss: 3647, monsters: [3647, 3655, 3653, 3654], kind: 'ascension', source: P + 'boss-ulkhan/' },
+  { id: 'chouque', name: 'Le Chouque (bateau pirate)', level: 94, mapId: 47188992, boss: 230, monsters: [230, 231, 228, 231], source: P + 'le-chouque/' },
+  { id: 'taniere-arakne-sombre', name: "Tanière de l'Arakne Sombre", level: 70, mapId: 117183488, boss: 3533, monsters: [3533], kind: 'taniere', source: P + 'taniere-arakne-2/' },
+  { id: 'taniere-arakne-celeste', name: "Tanière de l'Arakne Céleste", level: 70, mapId: 117183746, boss: 3534, monsters: [3534], kind: 'taniere', source: 'données' },
+  // Cratère Minus : une version par niveau (Somnambule 200, Épuisé 400, Fatigué 600, normale 800)
+  ...[['somnambule', 'Somnambules', 3298, 3295, 200], ['epuise', 'Épuisés', 3297, 3294, 400], ['fatigue', 'Fatigués', 3296, 3293, 600], ['normal', '', 3143, 3142, 800]].map(([k, label, gras, groz, lv]) =>
+    ({ id: 'cratere-minus-' + k, name: 'Cratère Minus (Grozilla et Grasmera' + (label ? ' ' + label : '') + ')', level: lv, mapId: 74977793, boss: groz, monsters: [groz, gras], source: P + 'cratere-minus/' })),
+]
+for (const x of EXTRA) { const i = out.findIndex(p => p.id === x.id); if (i >= 0) out.splice(i, 1); out.push(x); n++ }
 out.sort((a, b) => a.level - b.level || a.name.localeCompare(b.name, 'fr'))
 data.presets = out
 fs.writeFileSync(file, JSON.stringify(data, null, 1))
