@@ -93,7 +93,13 @@ const originOf = (m, races) => m.race === 269 ? 'dedale' : m.race === 148 ? 'asc
 // d'où viennent les caractéristiques d'un monstre : exact, nom, niveau (DofusDB) ; sinon estimées
 let statRows = null
 const statSource = id => {
-  if (!statRows) { try { statRows = JSON.parse(require('fs').readFileSync(require('path').join(__dirname, 'donnees', 'stats_monstres.json'), 'utf8')).monstres } catch (e) { statRows = {} } }
+  if (!statRows) {
+    try { statRows = JSON.parse(require('fs').readFileSync(require('path').join(__dirname, 'donnees', 'stats_monstres.json'), 'utf8')).monstres } catch (e) { statRows = {} }
+    try { // recalage Papycha (fight.js, statTable) : seulement là où DofusDB n'est pas exact
+      const pap = JSON.parse(require('fs').readFileSync(require('path').join(__dirname, 'donnees', 'stats_papycha.json'), 'utf8')).monstres
+      for (const id of Object.keys(pap)) if ((statRows[id] || {}).s !== 'exact') statRows[id] = { s: 'papycha' }
+    } catch (e) {}
+  }
   return (statRows[id] || {}).s || 'estimee'
 }
 

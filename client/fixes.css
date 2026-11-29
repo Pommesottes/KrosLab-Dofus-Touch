@@ -61,3 +61,8 @@ body, html {
 #laboStates .laboStatePills { position: absolute; transform: translate(-50%, -100%); display: flex; flex-direction: column; align-items: center; gap: 1px; padding-bottom: 2px; }
 #laboStates .laboStatePills i { font: 600 9px/12px sans-serif; font-style: normal; white-space: nowrap; padding: 0 4px; border-radius: 6px; border: 1px solid; background: rgba(20, 18, 12, .78); }
 #laboStates .laboStatePills i.more { color: #d8d2bc; border-color: #d8d2bc; }
+#laboStates .laboStatePills i.x { display: none; }
+#laboStates .laboStatePills.many { pointer-events: auto; }
+#laboStates .laboStatePills.many:hover, #laboStates.all .laboStatePills { z-index: 2; }
+#laboStates .laboStatePills.many:hover i.x, #laboStates.all .laboStatePills i.x { display: block; }
+#laboStates .laboStatePills.many:hover i.more, #laboStates.all .laboStatePills i.more { display: none; }

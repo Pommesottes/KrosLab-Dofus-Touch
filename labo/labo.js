@@ -702,7 +702,7 @@ const monsterResults = $('#monsterResults')
 // logo des monstres qui ne viennent pas du jeu classique
 const ORIGINS = { dedale: ['◆', 'Dédale', 'Monstre du Dédale : mécaniques non prises en charge pour l\'instant'], raid: ['⚔', 'Raid', 'Monstre de raid'],
   ascension: ['▲', 'Ascension', 'Monstre de l\'île de l\'Ascension'], taniere: ['⌂', 'Tanière', 'Boss de tanière'], test: ['✎', 'Test', 'Monstre de test du jeu'] }
-const STAT_NOTES = { niveau: 'Caractéristiques d\'une version d\'un autre niveau, ramenées à ce niveau', estimee: 'Caractéristiques estimées d\'après le niveau : pas de valeur connue pour ce monstre' }
+const STAT_NOTES = { niveau: 'Caractéristiques d\'une version d\'un autre niveau, ramenées à ce niveau', estimee: 'Caractéristiques estimées d\'après le niveau : pas de valeur connue pour ce monstre', papycha: 'Caractéristiques recalées sur les dégâts « environ N » des fiches Papycha (approximatif)' }
 const statBadge = s => STAT_NOTES[s] ? `<span class="origin origin-test" title="${esc(STAT_NOTES[s])}">≈ stats</span>` : ''
 const originBadge = o => { const x = ORIGINS[o]; return x ? `<span class="origin origin-${o}" title="${esc(x[2])}">${x[0]} ${x[1]}</span>` : '' }
 async function searchMonsters(q) {

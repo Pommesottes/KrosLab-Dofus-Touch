@@ -22,6 +22,12 @@ function statTable() {
   if (STAT_TABLE) return STAT_TABLE
   try { STAT_TABLE = JSON.parse(require('fs').readFileSync(require('path').join(__dirname, 'donnees', 'stats_monstres.json'), 'utf8')).monstres }
   catch (e) { STAT_TABLE = {} }
+  // donnees/stats_papycha.json (outils/papycha/6_degats.js) : recalage sur les dégâts « environ N » de Papycha,
+  // seulement là où DofusDB n'est pas exact (les valeurs exactes ont été confirmées en jeu, Papycha est approximatif)
+  try {
+    const pap = JSON.parse(require('fs').readFileSync(require('path').join(__dirname, 'donnees', 'stats_papycha.json'), 'utf8')).monstres
+    for (const [id, r] of Object.entries(pap)) if ((STAT_TABLE[id] || {}).s !== 'exact') STAT_TABLE[id] = { s: 'papycha', g: r.g }
+  } catch (e) {}
   return STAT_TABLE
 }
 function monsterStats(g, data, boost = 1) {

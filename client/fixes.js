@@ -186,6 +186,14 @@ for (var id in events) {
     var m = /color="(#[0-9a-fA-F]{6})"/.exec(n || '')
     return { txt: String(n || '').replace(/<[^>]+>/g, '').trim(), color: m ? m[1] : '#d8d2bc' }
   }
+  function roman(r) {
+    var v = { I: 1, V: 5, X: 10 }, n = 0
+    for (var i = 0; i < r.length; i++) n += v[r[i]] < (v[r[i + 1]] || 0) ? -v[r[i]] : v[r[i]]
+    return n
+  }
+  window.addEventListener('keydown', function (e) { if (e.key === 'Alt' && layer) layer.classList.add('all') })
+  window.addEventListener('keyup', function (e) { if (e.key === 'Alt' && layer) layer.classList.remove('all') })
+  window.addEventListener('blur', function () { if (layer) layer.classList.remove('all') })
   function esc(s) { return s.replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c] }) }
   setInterval(function () {
     try {
@@ -208,21 +216,30 @@ for (var id in events) {
         if (f.data.stats && f.data.stats.invisibilityState === 1) return
         var a = am.getActor(id)
         if (!a || !a.bbox) return
-        var seen = {}, pills = []
+        // un état à paliers (« Combo I » … « Combo X ») n'affiche que son plus haut palier
+        var seen = {}, tiers = {}, pills = []
         f.states.forEach(function (s) {
           if (seen[s]) return; seen[s] = 1
           var st = db[s], l = st && label(st.nameId)
-          if (l && l.txt) pills.push(l)
+          if (!l || !l.txt) return
+          var m = /^(.*\S)\s+(X{0,3}(?:IX|IV|V?I{0,3})|\d+)$/.exec(l.txt)
+          if (m && m[2]) {
+            var n = /\d/.test(m[2]) ? Number(m[2]) : roman(m[2]), k = m[1]
+            if (tiers[k]) { if (n > tiers[k].n) { tiers[k].n = n; tiers[k].l.txt = l.txt; tiers[k].l.color = l.color } return }
+            tiers[k] = { n: n, l: l }
+          }
+          pills.push(l)
         })
         if (!pills.length) return
         var p = ms.convertSceneToCanvasCoordinate((a.bbox[0] + a.bbox[1]) / 2, a.bbox[2])
         var x = r.left - pr.left + p.x * kx, y = r.top - pr.top + p.y * ky
-        var more = pills.length > 4 ? '<i class="more">+' + (pills.length - 4) + '</i>' : ''
-        html += '<div class="laboStatePills" style="left:' + Math.round(x) + 'px;top:' + Math.round(y) + 'px">' +
-          pills.slice(0, 4).map(function (l) {
+        // beaucoup d'états : les 3 premiers, puis « +N » ; survoler la pile la déplie (Alt : tout déplier partout)
+        var MAX = 3, extra = pills.length > MAX + 1
+        html += '<div class="laboStatePills' + (extra ? ' many' : '') + '" style="left:' + Math.round(x) + 'px;top:' + Math.round(y) + 'px">' +
+          pills.map(function (l, i) {
             var t = l.txt.length > 16 ? l.txt.slice(0, 15) + '…' : l.txt
-            return '<i style="border-color:' + l.color + ';color:' + l.color + '" title="' + esc(l.txt) + '">' + esc(t) + '</i>'
-          }).join('') + more + '</div>'
+            return '<i' + (extra && i >= MAX ? ' class="x"' : '') + ' style="border-color:' + l.color + ';color:' + l.color + '" title="' + esc(l.txt) + '">' + esc(t) + '</i>'
+          }).join('') + (extra ? '<i class="more">+' + (pills.length - MAX) + ' états</i>' : '') + '</div>'
       })
       if (layer.innerHTML !== html) layer.innerHTML = html
     } catch (e) {}
