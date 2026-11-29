@@ -226,6 +226,13 @@ function setup(fighters) { const s = { send() {} }; const f = { id: 1, map, sess
     B.kill(f, a, b)
     t('à sa mort, +300 puissance aux monstres', m.carac.power >= 300 || m.buffs.some(x => x.effectId === 138))
   }
+  { // Grozilla et Grasmera : Lien Fusionnel, la mort de l'un donne Division (104) à l'autre
+    const a = pl(1, at(0, 4)), gz = mon(-1, 3142, at(0, 0), 'Grozilla'), gm = mon(-2, 3143, at(2, 0), 'Grasmera')
+    const f = setup([a, gz, gm])
+    t('Grozilla et Grasmera vulnérables', !B.hasState(gz, 56) && !B.hasState(gm, 56))
+    B.kill(f, a, gm)
+    t('Grasmera morte : Grozilla en état Division', B.hasState(gz, 104))
+  }
   { // Damadrya
     const a = pl(1, at(0, 4)), d = mon(-1, 3972, at(0, 0), 'Damadrya')
     const f = setup([a, d])

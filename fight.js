@@ -1680,6 +1680,8 @@ function simulate(fight, caster, sp, from, cell, main) {
         } else if (ELEMENT[id] && e.duration > 0) {
           const [a, b] = damageRange(caster, t, e)
           life(t, -Math.min(t.life, (a + b) / 2 * e.duration) * 0.75)
+        } else if (id === 141 && trig === 'I') { // tue la cible (Fission de Grozilla, Fossoiement…)
+          if (!hasState(t, 56)) life(t, -(t.life + (t.shield || 0)), 1)
         } else if (id === 108) {
           life(t, Math.min(t.maxLife - t.life, Math.floor(avg(e) * (100 + (caster.carac.intelligence || 0)) / 100) + (caster.carac.heal || 0)))
         } else if (id === 101 || id === 168 || id === 127 || id === 169 || id === 77) {
@@ -2534,6 +2536,7 @@ const BOSSES = {
   klime: [3384, 4835], frizz: [3391, 4751], nileza: [3397, 4837], sylargh: [3409], harebourg: [3416],
   glourseleste: [2864, 4347, 4745], coeur: [4062, 4090, 4106, 4116], dojo: [3924, 3932],
   damadrya: [3972], belladone: [4247], mucane: [3652, 3685, 3699], vlad: [4631], ulkhan: [3647],
+  cratere: [3142, 3143], // Grozilla et Grasmera, version normale seulement (les autres versions n'ont pas la mécanique)
 }
 const bossKind = f => f && f.monster && Object.keys(BOSSES).find(k => BOSSES[k].includes(f.monster.id))
 const controllerOf = (fight, f) => (f.summoner && byId(fight, f.summoner)) || f
@@ -2554,7 +2557,8 @@ function makeVulnerable(fight, f, by, why, turns = 1) {
 }
 // sorts passifs des boss : ils sont dans les données mais n'appartiennent à aucun monstre (comme ceux de Harebourg)
 const BOSS_PASSIVES = { klime: [3485], frizz: [3517], nileza: [3545], sylargh: [3606],
-  coeur: [6140], damadrya: [6112], dojo: [4721], belladone: [10833], mucane: [4208], vlad: [9219], ulkhan: [4254] }
+  coeur: [6140], damadrya: [6112], dojo: [4721], belladone: [10833], mucane: [4208], vlad: [9219], ulkhan: [4254],
+  cratere: [2982] } // Lien Fusionnel : à la mort de l'un, Division (état 104) débloque Fission chez l'autre
 const BOSS_OPENERS = { ulkhan: [4253] }
 // Glourséleste : un passif par version du boss, chacun visant son propre identifiant
 const GLOURS_PASSIVES = { 2864: 2511, 4347: 8285, 4745: 9617 }
