@@ -71,6 +71,14 @@ const mk = (id, team, cell, extra) => ({ id, team, cell, dir: 1, alive: true, li
     t('mur déjà formé : pas de nouveau déclenchement', on.e.life === 500)
     t('mur formé à côté : rien', scene(2, 1).formed === 0)
   }
+  { // marche : arrêt en entrant dans le mur ; d'une case du mur à l'autre, rien
+    const { ff, e } = scene(2, 1)
+    fight._moveFighter(ff, e, [at(2, 1), at(2, 0), at(2, -1)])
+    t('entrer en marchant : arrêt et dégâts', rel(e.cell) === '2,0' && 500 - e.life === base)
+    e.life = 500; e.mp = 6
+    fight._moveFighter(ff, e, [at(2, 0), at(3, 0)])
+    t('marcher dans le mur : pas de nouveau déclenchement', rel(e.cell) === '3,0' && e.life === 500)
+  }
   { // poussée de l'extérieur : arrêt sur le mur, dégâts du mur, pas de dommages de poussée
     const { ff, e, r } = scene(2, 2)
     r.cell = at(2, 3)

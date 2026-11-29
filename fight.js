@@ -1537,8 +1537,9 @@ function walkPath(fight, f, path) {
 
 function moveFighter(fight, f, path) {
   const s = fight.session
-  // un piège arrête le déplacement sur sa case
-  const trapAt = path.slice(1).findIndex(c => trapOn(fight, c, f))
+  // un piège arrête le déplacement sur sa case ; un mur seulement quand on y entre (pas d'une case du mur à une autre)
+  const entering = (c, i) => { const m = trapOn(fight, c, f); return m && !(m.wall && m.cells.includes(path[i])) }
+  const trapAt = path.slice(1).findIndex(entering)
   if (trapAt >= 0) path = path.slice(0, trapAt + 2)
   const cost = path.length - 1
   if (cost <= 0) return
