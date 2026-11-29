@@ -565,6 +565,11 @@ function targetsFor(fight, caster, cells, mask) {
   const byTrigger = parts.includes('O') || parts.includes('o'), revived = parts.includes('U')
   const mid = f => f.monster ? f.monster.id : -1
   if (cNeed.some(s => !hasState(caster, s)) || cForbid.some(s => hasState(caster, s))) return []
+  // conditions sur le lanceur (préfixe *) : monstre, classe, seuil de PV (Shushubversion : *F3656 = lancé par ce Shushboul)
+  const cOnly = st(/^\*F\d+$/), cNot = st(/^\*f\d+$/), cBreeds = st(/^\*B\d+$/), cNotBreeds = st(/^\*b\d+$/), cAbove = st(/^\*v\d+$/), cBelow = st(/^\*V\d+$/)
+  const cMid = caster.monster ? caster.monster.id : -1, cBreed = caster.character ? caster.character.breed : 0, cPct = caster.life / Math.max(1, caster.maxLife) * 100
+  if ((cOnly.length && !cOnly.includes(cMid)) || cNot.includes(cMid) || (cBreeds.length && !cBreeds.includes(cBreed)) || cNotBreeds.includes(cBreed) ||
+    cAbove.some(v => cPct < v) || cBelow.some(v => cPct >= v)) return []
   const kinds = new Set(parts.filter(x => /^[a-zA-Z]$/.test(x) && !'PpKOoUT'.includes(x)))
   // lanceur et cible liés : l'un a invoqué l'autre, ou même invocateur
   const linked = f => f === caster || (!!(f.summoner || caster.summoner) && (f.summoner === caster.summoner || f.summoner === caster.id || caster.summoner === f.id))
@@ -750,7 +755,9 @@ function loseLife(fight, source, target, amount, effectId) {
     addBuff(fight, target, target, { effectId: b.statEffect, diceNum: gain, diceSide: 0, duration: b.gainTurns, triggers: 'I', targetMask: 'C' }, b.spellId)
   }
   if (target.life <= 0) kill(fight, source, target)
-  else if (loss > 0) fireTriggers(fight, target, damageEvent(fight, source, target, effectId), source)
+  // un coup élémentaire entièrement résisté (0 PV) déclenche quand même « dommages subis » : Offrande des Shushbouls
+  // (500 % de résistance dans leur élément, frappées dans cet élément pour en prendre le contrôle)
+  else if (loss > 0 || (!wasInvulnerable && ELEMENT[effectId] && source !== target)) fireTriggers(fight, target, damageEvent(fight, source, target, effectId), source)
   return loss
 }
 function gainLife(fight, source, target, amount, effectId) {
@@ -1119,6 +1126,12 @@ function applyEffect(fight, caster, cell, e, crit, spellId) {
   }
   if (id === 401 || id === 1091 || id === 400 || id === 402) return addMark(fight, caster, cell, e, spellId)
   if (trig !== 'I' || ((e.duration > 0 || e.duration < 0) && !ELEMENT[id] && !DIRECT_EFFECTS.has(id))) { // effet à durée ou déclenché
+    // déclencheur de début ou fin de tour sur toute la carte sans cible au lancer (Démonstration de force d'Ul'Khan :
+    // Offrande sur les Shushbouls, qui n'existent pas encore) : porté par le lanceur, cibles recalculées à chaque fois
+    if (!targets.length && /^T[BE]$/.test(trig) && /^(A|a|C63)/.test(e.rawZone || '') && caster.alive) {
+      addBuff(fight, caster, caster, { ...e, _retarget: true }, spellId)
+      return
+    }
     for (const t of targets) if (t.alive) {
       addBuff(fight, caster, t, e, spellId)
       if (trig === 'I' && (id === 116 || id === 320)) fireTriggers(fight, t, { kind: 'range' }, caster)
@@ -1439,7 +1452,7 @@ async function supportSpells(f) {
   for (const id of (f.monster && f.monster.spells) || []) {
     const sp = spells[id]
     if (!sp || !sp.spellLevels.length) continue
-    const grade = Math.min(f.monster.grade, sp.spellLevels.length)
+    const grade = monsterGrade(sp, f.monster.grade, id => levels[id])
     const lvl = levels[sp.spellLevels[grade - 1]]
     if (!lvl || lvl.effects.some(e => ELEMENT[e.effectId])) continue
     const good = lvl.effects.some(e => (e.duration > 0 && STAT[e.effectId] && STAT[e.effectId][1]) || e.effectId === 2849 || e.effectId === 265)
@@ -1454,7 +1467,7 @@ async function attackSpells(f) {
   for (const id of (f.monster && f.monster.spells) || []) {
     const sp = spells[id]
     if (!sp || !sp.spellLevels.length) continue
-    const grade = Math.min(f.monster.grade, sp.spellLevels.length)
+    const grade = monsterGrade(sp, f.monster.grade, id => levels[id])
     const lvl = levels[sp.spellLevels[grade - 1]]
     if (!lvl || !lvl.effects.some(e => ELEMENT[e.effectId] && !(e.duration > 0))) continue
     out.push({ id, grade, lvl })
@@ -1557,6 +1570,15 @@ const BOOST_W = { actionPoints: 200, movementPoints: 120, range: 15, damagesBonu
 const boostWeight = stat => BOOST_W[stat] ?? (/ResistPercent|globalResist/.test(stat) ? 6 : /Reduction/.test(stat) ? 3 : 1)
 const avg = e => ((e.diceNum || 0) + Math.max(e.diceNum || 0, e.diceSide || 0)) / 2
 
+// niveau d'un sort de monstre : celui de son grade, sauf les niveaux que le sort lance lui-même comme sous-sort
+// (Shulshok d'Ul'Khan : le niveau 2 n'est que l'invocation des Shushbouls, lancée par le niveau 1 ; au grade 5, le
+// monstre prenait ce niveau 2, sans relance initiale, et invoquait dès le tour 1)
+function monsterGrade(sp, grade, levelOf) {
+  const n = sp.spellLevels.length, sub = new Set()
+  for (const lid of sp.spellLevels) for (const e of ((levelOf(lid) || {}).effects || [])) if (e.diceNum === sp.id && e.diceSide >= 1) sub.add(e.diceSide)
+  for (let g = Math.min(Math.max(1, grade), n); g >= 1; g--) if (!sub.has(g)) return g
+  return Math.min(Math.max(1, grade), n)
+}
 async function monsterSpells(f) {
   if (f._spells) return f._spells
   await loadData()
@@ -1564,7 +1586,7 @@ async function monsterSpells(f) {
   for (const id of (f.monster && f.monster.spells) || []) {
     const sp = DATA.spells[id]
     if (!sp || !sp.spellLevels.length) continue
-    const grade = Math.min(f.monster.grade || 1, sp.spellLevels.length)
+    const grade = monsterGrade(sp, f.monster.grade || 1, id => DATA.levels[id])
     const lvl = DATA.levels[sp.spellLevels[grade - 1]]
     if (lvl && lvl.effects && lvl.effects.length) out.push({ id, grade, lvl })
   }
@@ -2058,6 +2080,9 @@ function addBuff(fight, caster, target, e, spellId) {
   if (id === 1159 && trig === 'H') { base.kind = 'healMult'; base.value = e.diceNum || 100; target.buffs.push(base); return triggered(base.value, 0, 0) }
   if (trig !== 'I') {
     if (id === 793 && trig === 'X' && target.buffs.some(b => b.kind === 'trigger' && b.trig === 'X' && b.e.diceNum === e.diceNum)) return
+    // déclencheur permanent identique reposé par le même sort (Offrande à chaque tour d'Ul'Khan) : pas de doublon
+    if (turns >= 999 && target.buffs.some(b => b.kind === 'trigger' && b.trig === trig && b.turns > 500 && b.spellId === spellId && b.sourceId === caster.id &&
+      b.e.effectId === id && b.e.diceNum === e.diceNum && b.e.diceSide === e.diceSide && b.e.value === e.value)) return
     base.kind = 'trigger'; base.trig = trig
     target.buffs.push(base)
     return triggered(e.diceNum || 0, e.diceSide || 0, e.value || 0)
@@ -2083,6 +2108,8 @@ function addState(fight, caster, target, e, spellId) {
   if (!st) return
   target.buffs = target.buffs || []
   const turns = e.duration > 0 ? e.duration : e.duration < 0 ? 999 : 1
+  // état permanent reposé par le même sort (déclencheur « début de tour » de Démonstration de force) : déjà là, rien à faire
+  if (turns >= 999 && target.buffs.some(x => x.kind === 'state' && x.state === st && x.turns > 500 && x.sourceId === caster.id)) return
   const b = { uid: nextBuffUid++, sourceId: caster.id, targetId: target.id, turns, spellId, effectId: 950, kind: 'state', state: st, e }
   b.msg = { actionId: 950, sourceId: caster.id,
     effect: G.T('FightTemporaryBoostStateEffect', { uid: b.uid, targetId: target.id, turnDuration: turns >= 999 ? -1 : turns, dispelable: 1, spellId,
@@ -2203,6 +2230,7 @@ function runTriggers(fight, f, list, source) {
       // effet posé sur toute la carte : à chaque déclenchement, il ne vise que celui à qui c'est arrivé
       if (b.e.effectId === 1017 && source) { castSub(fight, f, source.cell, b.e.diceNum, b.e.diceSide || 1); continue }
       const wide = /^(A|a|C63)/.test(b.e.rawZone || '')
+      if (b.e._retarget) { const e2 = { ...b.e, triggers: 'I' }; delete e2._retarget; applyEffect(fight, src, f.cell, e2, false, b.spellId); continue }
       applyEffect(fight, src, f.cell, { ...b.e, triggers: 'I', ...(wide ? { _targets: [f] } : {}) }, false, b.spellId)
     } finally { fight._depth--; fight._trigBy = trigBy }
     if (!f.alive) break
@@ -2222,6 +2250,7 @@ function removeBuff(f, b, fight) {
 // au début du tour de `who` : les buffs qu'il a lancés perdent un tour (ou ceux de lanceurs morts, sur lui)
 function tickBuffs(fight, who) {
   for (const f of fight.fighters) for (const b of [...(f.buffs || [])]) {
+    if (b.kind === 'skipTurn') continue // retiré quand le tour est sauté (sinon décompté avant)
     const src = byId(fight, b.sourceId)
     if (b.tickTarget ? f === who : (b.sourceId === who.id || ((!src || !src.alive) && f === who))) {
       b.turns--
@@ -2511,7 +2540,8 @@ const GLOURS_PASSIVES = { 2864: 2511, 4347: 8285, 4745: 9617 }
 const passivesOf = f => { const k = bossKind(f); return k === 'glourseleste' ? [GLOURS_PASSIVES[f.monster.id]] : BOSS_PASSIVES[k] || null }
 // passif de chaque cœur élémentaire, lancé quand il apparaît : attire l'âme s'il est frappé dans son élément,
 // échange sa place à des tours précis, lève l'invulnérabilité de l'âme à 2 cases à son tour
-const SUMMON_PASSIVES = { 4072: 6146, 4074: 6142, 4076: 6148, 4078: 6150 }
+const SUMMON_PASSIVES = { 4072: 6146, 4074: 6142, 4076: 6148, 4078: 6150,
+  3656: 4228, 3659: 4228, 3660: 4228 } // Shushbouls d'Ul'Khan (Démon Doline : Offrande dans leur élément, au début de leur tour)
 function bossStart(fight) {
   for (const f of fight.fighters) f.startCell = f.cell // effet 784 : retour à la position de début de combat
   const kinds = new Set(fight.fighters.map(bossKind).filter(Boolean))
@@ -2667,7 +2697,14 @@ function bossOnKill(fight, source, target) {}
 // ------------------------------------------------------------------ prise de contrôle (2027)
 // L'invocation ciblée devient jouable par l'utilisateur (barre de sorts de l'invocation à son tour)
 function makeControllable(fight, caster, t) {
-  if (t.controllable || t.isPlayer || !t.monster || t.team !== playerOf(fight).team) return
+  if (t.controllable || t.isPlayer || !t.monster) return
+  // monstre ennemi (Shushboul d'Ul'Khan via Shushubversion) : il passe dans le camp de celui qui en prend le contrôle
+  const me = playerOf(fight)
+  if (t.team !== me.team) {
+    if (!caster.isPlayer && !caster.controllable) return
+    t.team = caster.team; t.summoner = caster.id
+    fight.session.send('GameFightRefreshFighterMessage', { informations: fighterInfos(t) })
+  }
   const grades = {}
   for (const id of t.monster.spells || []) {
     const sp = DATA.spells[id]
@@ -2836,11 +2873,12 @@ exports.fighters = s => {
   const fight = s.fight
   if (!fight || fight.phase !== 'fighting') return []
   const cur = fight.timeline[fight.turn]
-  return fight.timeline.filter(f => f.alive).map(f => ({ id: f.id, name: nameOf(f), team: f.team === TEAM_CHALLENGER ? 'allies' : 'enemies',
+  return fight.timeline.filter(f => f.alive).map(f => ({ id: f.id, name: nameOf(f), monsterId: f.monster ? f.monster.id : null, team: f.team === TEAM_CHALLENGER ? 'allies' : 'enemies',
     life: f.life, maxLife: f.maxLife, ap: f.ap, mp: f.mp, maxAp: f.maxAp, maxMp: f.maxMp, cell: f.cell, current: f === cur,
     summon: !!f.summoner, states: [...(f.vulnUntil ? [`★ Vulnérable (${f.vulnTurns || 1} tour${(f.vulnTurns || 1) > 1 ? 's' : ''})`] : []),
       ...(f.buffs || []).filter(b => b.kind === 'state').map(b => DATA && DATA.states[b.state] ? String(DATA.states[b.state].nameId).replace(/<[^>]+>/g, '') : b.state)],
-    buffs: (f.buffs || []).length }))
+    buffs: (f.buffs || []).length,
+    stateBuffs: (f.buffs || []).filter(b => b.kind === 'state').map(b => ({ state: b.state, source: b.sourceId, turns: b.turns, spell: b.spellId })) }))
 }
 
 

@@ -60,7 +60,7 @@ const T = {
     return st ? { round: st.round, fighters: st.fighters.map(T._f) } : { error: 'le combat n\'a pas commencé' }
   },
   msg(name, data = {}) { game().dofus.sendMessage(name, data); return { sent: name } },
-  _f: f => ({ id: f.id, name: f.name, team: f.team, life: f.life + '/' + f.maxLife, ap: f.ap, mp: f.mp, cell: f.cell, current: f.current, states: f.states }),
+  _f: f => ({ id: f.id, name: f.name, monsterId: f.monsterId, team: f.team, life: f.life + '/' + f.maxLife, ap: f.ap, mp: f.mp, cell: f.cell, current: f.current, states: f.states }),
   // état du combat : tour, combattants, dernières lignes du journal
   async state(lines = 20) {
     const s = await api('states')
@@ -75,6 +75,23 @@ const T = {
     const s = await api('states')
     return { log: after(s, before), fighters: (s.fighters || []).map(T._f) }
   },
+  // géométrie des cases (comme game.js) : P(case) -> {x, y}, dist(a, b), voisines libres
+  P(c) { let sx = 0, sy = 0, cell = 0; for (let a = 0; a < 20; a++) { for (let b = 0; b < 14; b++) if (cell++ === c) return { x: sx + b, y: sy + b }; sx++; for (let b = 0; b < 14; b++) if (cell++ === c) return { x: sx + b, y: sy + b }; sy-- } return null },
+  dist(a, b) { const p = T.P(a), q = T.P(b); return Math.abs(p.x - q.x) + Math.abs(p.y - q.y) },
+  // vrai déplacement (déclenche pièges, glyphes et murs) : liste de cases voisines, la case de départ en premier
+  async walk(cells, wait = 2500) {
+    const DIR = [[1, 1], [1, 0], [1, -1], [0, -1], [-1, -1], [-1, 0], [-1, 1], [0, 1]]
+    const keys = cells.map((c, i) => {
+      if (i === cells.length - 1) return c
+      const p = T.P(c), q = T.P(cells[i + 1]), d = DIR.findIndex(([x, y]) => x === Math.sign(q.x - p.x) && y === Math.sign(q.y - p.y))
+      return (Math.max(0, d) << 12) | c
+    })
+    const before = lastN(await api('states'))
+    T.msg('GameMapMovementRequestMessage', { keyMovements: keys, mapId: sc.mapId })
+    await sleep(wait)
+    const s = await api('states')
+    return { log: after(s, before), fighters: (s.fighters || []).map(T._f) }
+  },
   async move(cellId, wait = 2500) {
     // déplacement via l'édition (ne déclenche ni murs ni pièges) : préférer un vrai chemin si le test en dépend
     const m = await T.me(); if (!m) return { error: 'pas ton tour' }
@@ -83,9 +100,14 @@ const T = {
   // fin du tour : attend que la main revienne à l'équipe du joueur (ou la fin du combat)
   async endTurn(ms = 60000) {
     const s0 = await api('states'), r0 = s0.round, before = lastN(s0)
+    const cur0 = ((s0.fighters || []).find(f => f.current) || {}).id
     T.msg('GameFightTurnFinishMessage', { isAfk: false })
     await sleep(800)
-    const s = await until(async () => { const s = await api('states'); return (!s.inFight || ((s.fighters || []).some(f => f.current && f.team === 'allies') && (s.round > r0 || lastN(s) > before + 1))) && s }, ms, 500)
+    // fini quand un autre membre de l'équipe a la main (ou le même au tour suivant), ou quand le combat s'arrête
+    const s = await until(async () => {
+      const s = await api('states'), c = (s.fighters || []).find(f => f.current)
+      return (!s.inFight || (c && c.team === 'allies' && (c.id !== cur0 || s.round > r0))) && s
+    }, ms, 500)
     const end = s || await api('states')
     return { inFight: end.inFight, round: end.round, log: after(end, before), fighters: (end.fighters || []).map(T._f), timeout: !s }
   },
@@ -94,7 +116,8 @@ const T = {
   // termine le combat en tuant les ennemis restants
   async finish() {
     const s = await api('states')
-    for (const f of (s.fighters || []).filter(f => f.team === 'enemies')) await T.edit({ id: f.id, kill: true })
+    if (!s.inFight) return { ended: true }
+    for (const f of (s.fighters || []).filter(f => f.team === 'enemies')) await T.edit({ id: f.id, kill: true }).catch(() => {})
     const done = await until(async () => !(await api('states')).inFight, 15000)
     return { ended: !!done }
   },
