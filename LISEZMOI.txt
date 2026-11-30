@@ -43,14 +43,11 @@ Partager un scenario :
   - Ouvrir > "Importer un fichier", ou glisser le fichier sur la page : le scenario remplace celui en cours,
     clique sur Enregistrer pour le garder
 
-Ouvrir le labo a des amis (gratuit, rien a installer de leur cote) :
-  - une seule fois : installer Tailscale (tailscale.com/download), s y connecter,
-    puis dans PowerShell : tailscale funnel --bg 8090 (ouvrir le lien affiche la premiere fois, accepter,
-    retaper la commande). Le lien public ne change plus ensuite.
-  - bouton "Partager" (en haut, seulement sur ce PC) : lien, code d acces, message tout pret, liste des amis
-  - l ami ouvre le lien, tape le code et son pseudo ; il a son personnage, ses scenarios et ses sauvegardes
-  - le labo doit etre lance sur ce PC pendant qu ils jouent. Code et amis : saveacces.json
-  - tout fermer : tailscale funnel reset
+Ouvrir le labo a des amis (gratuit, 24 h/24, rien a installer de leur cote) :
+  - labo sur une machine gratuite d Oracle Cloud : guide pas a pas dans serveur\LISEZMOI.txt
+  - entre avec ton code administrateur : bouton "Partager" (lien, code des amis, message tout pret)
+  - chaque ami a son personnage, ses scenarios et ses sauvegardes ; le labo de ce PC reste a part
+  - mise a jour apres un commit : serveur\mettre_a_jour_serveur.bat
 
 Au premier lancement, le cache (cartes, graphismes), les donnees et les personnages
 sont repris automatiquement du dossier voisin "DT Local" s il existe.

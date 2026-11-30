@@ -1453,16 +1453,18 @@ async function openShare() {
     ui.body.innerHTML = `<div class="share">
       <section><h4>Lien à envoyer</h4>${link
         ? `<div class="share-row"><code>${esc(link)}</code><button class="ghost" data-copy="link">Copier</button></div>
-           <p class="note">Il marche tant que ce PC est allumé et le labo lancé.</p>`
-        : d.url ? `<p class="note">Tailscale est installé, mais Funnel n'est pas ouvert : dans PowerShell, tape <code>tailscale funnel --bg 8090</code> (Aide, section Amis), puis rouvre cette fenêtre.</p>`
-        : `<p class="note">Pas encore de lien public. Installe Tailscale et ouvre Funnel une fois pour toutes (Aide, section Amis), puis rouvre cette fenêtre.</p>`}</section>
+           <p class="note">Lien du serveur : il marche 24 h/24, même PC éteint.</p>`
+        : d.url ? `<p class="note">Funnel n'est pas ouvert sur le serveur : relance <code>serveur\installer_serveur.bat</code> depuis ton PC.</p>`
+        : `<p class="note">Ici, c'est le labo de ton PC : pour un lien à envoyer, installe le labo sur un serveur gratuit (Aide, section Amis). Le lien apparaît dans cette fenêtre sur le serveur.</p>`}</section>
       <section><h4>Code d'accès</h4><div class="share-row"><code class="share-code">${esc(d.code)}</code><button class="ghost" data-copy="code">Copier</button></div>
         <p class="note">Demandé une seule fois par navigateur. « Nouveau code » bloque les nouvelles entrées avec l'ancien, sans déconnecter les amis déjà entrés.</p></section>
+      <section><h4>Ton code administrateur</h4><div class="share-row"><code class="share-code">${esc(d.adminCode || '')}</code><button class="ghost" data-copy="admin">Copier</button></div>
+        <p class="note">Ne le donne pas : il ouvre ce labo-ci (ton personnage, tes scénarios, ce bouton Partager) quand tu y entres par le lien, sur un serveur ou depuis un autre appareil.</p></section>
       ${msg ? `<section><h4>Message tout prêt</h4><div class="share-row"><span class="share-msg">${esc(msg)}</span><button class="ghost" data-copy="msg">Copier</button></div></section>` : ''}
-      <section><h4>Amis entrés</h4>${d.users.length ? `<ul class="share-users">${d.users.map(u => `<li><span class="led-dot${u.online ? ' on' : ''}" title="${u.online ? 'Jeu ouvert' : 'Hors ligne'}"></span><b>${esc(u.name)}</b><span class="note">vu ${ago(u.last)}</span><button class="ghost" data-del="${u.id}" title="Ses données restent sur ce PC">Retirer l'accès</button></li>`).join('')}</ul>` : "<p class=\"note\">Personne pour l'instant.</p>"}</section>
+      <section><h4>Amis entrés</h4>${d.users.length ? `<ul class="share-users">${d.users.map(u => `<li><span class="led-dot${u.online ? ' on' : ''}" title="${u.online ? 'Jeu ouvert' : 'Hors ligne'}"></span><b>${esc(u.name)}</b>${u.admin ? ' <small>(toi, administrateur)</small>' : ''}<span class="note">vu ${ago(u.last)}</span><button class="ghost" data-del="${u.id}" title="Ses données restent sur ce PC">Retirer l'accès</button></li>`).join('')}</ul>` : "<p class=\"note\">Personne pour l'instant.</p>"}</section>
     </div>`
     ui.body.querySelectorAll('[data-copy]').forEach(b => b.addEventListener('click', () => {
-      const k = b.dataset.copy; copy(k === 'link' ? link : k === 'code' ? d.code : msg, k === 'link' ? 'Lien' : k === 'code' ? 'Code' : 'Message') }))
+      const k = b.dataset.copy; copy(k === 'link' ? link : k === 'code' ? d.code : k === 'admin' ? d.adminCode : msg, k === 'link' ? 'Lien' : k === 'msg' ? 'Message' : 'Code') }))
     ui.body.querySelectorAll('[data-del]').forEach(b => b.addEventListener('click', async () => {
       const u = d.users.find(x => x.id === b.dataset.del)
       if (!confirm(`Retirer l'accès de ${u.name} ? Il devra entrer le code à nouveau.`)) return

@@ -335,14 +335,14 @@
 
       <section id="aide-amis">
         <h3>Ouvrir le labo à des amis</h3>
-        <p>Tes amis jouent dans leur navigateur, sans rien installer, sur ton labo à toi : il doit être lancé sur ton PC pendant qu'ils jouent. Chacun a son personnage (un Féca niveau 200 à son pseudo, à changer dans la fiche), ses scénarios et ses sauvegardes ; les tiens ne bougent pas.</p>
+        <p>Le labo partagé tourne 24 h/24 sur une machine gratuite d'Oracle Cloud : tes amis l'ouvrent dans leur navigateur, sans rien installer, même quand ton PC est éteint. Chacun y a son personnage (un Féca niveau 200 à son pseudo, à changer dans la fiche), ses scénarios et ses sauvegardes. Le labo de ton PC reste à part : passe un scénario de l'un à l'autre avec Exporter puis Importer.</p>
         <ol>
-          <li><strong>Une seule fois</strong> : installe Tailscale (gratuit, tailscale.com/download) et connecte-toi avec un compte Google, Microsoft ou GitHub.</li>
-          <li>Toujours une seule fois, dans PowerShell : <code>tailscale funnel --bg 8090</code>. La première fois, la commande affiche un lien pour autoriser Funnel : ouvre-le, accepte, puis retape la commande. Le lien public reste ensuite le même, même après un redémarrage.</li>
-          <li>Bouton <strong>Partager</strong> (en haut, visible seulement sur ton PC) : copie le message tout prêt (lien et code d'accès) et envoie-le.</li>
-          <li>Ton ami ouvre le lien, tape le code et son pseudo : c'est tout. Son navigateur s'en souvient.</li>
+          <li><strong>Une seule fois</strong> : suis le guide <code>serveur\LISEZMOI.txt</code> (compte Oracle, machine gratuite, puis <code>serveur\installer_serveur.bat</code>). À la fin s'affichent le lien du labo, le code des amis et ton code administrateur.</li>
+          <li>Ouvre le lien et entre avec ton <strong>code administrateur</strong> : tu retrouves ton labo et le bouton <strong>Partager</strong> (lien, message tout prêt, liste des amis). Ne donne jamais ce code.</li>
+          <li>Envoie le message à tes amis : ils ouvrent le lien, tapent le code et leur pseudo. Leur navigateur s'en souvient.</li>
+          <li>Après une modification du labo (commitée) : <code>serveur\mettre_a_jour_serveur.bat</code>.</li>
         </ol>
-        <p class="note">Sans le code, personne n'entre. « Nouveau code » bloque l'ancien pour les nouvelles entrées ; « Retirer l'accès » renvoie un ami à la page du code. Pour fermer complètement : <code>tailscale funnel reset</code>.</p>
+        <p class="note">Sans un code valide, personne n'entre. « Nouveau code » bloque l'ancien pour les nouvelles entrées ; « Retirer l'accès » renvoie un ami à la page du code.</p>
       </section>
 
       <section id="aide-limites">

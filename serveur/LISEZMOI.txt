@@ -1,0 +1,103 @@
+LABO DT SUR UN SERVEUR GRATUIT (Oracle Cloud Always Free)
+==========================================================
+
+But : le labo tourne 24 h/24 sur une machine gratuite chez Oracle. Tes amis l'ouvrent avec un lien
+https fixe et un code d'accès, même quand ton PC est éteint. Compter 30 à 45 minutes la première fois.
+
+Le labo du serveur et celui de ton PC sont séparés (personnages, scénarios, sauvegardes d'état).
+Pour passer un scénario de l'un à l'autre : Ouvrir > Exporter ce scénario, puis Importer un fichier.
+
+
+1. LA CLÉ SSH (sur ton PC, une seule fois)
+------------------------------------------
+Double-clic sur serveur\creer_cle.bat. La partie publique de la clé est copiée dans le presse-papiers.
+Le fichier %USERPROFILE%\.ssh\labo_oracle reste chez toi : c'est lui qui ouvre le serveur.
+
+
+2. LE COMPTE ORACLE
+-------------------
+- Va sur oracle.com/cloud/free et clique sur « Commencer gratuitement » (Start for free).
+- Région d'origine (« Home Region ») : France Central (Paris) ou France South (Marseille). Elle ne
+  pourra plus être changée.
+- Une carte bancaire est demandée pour vérifier ton identité : rien n'est débité avec l'offre gratuite.
+- Conseillé, une fois le compte ouvert : Facturation > « Mettre à niveau » vers « Pay As You Go ».
+  Ça reste gratuit tant qu'on reste dans l'offre Always Free, et Oracle ne récupère plus une
+  machine gratuite peu utilisée pendant 7 jours. Ajoute un budget avec une alerte à 1 € pour être
+  prévenu si quelque chose devenait payant.
+
+
+3. LA MACHINE
+-------------
+Menu ≡ > Compute > Instances > « Créer une instance » (Create instance) :
+- Nom : labo-dt
+- Image : Canonical Ubuntu 24.04 (bouton « Modifier l'image »)
+- Forme (Shape) : Ampere, VM.Standard.A1.Flex, 2 OCPU et 12 Go de mémoire
+  (« Always Free eligible » doit être affiché ; l'offre gratuite va jusqu'à 4 OCPU et 24 Go)
+- Réseau : laisser par défaut, avec une adresse IPv4 publique attribuée
+- Clés SSH : « Coller les clés publiques », puis colle (Ctrl+V) la clé copiée à l'étape 1
+- Le reste par défaut, puis « Créer ».
+
+Si Oracle répond « Out of capacity » (plus de machines ARM libres) : réessaie plus tard ou choisis un
+autre « domaine de disponibilité ». En dernier recours, la forme VM.Standard.E2.1.Micro (AMD, 1 Go
+de mémoire, gratuite aussi) suffit : l'installation lui ajoute de la mémoire d'échange.
+
+Quand l'instance est « En cours d'exécution » (Running), note son « Adresse IP publique ».
+Aucun port n'est à ouvrir : la connexion passe par SSH et par Tailscale.
+
+
+4. L'INSTALLATION (depuis ton PC)
+---------------------------------
+Double-clic sur serveur\installer_serveur.bat :
+- il demande l'adresse IP publique (gardée dans serveur\config.bat) ;
+- il envoie le code du labo (le dernier commit, sans tes sauvegardes), puis le cache et les données
+  (environ 900 Mo, une seule fois : plusieurs minutes selon ta connexion) ;
+- il installe Node.js et le service du labo (démarrage automatique avec la machine) ;
+- Tailscale : un lien s'affiche, ouvre-le et connecte-toi (même compte Tailscale que sur ton PC si
+  tu en as un, sinon crée-le : gratuit) ;
+- Funnel : la première fois, un second lien demande d'autoriser Funnel ; ouvre-le et accepte.
+À la fin, la fenêtre affiche le lien du labo, le code des amis et ton code administrateur.
+
+
+5. UTILISER
+-----------
+- Ouvre le lien, entre ton code administrateur et un pseudo : tu retrouves le labo avec le bouton
+  Partager (lien, code des amis, message tout prêt, liste des amis).
+- Envoie le message à tes amis : lien + code. Chacun a son personnage, ses scénarios et ses états.
+- Ne donne jamais le code administrateur.
+
+
+6. METTRE À JOUR
+----------------
+Après un commit sur ton PC : double-clic sur serveur\mettre_a_jour_serveur.bat. Le serveur reçoit le
+dernier commit et redémarre (un combat en cours sur le serveur est coupé ; les sauvegardes restent).
+Pour renvoyer aussi le cache et les données : mettre_a_jour_serveur.bat --donnees
+
+
+SÉCURITÉ (déjà en place, rien à faire)
+-------------------------------------
+- Personne n'entre sans code : page d'accès, puis un cookie aléatoire propre à chaque navigateur
+  (HttpOnly, Secure). Codes de 8 caractères ; au-delà de 30 essais ratés en un quart d'heure, plus
+  aucune nouvelle entrée pendant ce temps (les amis déjà entrés ne sont pas gênés).
+- Le labo n'écoute que la machine elle-même : seul le lien https de Tailscale y mène.
+  Aucun port du labo n'est ouvert sur Internet.
+- Le service tourne sans droits administrateur et ne peut pas modifier le système.
+- SSH : clé obligatoire (pas de mot de passe ni de connexion root), fail2ban bloque les essais
+  répétés. Mises à jour de sécurité d'Ubuntu installées automatiquement.
+- Aucune clé ni mot de passe dans le dépôt Git. Les codes sont dans save/acces.json sur le
+  serveur (lisible par toi seul) et ne sont jamais envoyés par les scripts.
+- À toi de garder secrets : le fichier %USERPROFILE%\.ssh\labo_oracle (la clé du serveur) et ton
+  code administrateur. Si l'un des deux fuite : nouveau code administrateur dans Partager ;
+  pour la clé, en créer une autre (supprimer l'ancienne puis creer_cle.bat) et la mettre dans
+  ~/.ssh/authorized_keys du serveur à la place de l'ancienne.
+- Un ami ne doit plus entrer : Partager > Retirer l'accès (et « Nouveau code » s'il connaît le code).
+
+
+EN CAS DE SOUCI
+---------------
+- serveur\ouvrir_terminal.bat ouvre un terminal sur le serveur :
+    journalctl -u labo-dt -f        journal du labo en direct (Ctrl+C pour quitter)
+    sudo systemctl restart labo-dt  redémarrer le labo
+    node ~/labo-dt/serveur/codes.js afficher les codes
+    tailscale funnel status         état du lien public
+- L'adresse IP a changé (instance recréée) : modifie serveur\config.bat.
+- Couper l'accès public : dans le terminal du serveur, tailscale funnel reset.

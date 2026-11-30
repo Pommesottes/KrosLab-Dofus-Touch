@@ -1009,7 +1009,7 @@ const COMMANDS = {
 }
 async function command(s, text) {
   const [name, ...rest] = text.split(/\s+/)
-  const f = COMMANDS[name.toLowerCase()]
+  const f = Object.prototype.hasOwnProperty.call(COMMANDS, name.toLowerCase()) ? COMMANDS[name.toLowerCase()] : null
   log(`commande .${text}`)
   if (!f) return info(s, `Commande inconnue : .${name} (tape .aide)`)
   await f(s, rest.join(' '))

@@ -19,3 +19,10 @@ Desktop.ini
 .DS_Store
 /outils/papycha/pages/
 /outils/papycha/*.json
+
+# Adresse du serveur (serveurinstaller_serveur.bat)
+serveur/config.bat
+
+# Codes d'accès et données des amis : jamais dans Git
+save/acces.json
+save/labo/comptes/
