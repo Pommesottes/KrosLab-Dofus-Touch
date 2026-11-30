@@ -457,19 +457,34 @@ const FAMILY_SKIP = new Set([1, 20, 34, 45, 51, 53, 55, 57])
 // seulement, le reste du labo les garde
 const ASC_EXCLUDED = new Set([162, 49, 2, 136, 201, 79, 30, 319, 178, 182, 184, 186, 197, 194, 196, 21, 317, 44, 53, 54, 156, 26, 116, 7,
   134, 6, 117, 154, 90, 99, 81, 82, 114, 43, 93, 96, 48, 73, 77, 86, 47, 33, 41, 158, 168, 64, 62, 63, 66, 65, 40, 118, 329, 138])
-async function ascFamilies() {
+const ascFamilies = () => monsterFamilies(true)
+// familles de monstres (races) avec images : rotation de l'Ascension (asc), ou bestiaire complet du préparateur classique
+// (toutes les races sauf les invocations de classe, avec l'origine des monstres pour les filtrer)
+async function monsterFamilies(asc) {
   const [mons, races, sups] = await Promise.all([X.getClass('Monsters'), X.getClass('MonsterRaces').catch(() => ({})), X.getClass('MonsterSuperRaces').catch(() => ({}))])
   const v = await X.assetsVersion(), by = {}
   for (const m of Object.values(mons)) if ((m.grades || []).length && m.nameId) (by[m.race] = by[m.race] || []).push(m)
-  return Object.values(races).filter(r => r.id > 1 && r.nameId && by[r.id] && !FAMILY_SKIP.has(r.superRaceId) && !ASC_EXCLUDED.has(r.id) && !/^pnj/i.test(r.nameId)).map(r => {
+  const keep = r => r.nameId && by[r.id] && (asc ? r.id > 1 && !FAMILY_SKIP.has(r.superRaceId) && !ASC_EXCLUDED.has(r.id) && !/^pnj/i.test(r.nameId) : r.id > 0)
+  return Object.values(races).filter(keep).map(r => {
     const all = by[r.id].sort((a, b) => !!a.isBoss - !!b.isBoss || a.grades[0].level - b.grades[0].level)
     const common = all.filter(m => !m.isBoss && m.isVisibleInBestiary !== false), list = common.length ? common : all
     const lv = all.map(m => m.grades[m.grades.length - 1].level)
     return { id: r.id, name: r.nameId, zone: (sups[r.superRaceId] || {}).nameId || '', zoneId: r.superRaceId,
       count: common.length, bosses: all.filter(m => m.isBoss).map(m => m.nameId), min: Math.min(...lv), max: Math.max(...lv),
       images: list.slice(0, 3).map(m => `/assets/${v}/gfx/monsters/${m.id}.png`),
+      origins: asc ? undefined : [...new Set(all.map(m => originOf(m, races) || 'classique'))],
       monsters: all.map(m => ({ id: m.id, name: m.nameId, boss: !!m.isBoss, level: m.grades[m.grades.length - 1].level, image: `/assets/${v}/gfx/monsters/${m.id}.png` })) }
   }).sort((a, b) => a.name.localeCompare(b.name, 'fr'))
+}
+// monstres d'une famille, au format de la recherche (grades, origine, fiabilité des caractéristiques) pour les ajouter au scénario
+async function familyMonsters(raceId) {
+  const [mons, races] = await Promise.all([X.getClass('Monsters'), X.getClass('MonsterRaces').catch(() => ({}))])
+  const v = await X.assetsVersion()
+  return Object.values(mons).filter(m => m.race === raceId && (m.grades || []).length && m.nameId)
+    .sort((a, b) => !!a.isBoss - !!b.isBoss || a.grades[0].level - b.grades[0].level).map(m => ({
+      id: m.id, name: m.nameId, race: (races[m.race] || {}).nameId || '', boss: !!m.isBoss, origin: originOf(m, races), stats: statSource(m.id),
+      grades: m.grades.map(g => ({ grade: g.grade, level: g.level, life: g.lifePoints, ap: g.actionPoints, mp: g.movementPoints })),
+      image: `/assets/${v}/gfx/monsters/${m.id}.png` }))
 }
 
 async function ascParse(text) {
@@ -599,6 +614,7 @@ exports.api = async function (method, route, q, body) {
   if (head === 'maps') return searchMaps(q.q, q.offset)
   if (head === 'map') return mapDetail(Number(arg))
   if (head === 'monsters') return searchMonsters(q.q)
+  if (head === 'bestiaire') return arg ? familyMonsters(Number(arg)) : monsterFamilies(false)
   if (head === 'breeds') return listBreeds()
   if (head === 'presets') return listPresets(q.q)
   if (head === 'ascension') return ascension(method, arg, route.split('/')[2], body || {})

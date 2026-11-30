@@ -733,6 +733,83 @@ function addMonster(m) {
   renderRoster(); changed(); updateHint()
   toast(map ? `${m.name} ajouté : clique une case de la carte pour le placer.` : `${m.name} ajouté.`)
 }
+// ---- parcourir le bestiaire : familles avec images et filtres, puis les monstres d'une famille (même fenêtre que l'Ascension)
+let bestiary = null
+const drawBoard = () => draw() // dessin de la carte (le nom draw est repris localement plus bas)
+const bestState = { q: '', zone: '', origin: 'classique', min: '', max: '', boss: false, summons: false, sort: 'name' }
+async function openBestiary() {
+  if (!bestiary) {
+    toast('Chargement du bestiaire…')
+    try { bestiary = await api('bestiaire') } catch (err) { toast(err.message, true); return }
+  }
+  const zones = [...new Map(bestiary.map(f => [f.zoneId, f.zone])).entries()].sort((a, b) => a[1].localeCompare(b[1], 'fr'))
+  const st = bestState
+  const ui = openModal('Bestiaire : familles de monstres', {
+    tools: `<input type="search" placeholder="Famille ou monstre : Bouftou, Kwak, Tofu…" aria-label="Chercher" value="${esc(st.q)}">
+      <select class="zone" aria-label="Zone"><option value="">Toutes les zones</option>${zones.map(([id, n]) => `<option value="${id}" ${String(id) === st.zone ? 'selected' : ''}>${esc(n.replace(/^Créatures (de la |de l'|des |du |de )?/, ''))}</option>`).join('')}</select>
+      <select class="origin" aria-label="Origine">${[['classique', 'Jeu classique'], ['', 'Toutes origines'], ['ascension', 'Ascension'], ['raid', 'Raids'], ['dedale', 'Dédale']].map(([k, n]) => `<option value="${k}" ${k === st.origin ? 'selected' : ''}>${n}</option>`).join('')}</select>
+      <label>niv. <input type="number" class="min" min="1" max="1000" placeholder="min" value="${esc(st.min)}" style="width:4.5em"></label>
+      <label>à <input type="number" class="max" min="1" max="1000" placeholder="max" value="${esc(st.max)}" style="width:4.5em"></label>
+      <select class="sort" aria-label="Tri"><option value="name">Nom</option><option value="level">Niveau</option><option value="count">Nombre de monstres</option></select>
+      <label><input type="checkbox" class="boss" ${st.boss ? 'checked' : ''}> avec boss</label>
+      <label><input type="checkbox" class="summons" ${st.summons ? 'checked' : ''}> invocations</label>
+      <span class="count"></span>`,
+    foot: `<button class="ghost cancel">Fermer</button>`,
+  })
+  const el = k => ui.tools.querySelector(k)
+  el('.sort').value = st.sort
+  const read = () => Object.assign(st, { q: el('input[type=search]').value, zone: el('.zone').value, origin: el('.origin').value,
+    min: el('.min').value, max: el('.max').value, boss: el('.boss').checked, summons: el('.summons').checked, sort: el('.sort').value })
+  const drawFamilies = () => {
+    read()
+    const n = norm(st.q), lo = Number(st.min) || 0, hi = Number(st.max) || 9999
+    let list = bestiary.filter(f => (!n || norm(f.name).includes(n) || f.monsters.some(m => norm(m.name).includes(n))) &&
+      (st.summons || !/^invocation/i.test(f.name)) && (!st.zone || f.zoneId === Number(st.zone)) && (!st.origin || f.origins.includes(st.origin)) && (!st.boss || f.bosses.length) &&
+      f.monsters.some(m => m.level >= lo && m.level <= hi))
+    if (st.sort === 'level') list.sort((a, b) => a.max - b.max)
+    if (st.sort === 'count') list.sort((a, b) => b.monsters.length - a.monsters.length)
+    el('.count').textContent = `${list.length} famille(s)`
+    ui.body.innerHTML = list.length ? `<div class="pick-grid">${list.map(f => `<button class="pick" data-id="${f.id}" title="${esc(f.monsters.map(m => m.name).join(', '))}">
+      <span class="pics">${f.images.map(ascImg).join('')}</span><strong>${esc(f.name)}</strong><small>${esc(f.zone)}</small>
+      <small>niv. ${f.min}–${f.max} · ${f.monsters.length} monstre(s)${f.bosses.length ? ' · boss : ' + esc(f.bosses.slice(0, 3).join(', ')) + (f.bosses.length > 3 ? '…' : '') : ''}</small></button>`).join('')}</div>`
+      : '<p class="pick-empty">Aucune famille ne correspond.</p>'
+    ui.body.querySelectorAll('.pick').forEach(b => b.addEventListener('click', () => drawFamily(bestiary.find(f => f.id === Number(b.dataset.id)))))
+    ui.body.scrollTop = 0
+  }
+  const drawFamily = async fam => {
+    let list
+    try { list = await api('bestiaire/' + fam.id) } catch (err) { toast(err.message, true); return }
+    const n = norm(st.q), lo = Number(st.min) || 0, hi = Number(st.max) || 9999
+    const keep = m => (!st.origin || (m.origin || 'classique') === st.origin)
+    const shown = list.filter(keep), hidden = list.length - shown.length
+    const paint = () => {
+      el('.count').textContent = `${fam.name} : ${shown.length} monstre(s)`
+      ui.body.innerHTML = `<p class="pick-section"><button class="ghost back">← Familles</button> ${esc(fam.name)} · ${esc(fam.zone)}${hidden ? ` · ${hidden} monstre(s) d'une autre origine masqué(s)` : ''}</p>
+        <div class="pick-grid">${shown.map(m => {
+          const lv = m.grades.map(g => g.level), k = sc.monsters.filter(x => x.id === m.id).length
+          const fit = lv.some(l => l >= lo && l <= hi) && (!n || norm(m.name).includes(n) || norm(fam.name).includes(n))
+          return `<div class="pick mon" aria-pressed="${k > 0}" style="${fit ? '' : 'opacity:.55'}" title="${esc(m.grades.map(g => `niv. ${g.level} : ${g.life} PV, ${g.ap} PA, ${g.mp} PM`).join('\n'))}">
+            <span class="pics">${ascImg(m.image)}</span><strong>${esc(m.name)}</strong>
+            <small>niv. ${Math.min(...lv)}${lv.length > 1 ? '–' + Math.max(...lv) : ''}${m.boss ? ' · boss' : ''} ${originBadge(m.origin)}${statBadge(m.stats)}</small>
+            <span class="qty"><button class="ghost" data-del="${m.id}" aria-label="Retirer ${esc(m.name)}" ${k ? '' : 'disabled'}>−</button>${k}<button class="ghost" data-add="${m.id}" aria-label="Ajouter ${esc(m.name)}">+</button></span></div>`
+        }).join('')}</div>`
+      ui.body.querySelector('.back').addEventListener('click', drawFamilies)
+      ui.body.querySelectorAll('[data-add]').forEach(b => b.addEventListener('click', () => { addMonster(shown.find(m => m.id === Number(b.dataset.add))); paint() }))
+      ui.body.querySelectorAll('[data-del]').forEach(b => b.addEventListener('click', () => {
+        const i = sc.monsters.map(x => x.id).lastIndexOf(Number(b.dataset.del))
+        if (i >= 0) { sc.monsters.splice(i, 1); armed = null; renderRoster(); drawBoard(); changed(); updateHint() }
+        paint()
+      }))
+    }
+    paint()
+    ui.body.scrollTop = 0
+  }
+  el('input[type=search]').addEventListener('input', debounce(drawFamilies, 150))
+  ;['.zone', '.origin', '.min', '.max', '.sort', '.boss', '.summons'].forEach(k => el(k).addEventListener(k === '.min' || k === '.max' ? 'input' : 'change', drawFamilies))
+  ui.foot.querySelector('.cancel').addEventListener('click', () => closeModal())
+  drawFamilies()
+}
+$('#browseMonsters').addEventListener('click', openBestiary)
 $('#autoPlace').addEventListener('click', () => {
   if (!map) return toast('Choisis d\'abord une carte.', true)
   const red = (map.red || []).filter(walk), blue = (map.blue || []).filter(walk)
