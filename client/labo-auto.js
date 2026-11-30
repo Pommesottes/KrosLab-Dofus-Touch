@@ -55,10 +55,12 @@
 // Touches physiques (event.code) : indépendantes de la disposition AZERTY/QWERTY. Réglables depuis le labo
 // (onglet Raccourcis du panneau Combat), gardées dans localStorage « labo:raccourcis » (même origine que le labo).
 ;(function () {
+  var PAGE = 33 // emplacements par page de la barre de sorts (30 dans le client d'origine)
   var ROWS = [
     ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8', 'Digit9', 'Digit0'],
     ['KeyQ', 'KeyW', 'KeyE', 'KeyR', 'KeyT', 'KeyY', 'KeyU', 'KeyI', 'KeyO', 'KeyP'],
-    ['KeyA', 'KeyS', 'KeyD', 'KeyF', 'KeyG', 'KeyH', 'KeyJ', 'KeyK', 'KeyL', 'Semicolon']
+    ['KeyA', 'KeyS', 'KeyD', 'KeyF', 'KeyG', 'KeyH', 'KeyJ', 'KeyK', 'KeyL', 'Semicolon'],
+    ['KeyZ', 'KeyX', 'KeyC'] // emplacements 31 à 33 (page de 33, correctif du client) : W X C en AZERTY
   ]
   function defaults() {
     var m = {}
@@ -93,7 +95,7 @@
     if (!gui || !gui.playerData || !gui.playerData.isFighting) return false
     if (a.indexOf('slot:') === 0) {
       var sp = spellPanel(); if (!sp) return false
-      var slot = sp.slotList[(sp.index || 0) * 30 + Number(a.slice(5))]
+      var slot = sp.slotList[(sp.index || 0) * PAGE + Number(a.slice(5))]
       if (!slot || slot.isEmpty()) return false
       slot.tap(); return true
     }
@@ -141,7 +143,7 @@
     for (var code in b) byAction[b[code]] = code
     sp.slotList.forEach(function (s, i) {
       var el = s.rootElement, tag = el.querySelector('.laboKey')
-      var code = byAction['slot:' + (i % 30)]
+      var code = byAction['slot:' + (i % PAGE)]
       var txt = code && !s.isEmpty() ? label(code) : ''
       if (!txt) { if (tag) tag.remove(); return }
       if (!tag) { tag = document.createElement('span'); tag.className = 'laboKey'; el.appendChild(tag) }

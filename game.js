@@ -904,9 +904,9 @@ async function reward(s, xp, loot) {
 }
 // barre de sorts : les sorts puis l'arme ou le coup de poing (sort 0, que le client crée tout seul)
 function spellBar(ids) {
-  // 30 emplacements par page : au-delà (22 sorts de classe + 9 communs), la suite passe sur la page 2
-  const list = ids.slice(0, 59).map((id, i) => T('ShortcutSpell', { slot: i, spellId: id }))
-  list.push(T('ShortcutSpell', { slot: Math.min(ids.length, 59), spellId: 0 }))
+  // 33 emplacements par page (correctif du client dans server.js), 3 pages : la suite passe sur la page 2
+  const list = ids.slice(0, 98).map((id, i) => T('ShortcutSpell', { slot: i, spellId: id }))
+  list.push(T('ShortcutSpell', { slot: Math.min(ids.length, 98), spellId: 0 }))
   return list
 }
 // Le client remet tous les sorts à « indisponible » à chaque SpellListMessage et ne rend utilisables que ceux de la liste :

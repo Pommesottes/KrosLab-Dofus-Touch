@@ -130,6 +130,9 @@ async function patchedScript() {
     [/var (\w)=window\.gui\.playerData\.isSubscriberAtMinLevel\((\w)\.ELITE\);return!\1&&t\.levelWanted<=t\.spell\.level\?void (\w)\.open\("BonusPackElitePopup"\):\(/g, 'return('],
     // pas de signal de suivi vers openfpcdn.io (FingerprintJS, 1 chargement sur 1000)
     [/window\.__fpjs_d_m\|\|Math\.random\(\)>=\.001/g, '!0'],
+    // barre de sorts : 33 emplacements par page au lieu de 30 (la grille en montre 11 × 3) : 22 sorts de classe, 9 sorts
+    // communs et l'arme tiennent sur la première page
+    [/(=\w\.SHORTCUT_ICON_SIZE,\w)=30,(\w=3,\w=\w\.WEAPON_SPELL_ID)/g, '$1=33,$2'],
     // barre de menu : seulement ce qui sert au labo (caractéristiques, sorts, inventaire, bestiaire)
     [/(\w)=\["Carac","Spell","Bag","Book","Map","Help","BidHouse"[^\]]*"Labyrinth"\]/g, '$1=["Carac","Spell","Bag","Bestiary"]'],
   ]

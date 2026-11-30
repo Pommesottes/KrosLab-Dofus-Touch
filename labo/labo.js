@@ -1677,7 +1677,7 @@ setInterval(pollStatus, 4000)
 
 // ------------------------------------------------------------------ raccourcis clavier du combat
 // Réglages partagés avec le jeu (même origine) : localStorage « labo:raccourcis » = { code de touche: action }.
-const KEY_ACTIONS = ['quickSave', 'quickLoad', ...Array.from({ length: 30 }, (_, i) => 'slot:' + i), 'weapon', 'endTurn', 'cancel']
+const KEY_ACTIONS = ['quickSave', 'quickLoad', ...Array.from({ length: 33 }, (_, i) => 'slot:' + i), 'weapon', 'endTurn', 'cancel']
 const KEY_NAMES = { weapon: 'Arme ou coup de poing', endTurn: 'Fin du tour / Prêt', cancel: 'Annuler le sort choisi',
   quickSave: 'Sauvegarde rapide de l\'état', quickLoad: 'Charger la dernière sauvegarde' }
 // sauvegarde rapide : un état épinglé (« Mes sauvegardes ») ; chargement rapide : le plus récent d'entre eux
@@ -1716,7 +1716,7 @@ async function renderKeys() {
   const slots = {}
   try {
     const sp = gameFrame.contentWindow.gui.shortcutBarManager.shortcutBars.playerBar._panels.spell
-    for (let i = 0; i < 30; i++) { const s = sp.slotList[(sp.index || 0) * 30 + i]; if (s && !s.isEmpty() && s.shortcut) slots[i] = s.shortcut.spellId }
+    for (let i = 0; i < 33; i++) { const s = sp.slotList[(sp.index || 0) * 33 + i]; if (s && !s.isEmpty() && s.shortcut) slots[i] = s.shortcut.spellId }
     const missing = Object.values(slots).filter(id => !keySpellNames[id])
     if (missing.length) {
       const r = await fetch('/data/map?lang=fr', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ class: 'Spells', ids: missing }) })
