@@ -150,12 +150,13 @@
           <button role="radio" data-mode="classique" aria-checked="true">Classique <small>étages 1 à 50</small></button>
           <button role="radio" data-mode="cauchemar" aria-checked="false">Cauchemar <small>51 à 100</small></button>
         </div>
+        <label class="field asc-name"><span>Rotation</span><input id="ascName" type="text" placeholder="Rotation de décembre 2026" maxlength="80"></label>
         <p id="ascTitle" class="note"></p>
         <ol id="ascFloors" class="asc-floors"></ol>
         <button id="ascKeep" class="ghost wide" hidden>Garder cette disposition pour l'étage</button>
         <details id="ascEdit" class="asc-edit">
-          <summary>Renseigner la rotation</summary>
-          <p class="note">Une ligne par palier (sa famille de monstres) et une par étage (ses 5 défis, puis après « / » ses monstres exacts si tu les connais). Sans liste exacte, le labo tire 4 ou 5 monstres de la famille, toujours les mêmes pour un étage, avec le boss de la famille au 3ᵉ étage du palier.</p>
+          <summary>Texte de la rotation (partage)</summary>
+          <p class="note">Le même contenu en texte, à copier pour le partager ou à coller depuis un guide. Une ligne par palier (sa famille), une par étage (ses 5 défis, puis après « / » ses monstres exacts). Les choix faits au-dessus le réécrivent.</p>
           <textarea id="ascText" rows="14" spellcheck="false" aria-label="Texte de la rotation"></textarea>
           <div class="row-btns">
             <button id="ascSave" class="launch">Enregistrer</button>
@@ -245,6 +246,17 @@
   </main>
 
   <div id="toast" class="toast" role="alert" hidden></div>
+  <div id="ascModal" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="ascModalTitle">
+    <div class="modal-box">
+      <header class="modal-head">
+        <h2 id="ascModalTitle"></h2>
+        <button class="ghost modal-close" aria-label="Fermer">×</button>
+      </header>
+      <div class="modal-tools"></div>
+      <div class="modal-body"></div>
+      <footer class="modal-foot"></footer>
+    </div>
+  </div>
   <script src="/labo/labo.js"></script>
 </body>
 </html>

@@ -437,13 +437,35 @@ async function ascFloors() {
 
 // défis de l'Ascension (catégorie 9 de Challenge.json) ; points et suivi par le labo d'après le défi classique du même nom
 async function ascChallenges() {
+  const v = await X.assetsVersion()
   const all = Object.values(await X.getClass('Challenge').catch(() => ({})))
   const C = require('./fight').CHALLENGES, key = s => norm(s).replace(/ /g, '')
   const classic = new Map(all.filter(c => c.categoryId === 1).map(c => [key(c.nameId), c]))
   return all.filter(c => c.categoryId === 9).map(c => {
     const k = classic.get(key(c.nameId))
-    return { name: c.nameId, desc: String(c.descriptionId || '').replace(/<[^>]+>/g, ''), points: k ? k.points : 0, id: k && C[k.id] ? k.id : C[c.id] ? c.id : 0 }
+    const gfx = (k && k.gfxId) || c.gfxId || ASC_GFX[c.id] || 0
+    return { name: c.nameId, desc: String(c.descriptionId || '').replace(/<[^>]+>/g, ''), points: k ? k.points : 0, id: k && C[k.id] ? k.id : C[c.id] ? c.id : 0,
+      icon: gfx ? `/assets/${v}/gfx/challenges/${gfx}.png` : '' }
   })
+}
+// icônes des défis de l'Ascension sans équivalent classique (comme CH_GFX de fight.js)
+const ASC_GFX = { 348: 388, 389: 20, 393: 19 }
+
+// familles de monstres pour la rotation : races du bestiaire classique (sans archimonstres, quêtes, raids, Dédale, tests)
+const FAMILY_SKIP = new Set([1, 20, 34, 45, 51, 53, 55, 57])
+async function ascFamilies() {
+  const [mons, races, sups] = await Promise.all([X.getClass('Monsters'), X.getClass('MonsterRaces').catch(() => ({})), X.getClass('MonsterSuperRaces').catch(() => ({}))])
+  const v = await X.assetsVersion(), by = {}
+  for (const m of Object.values(mons)) if ((m.grades || []).length && m.nameId) (by[m.race] = by[m.race] || []).push(m)
+  return Object.values(races).filter(r => r.id > 1 && r.nameId && by[r.id] && !FAMILY_SKIP.has(r.superRaceId) && !/^pnj/i.test(r.nameId)).map(r => {
+    const all = by[r.id].sort((a, b) => !!a.isBoss - !!b.isBoss || a.grades[0].level - b.grades[0].level)
+    const common = all.filter(m => !m.isBoss && m.isVisibleInBestiary !== false), list = common.length ? common : all
+    const lv = all.map(m => m.grades[m.grades.length - 1].level)
+    return { id: r.id, name: r.nameId, zone: (sups[r.superRaceId] || {}).nameId || '', zoneId: r.superRaceId,
+      count: common.length, bosses: all.filter(m => m.isBoss).map(m => m.nameId), min: Math.min(...lv), max: Math.max(...lv),
+      images: list.slice(0, 3).map(m => `/assets/${v}/gfx/monsters/${m.id}.png`),
+      monsters: all.map(m => ({ id: m.id, name: m.nameId, boss: !!m.isBoss, level: m.grades[m.grades.length - 1].level, image: `/assets/${v}/gfx/monsters/${m.id}.png` })) }
+  }).sort((a, b) => a.name.localeCompare(b.name, 'fr'))
 }
 
 async function ascParse(text) {
@@ -454,11 +476,15 @@ async function ascParse(text) {
   const monList = Object.values(mons).filter(m => m.nameId && (m.grades || []).length)
   const sing = s => s.replace(/(s|x)\b/g, '')
   const findMonster = q => {
+    const id = /#(\d+)\s*$/.exec(q)
+    if (id) return mons[id[1]]
     const n = norm(q)
     const pick = l => l.sort((a, b) => (!!originOf(a, races) - !!originOf(b, races)) || ((b.isVisibleInBestiary !== false) - (a.isVisibleInBestiary !== false)))[0]
     return pick(monList.filter(m => norm(m.nameId) === n)) || pick(monList.filter(m => norm(m.nameId).startsWith(n)))
   }
   const findRace = q => {
+    const id = /#(\d+)\s*$/.exec(q)
+    if (id) return races[id[1]]
     const n = norm(q)
     const r = raceList.find(r => norm(r.nameId) === n) || raceList.find(r => sing(norm(r.nameId)) === sing(n)) ||
       raceList.filter(r => norm(r.nameId).includes(n)).sort((a, b) => a.nameId.length - b.nameId.length)[0]
@@ -467,7 +493,7 @@ async function ascParse(text) {
     return m && races[m.race]
   }
   for (const [i, raw] of String(text || '').split(/\r?\n/).entries()) {
-    const line = raw.replace(/\s+#.*$/, '').trim()
+    const line = raw.replace(/\s+#(?!\d).*$/, '').trim() // commentaire en fin de ligne (« #123 » est un identifiant)
     if (!line) continue
     if (line.startsWith('#')) { if (!title) title = line.replace(/^#+\s*/, ''); continue }
     const sect = /^\[(.+)\]$/.exec(line)
@@ -530,6 +556,7 @@ async function ascension(method, arg, sub, body) {
     ascWrite(d)
     return { ok: true }
   }
+  if (arg === 'familles') return ascFamilies()
   const cur = ascRead(), parsed = await ascParse(cur.text)
   const [mons, races] = await Promise.all([X.getClass('Monsters'), X.getClass('MonsterRaces').catch(() => ({}))])
   if (arg === 'etage') {
@@ -549,7 +576,7 @@ async function ascension(method, arg, sub, body) {
   }
   return { text: cur.text || '', example: ASC_EXAMPLE, title: parsed.title, warnings: parsed.warnings, savedAt: cur.savedAt || null,
     layouts: Object.keys(cur.layouts || {}).map(Number),
-    floors: parsed.floors.map(f => ({ ...f, monsters: f.monsters && f.monsters.map(id => (mons[id] || {}).nameId) })),
+    floors: parsed.floors.map(f => ({ ...f, monsterIds: f.monsters, monsters: f.monsters && f.monsters.map(id => (mons[id] || {}).nameId) })),
     challenges: await ascChallenges() }
 }
 

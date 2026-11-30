@@ -828,40 +828,231 @@ async function applyPreset(p) {
 }
 
 // ------------------------------------------------------------------ Ascension
-// Rotation saisie en texte (familles par palier, défis et monstres par étage), puis un étage se prépare comme une préconfiguration.
-let asc = null, ascMode = store.get('labo:ascMode') || 'classique'
+// La rotation se renseigne à la souris (famille par palier, défis et monstres par étage) ; elle est enregistrée en texte
+// (save/labo/_ascension.json), que l'on peut aussi copier ou coller. Un étage se prépare ensuite comme une préconfiguration.
+let asc = null, ascMode = store.get('labo:ascMode') || 'classique', families = null, rot = null
+const norm = t => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+const ascImg = src => `<img alt="" src="${esc(src)}" loading="lazy" onerror="this.style.visibility='hidden'">`
 async function loadAscension() {
   try { asc = await api('ascension') } catch (err) { toast(err.message, true); return }
-  if (!$('#ascText').value || $('#ascText').dataset.saved === '1') { $('#ascText').value = asc.text; $('#ascText').dataset.saved = '1' }
-  if (!asc.text) $('#ascEdit').open = true
+  rot = fromAsc(asc)
+  $('#ascText').value = asc.text
+  $('#ascName').value = rot.title
   renderAscension()
+  if (!families) api('ascension/familles').then(l => { families = l; renderAscension() }).catch(err => toast(err.message, true))
+}
+// modèle éditable : famille par palier (numéro des données, 1 à 36), défis et monstres par étage
+function fromAsc(a) {
+  const r = { title: a.title || '', fam: {}, fl: {} }
+  for (const f of a.floors) {
+    if (f.family) r.fam[f.palier] = f.family
+    if (f.challenges.length || f.monsterIds) r.fl[f.floor] = { ch: f.challenges.map(c => c.name), mon: f.monsterIds || [] }
+  }
+  return r
+}
+const famName = id => { const f = families && families.find(x => x.id === id); return f ? f.name : (Object.values(rot.fam).find(x => x.id === id) || {}).name || '' }
+const monInfo = id => { for (const f of families || []) { const m = f.monsters.find(x => x.id === id); if (m) return m } return (monCache[id] || { id, name: '#' + id }) }
+const monCache = {}
+// texte de la rotation : lisible, avec les identifiants (#) pour lever les homonymes
+function toText(r) {
+  const out = [`# ${r.title || 'Rotation'}`]
+  for (const [mode, lo, hi] of [['Classique', 1, 18], ['Cauchemar', 19, 36]]) {
+    const pals = Object.keys(r.fam).map(Number).filter(p => p >= lo && p <= hi)
+    const fls = asc.floors.filter(f => f.palier >= lo && f.palier <= hi && r.fl[f.floor] && (r.fl[f.floor].ch.length || r.fl[f.floor].mon.length))
+    if (!pals.length && !fls.length) continue
+    out.push(`[${mode}]`)
+    for (const p of pals.sort((a, b) => a - b)) out.push(`P${p - lo + 1} = ${r.fam[p].name} #${r.fam[p].id}`)
+    for (const f of fls) {
+      const x = r.fl[f.floor], counts = new Map()
+      for (const id of x.mon) counts.set(id, (counts.get(id) || 0) + 1)
+      const mons = [...counts].map(([id, n]) => `${monInfo(id).name} #${id}${n > 1 ? ' x' + n : ''}`).join(', ')
+      out.push(`E${f.floor} = ${x.ch.join(', ')}${mons ? ' / ' + mons : ''}`)
+    }
+  }
+  return out.join('\n')
+}
+async function saveRot(msg) {
+  const text = toText(rot)
+  try { asc = await api('ascension', { method: 'POST', body: { text } }) } catch (err) { toast(err.message, true); return }
+  rot = fromAsc(asc); $('#ascText').value = asc.text
+  renderAscension()
+  if (asc.warnings.length) toast(`Enregistré, mais ${asc.warnings.length} point(s) à revoir dans le texte.`, true)
+  else if (msg) toast(msg)
 }
 function renderAscension() {
-  if (!asc) return
+  if (!asc || !rot) return
   $$('.asc-modes button').forEach(b => b.setAttribute('aria-checked', String(b.dataset.mode === ascMode)))
-  const filled = asc.floors.filter(f => f.family || f.monsters || f.challenges.length).length
-  $('#ascTitle').textContent = asc.text ? `${asc.title || 'Rotation sans titre'} · ${filled} étage(s) renseigné(s)` : 'Aucune rotation enregistrée : renseigne-la ci-dessous.'
-  const cur = sc.ascension && sc.ascension.floor
-  let lastPal = 0
-  $('#ascFloors').innerHTML = asc.floors.filter(f => f.mode === ascMode).map(f => {
-    const pal = f.palier > 18 ? f.palier - 18 : f.palier, newPal = f.palier !== lastPal; lastPal = f.palier
-    const who = f.monsters ? f.monsters.join(', ') : f.family ? f.family.name + (f.boss === 'famille' ? ' + boss' : '') : ''
-    const kind = f.boss === 'special' ? 'boss spécial' : f.boss === 'famille' ? 'étage de boss' : ''
-    const ch = f.challenges.map(c => esc(c.name) + (c.id ? '' : ' <span title="Défi non suivi par le labo">⚠</span>')).join(', ')
-    const ready = f.monsters || f.family
-    return `<li class="${newPal ? 'pal' : ''} ${cur === f.floor ? 'cur' : ''}">
-      <span class="n">É${f.floor}<small>P${pal} · niv. ${f.level}</small></span>
-      <span class="d">${who ? esc(who) : '<span class="todo">famille à renseigner</span>'}${kind ? ` · <small style="display:inline">${kind}</small>` : ''}
-        <small>${ch || 'défis à renseigner'}${asc.layouts.includes(f.floor) ? ' · disposition gardée' : ''}</small></span>
-      <button class="ghost" data-floor="${f.floor}" ${ready ? '' : 'disabled'}>Préparer</button></li>`
+  const filled = Object.keys(rot.fam).length + Object.keys(rot.fl).length
+  $('#ascTitle').textContent = filled ? '' : 'Choisis la famille de chaque palier, puis les défis de chaque étage.'
+  $('#ascTitle').hidden = !!filled
+  const cur = sc.ascension && sc.ascension.floor, chByName = new Map(asc.challenges.map(c => [c.name, c]))
+  const floors = asc.floors.filter(f => f.mode === ascMode), pals = [...new Set(floors.map(f => f.palier))]
+  $('#ascFloors').innerHTML = pals.map(p => {
+    const fam = rot.fam[p], info = fam && families && families.find(x => x.id === fam.id), num = p > 18 ? p - 18 : p
+    const pf = floors.filter(f => f.palier === p), special = pf.length === 1
+    const pics = info ? info.images.map(ascImg).join('') : '<i class="none">?</i>'
+    const sub = fam ? `${esc(fam.name)}${info ? ` · niv. ${info.min}–${info.max}` : ''}` : special ? 'boss spécial : choisis les monstres de l\'étage' : 'choisir la famille'
+    return `<li class="asc-pal"><button class="asc-fam" data-pal="${p}"><span class="pics">${pics}</span>
+        <span><strong>Palier ${num}${special ? ' · boss' : ''}</strong><small>${sub}</small></span></button>
+      <ol>${pf.map(f => {
+        const x = rot.fl[f.floor] || { ch: [], mon: [] }
+        const chips = x.ch.map(n => { const c = chByName.get(n) || { name: n }; return c.icon ? `<span title="${esc(c.name)}${c.id ? '' : ' (non suivi)'}">${ascImg(c.icon)}</span>` : `<span class="txt">${esc(c.name)}</span>` }).join('')
+        const off = x.ch.filter(n => !(chByName.get(n) || {}).id).length
+        const mons = x.mon.length ? `${x.mon.length} monstre(s) choisi(s)` : fam ? `monstres tirés dans la famille${f.boss === 'famille' ? ', boss compris' : ''}` : '<span class="todo">monstres à choisir</span>'
+        const ready = x.mon.length || fam
+        return `<li class="fl ${cur === f.floor ? 'cur' : ''}">
+          <span class="n">É${f.floor}<small>niv. ${f.level}</small></span>
+          <span class="what"><button class="chips" data-ch="${f.floor}" title="Choisir les défis">${chips || '<span class="todo">+ défis</span>'}${off ? ` <span class="warn" title="${off} défi(s) non suivi(s) par le labo">⚠</span>` : ''}</button>
+            <button class="mons" data-mon="${f.floor}">${mons} ▸</button></span>
+          <button class="ghost" data-floor="${f.floor}" ${ready ? '' : 'disabled'}>Préparer</button></li>`
+      }).join('')}</ol></li>`
   }).join('')
+  $$('#ascFloors [data-pal]').forEach(b => b.addEventListener('click', () => pickFamily(Number(b.dataset.pal))))
+  $$('#ascFloors [data-ch]').forEach(b => b.addEventListener('click', () => pickChallenges(Number(b.dataset.ch))))
+  $$('#ascFloors [data-mon]').forEach(b => b.addEventListener('click', () => pickMonsters(Number(b.dataset.mon))))
   $$('#ascFloors button[data-floor]').forEach(b => b.addEventListener('click', () => prepareFloor(Number(b.dataset.floor))))
   $('#ascKeep').hidden = !cur
   if (cur) $('#ascKeep').textContent = `Garder cette disposition pour l'étage ${cur}`
   $('#ascWarn').innerHTML = asc.warnings.map(w => `<li>${esc(w)}</li>`).join('')
   $('#ascChList').innerHTML = asc.challenges.map(c => `<span title="${esc(c.desc)}">${esc(c.name)} (${c.points})${c.id ? '' : ' ⚠'}</span>`).join(' · ') +
-    '<br>⚠ : défi que le labo ne suit pas encore (il reste affiché dans la rotation, sans réussite ni échec en combat).'
+    '<br>⚠ : défi que le labo ne suit pas (il reste affiché, sans réussite ni échec en combat).'
 }
+
+// ---- fenêtre de choix
+const modal = $('#ascModal')
+let modalClose = null
+function openModal(title, { tools = '', foot = '', onClose } = {}) {
+  $('#ascModalTitle').textContent = title
+  modal.querySelector('.modal-tools').innerHTML = tools
+  modal.querySelector('.modal-tools').hidden = !tools
+  modal.querySelector('.modal-foot').innerHTML = foot
+  modal.hidden = false
+  modalClose = onClose || null
+  const first = modal.querySelector('.modal-tools input'); if (first) setTimeout(() => first.focus(), 0)
+  return { body: modal.querySelector('.modal-body'), tools: modal.querySelector('.modal-tools'), foot: modal.querySelector('.modal-foot') }
+}
+function closeModal(save) { if (modal.hidden) return; modal.hidden = true; const f = modalClose; modalClose = null; if (f) f(save) }
+modal.querySelector('.modal-close').addEventListener('click', () => closeModal(false))
+modal.addEventListener('mousedown', e => { if (e.target === modal) closeModal(false) })
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !modal.hidden) { e.stopPropagation(); closeModal(false) } }, true)
+
+// famille d'un palier : images, recherche, zone, niveau, boss
+function pickFamily(p) {
+  if (!families) { toast('Liste des familles en cours de chargement…'); return }
+  const num = p > 18 ? p - 18 : p, used = new Map(Object.entries(rot.fam).map(([q, f]) => [f.id, Number(q)]))
+  const zones = [...new Map(families.map(f => [f.zoneId, f.zone])).entries()].sort((a, b) => a[1].localeCompare(b[1], 'fr'))
+  const ui = openModal(`Palier ${num} (${p > 18 ? 'Cauchemar' : 'Classique'}) : famille de monstres`, {
+    tools: `<input type="search" placeholder="Bouftous, Larves, Kwak…" aria-label="Chercher une famille">
+      <select class="zone" aria-label="Zone"><option value="">Toutes les zones</option>${zones.map(([id, n]) => `<option value="${id}">${esc(n.replace(/^Créatures (de la |de l'|des |du |de )?/, ''))}</option>`).join('')}</select>
+      <select class="sort" aria-label="Tri"><option value="name">Nom</option><option value="level">Niveau</option><option value="count">Nombre de monstres</option></select>
+      <label><input type="checkbox" class="boss"> avec boss</label>
+      <label><input type="checkbox" class="free"> pas encore utilisées</label>
+      <span class="count"></span>`,
+    foot: `<button class="ghost left clear">Aucune famille</button><button class="ghost cancel">Annuler</button>`,
+  })
+  const q = ui.tools.querySelector('input[type=search]'), zone = ui.tools.querySelector('.zone'), sort = ui.tools.querySelector('.sort')
+  const boss = ui.tools.querySelector('.boss'), free = ui.tools.querySelector('.free')
+  const draw = () => {
+    const n = norm(q.value)
+    let list = families.filter(f => (!n || norm(f.name).includes(n) || f.monsters.some(m => norm(m.name).includes(n))) &&
+      (!zone.value || f.zoneId === Number(zone.value)) && (!boss.checked || f.bosses.length) && (!free.checked || !used.has(f.id) || used.get(f.id) === p))
+    if (sort.value === 'level') list.sort((a, b) => a.max - b.max)
+    if (sort.value === 'count') list.sort((a, b) => b.count - a.count)
+    ui.tools.querySelector('.count').textContent = `${list.length} famille(s)`
+    ui.body.innerHTML = list.length ? `<div class="pick-grid">${list.map(f => {
+      const at = used.get(f.id), mine = at === p
+      return `<button class="pick" data-id="${f.id}" aria-pressed="${mine}" title="${esc(f.monsters.map(m => m.name).join(', '))}">
+        <span class="pics">${f.images.map(ascImg).join('')}</span><strong>${esc(f.name)}</strong>
+        <small>${esc(f.zone)}</small><small>niv. ${f.min}–${f.max} · ${f.count} monstre(s)${f.bosses.length ? ' · boss : ' + esc(f.bosses.join(', ')) : ''}</small>
+        ${at ? `<span class="tag ${mine ? 'on' : ''}">P${at > 18 ? at - 18 : at}</span>` : ''}</button>`
+    }).join('')}</div>` : '<p class="pick-empty">Aucune famille ne correspond.</p>'
+    ui.body.querySelectorAll('.pick').forEach(b => b.addEventListener('click', () => {
+      const f = families.find(x => x.id === Number(b.dataset.id))
+      rot.fam[p] = { id: f.id, name: f.name }
+      closeModal(); saveRot(`Palier ${num} : ${f.name}.`)
+    }))
+  }
+  ;[q, zone, sort, boss, free].forEach(el => el.addEventListener(el === q ? 'input' : 'change', draw))
+  ui.foot.querySelector('.clear').addEventListener('click', () => { delete rot.fam[p]; closeModal(); saveRot(`Palier ${num} : famille retirée.`) })
+  ui.foot.querySelector('.cancel').addEventListener('click', () => closeModal())
+  draw()
+}
+
+// défis d'un étage : 5 au plus, icônes, recherche, suivis ou non
+function pickChallenges(n) {
+  const x = rot.fl[n] || { ch: [], mon: [] }, sel = [...x.ch]
+  const fl = asc.floors.find(f => f.floor === n), same = asc.floors.filter(f => f.palier === fl.palier && f.floor !== n)
+  const ui = openModal(`Étage ${n} : défis`, {
+    tools: `<input type="search" placeholder="Chercher un défi" aria-label="Chercher un défi">
+      <label><input type="checkbox" class="tracked"> suivis par le labo seulement</label><span class="count"></span>`,
+    foot: `<button class="ghost left none">Aucun défi</button>${same.length ? `<button class="ghost copy">Valider pour tout le palier (É${[n, ...same.map(f => f.floor)].sort((a, b) => a - b).join(', É')})</button>` : ''}<button class="ghost cancel">Annuler</button><button class="launch ok">Valider</button>`,
+  })
+  const q = ui.tools.querySelector('input[type=search]'), tracked = ui.tools.querySelector('.tracked')
+  const draw = () => {
+    const s = norm(q.value)
+    const list = asc.challenges.filter(c => (!s || norm(c.name).includes(s) || norm(c.desc).includes(s)) && (!tracked.checked || c.id))
+    ui.tools.querySelector('.count').textContent = `${sel.length} / 5 choisi(s)`
+    ui.body.innerHTML = `<div class="pick-grid">${list.map(c => `<button class="pick ch" data-name="${esc(c.name)}" aria-pressed="${sel.includes(c.name)}" title="${esc(c.desc)}">
+      ${c.icon ? ascImg(c.icon) : ''}<div><strong>${esc(c.name)}</strong><small style="display:block">${c.points} pts${c.id ? '' : ' · ⚠ non suivi'}</small>
+      <small style="display:block">${esc(c.desc.split('\n')[0].slice(0, 90))}</small></div>${sel.includes(c.name) ? `<span class="tag on">${sel.indexOf(c.name) + 1}</span>` : ''}</button>`).join('')}</div>`
+    ui.body.querySelectorAll('.pick').forEach(b => b.addEventListener('click', () => {
+      const name = b.dataset.name, i = sel.indexOf(name)
+      if (i >= 0) sel.splice(i, 1)
+      else if (sel.length >= 5) { toast('5 défis au plus par étage.', true); return }
+      else sel.push(name)
+      draw()
+    }))
+  }
+  const apply = floors => { for (const f of floors) { const y = rot.fl[f] || { ch: [], mon: [] }; y.ch = [...sel]; rot.fl[f] = y } closeModal(); saveRot(`Défis enregistrés (${floors.map(f => 'É' + f).join(', ')}).`) }
+  q.addEventListener('input', draw); tracked.addEventListener('change', draw)
+  ui.foot.querySelector('.ok').addEventListener('click', () => apply([n]))
+  ui.foot.querySelector('.none').addEventListener('click', () => { sel.length = 0; apply([n]) })
+  if (same.length) ui.foot.querySelector('.copy').addEventListener('click', () => apply([n, ...same.map(f => f.floor)]))
+  ui.foot.querySelector('.cancel').addEventListener('click', () => closeModal())
+  draw()
+}
+
+// monstres exacts d'un étage (sinon tirés dans la famille) : ceux de la famille en premier, recherche dans tout le bestiaire
+function pickMonsters(n) {
+  const x = rot.fl[n] || { ch: [], mon: [] }, sel = [...x.mon]
+  const fl = asc.floors.find(f => f.floor === n), fam = rot.fam[fl.palier], info = fam && families && families.find(f => f.id === fam.id)
+  const ui = openModal(`Étage ${n} : monstres`, {
+    tools: `<input type="search" placeholder="Chercher un monstre dans tout le bestiaire" aria-label="Chercher un monstre"><span class="count"></span>`,
+    foot: `<button class="ghost left rand">${fam ? 'Tirer dans la famille' : 'Vider'}</button><button class="ghost cancel">Annuler</button><button class="launch ok">Valider</button>`,
+  })
+  const q = ui.tools.querySelector('input[type=search]')
+  let found = []
+  const card = m => {
+    const k = sel.filter(id => id === m.id).length
+    return `<div class="pick mon" aria-pressed="${k > 0}"><span class="pics">${ascImg(m.image)}</span><strong>${esc(m.name)}</strong>
+      <small>niv. ${m.level}${m.boss ? ' · boss' : ''}</small><span class="qty"><button class="ghost" data-del="${m.id}" aria-label="Retirer">−</button>${k}<button class="ghost" data-add="${m.id}" aria-label="Ajouter">+</button></span></div>`
+  }
+  const draw = () => {
+    ui.tools.querySelector('.count').textContent = `${sel.length} / 8`
+    const picked = [...new Set(sel)].map(monInfo)
+    ui.body.innerHTML = (picked.length ? `<p class="pick-section">Choisis</p><div class="pick-grid">${picked.map(card).join('')}</div>` :
+        `<p class="pick-section">${fam ? 'Aucun monstre choisi : le labo en tire 4 ou 5 dans la famille.' : 'Aucun monstre choisi.'}</p>`) +
+      (info ? `<p class="pick-section">Famille : ${esc(info.name)}</p><div class="pick-grid">${info.monsters.filter(m => !sel.includes(m.id)).map(card).join('')}</div>` : '') +
+      (found.length ? `<p class="pick-section">Recherche</p><div class="pick-grid">${found.filter(m => !sel.includes(m.id)).map(card).join('')}</div>` : '')
+    ui.body.querySelectorAll('[data-add]').forEach(b => b.addEventListener('click', () => { if (sel.length >= 8) return toast('8 monstres au plus.', true); sel.push(Number(b.dataset.add)); draw() }))
+    ui.body.querySelectorAll('[data-del]').forEach(b => b.addEventListener('click', () => { const i = sel.lastIndexOf(Number(b.dataset.del)); if (i >= 0) sel.splice(i, 1); draw() }))
+  }
+  q.addEventListener('input', debounce(async () => {
+    const s = q.value.trim()
+    if (s.length < 2) { found = []; draw(); return }
+    try {
+      found = (await api('monsters?q=' + encodeURIComponent(s))).map(m => ({ id: m.id, name: m.name, boss: m.boss, image: m.image, level: m.grades[m.grades.length - 1].level }))
+      for (const m of found) monCache[m.id] = m
+    } catch (err) { toast(err.message, true) }
+    draw()
+  }, 250))
+  const apply = () => { const y = rot.fl[n] || { ch: [], mon: [] }; y.mon = [...sel]; rot.fl[n] = y; closeModal(); saveRot(`Étage ${n} : ${sel.length ? sel.length + ' monstre(s)' : 'monstres tirés dans la famille'}.`) }
+  ui.foot.querySelector('.ok').addEventListener('click', apply)
+  ui.foot.querySelector('.rand').addEventListener('click', () => { sel.length = 0; apply() })
+  ui.foot.querySelector('.cancel').addEventListener('click', () => closeModal())
+  draw()
+}
+
 async function prepareFloor(n) {
   let p
   try { p = await api('ascension/etage/' + n) } catch (err) { toast(err.message, true); return }
@@ -879,12 +1070,12 @@ async function prepareFloor(n) {
   renderAscension()
 }
 $$('.asc-modes button').forEach(b => b.addEventListener('click', () => { ascMode = b.dataset.mode; store.set('labo:ascMode', ascMode); renderAscension() }))
-$('#ascText').addEventListener('input', e => { e.target.dataset.saved = '0' })
+$('#ascName').addEventListener('change', e => { if (!rot) return; rot.title = e.target.value.trim(); saveRot('Nom de la rotation enregistré.') })
 $('#ascSave').addEventListener('click', async () => {
   try { asc = await api('ascension', { method: 'POST', body: { text: $('#ascText').value } }) } catch (err) { toast(err.message, true); return }
-  $('#ascText').dataset.saved = '1'
+  rot = fromAsc(asc); $('#ascName').value = rot.title
   renderAscension()
-  toast(asc.warnings.length ? `Rotation enregistrée, ${asc.warnings.length} ligne(s) à revoir.` : 'Rotation enregistrée.', asc.warnings.length > 0)
+  toast(asc.warnings.length ? `Texte enregistré, ${asc.warnings.length} ligne(s) à revoir.` : 'Texte enregistré.', asc.warnings.length > 0)
 })
 $('#ascCopy').addEventListener('click', async () => {
   try { await navigator.clipboard.writeText($('#ascText').value); toast('Rotation copiée : tu peux la coller sur Discord ou dans un fichier.') }
@@ -892,15 +1083,15 @@ $('#ascCopy').addEventListener('click', async () => {
 })
 $('#ascExample').addEventListener('click', () => {
   const t = $('#ascText')
-  if (t.value.trim() && !confirm('Remplacer le texte actuel par l\'exemple ?')) return
-  t.value = asc ? asc.example : ''; t.dataset.saved = '0'
+  if (t.value.trim() && !confirm('Remplacer le texte actuel par l\'exemple ? (il n\'est enregistré qu\'avec le bouton Enregistrer)')) return
+  t.value = asc ? asc.example : ''
 })
 $('#ascKeep').addEventListener('click', async () => {
   const n = sc.ascension && sc.ascension.floor
   if (!n) return
   try {
     await api('ascension/disposition/' + n, { method: 'POST', body: { terrain: sc.terrain, playerCells: sc.playerCells, monsterCells: sc.monsters.map(m => m.cell) } })
-    asc = await api('ascension'); renderAscension()
+    asc = await api('ascension'); rot = fromAsc(asc); renderAscension()
     toast(`Disposition gardée pour l'étage ${n} : elle reviendra à chaque préparation de cet étage.`)
   } catch (err) { toast(err.message, true) }
 })
