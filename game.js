@@ -718,13 +718,22 @@ async function labWeapon(entries) {
 }
 exports.labWeapon = labWeapon
 
-// Apparence : chapeau, cape et bouclier ajoutent leur skin au look de base
+// Apparence : chapeau, cape et bouclier ajoutent leur skin au look de base. Les données de Touch n'ont pas ce numéro
+// (appearanceId à 0) : donnees/apparences.json ({ items: { gid: skin } }) le donne, d'après DofusBook (champ skin.swf)
+let SKINS = null, SKINS_AT = 0
+function itemSkins() {
+  const f = path.join(__dirname, 'donnees', 'apparences.json')
+  try { const t = fs.statSync(f).mtimeMs; if (!SKINS || t !== SKINS_AT) { SKINS = JSON.parse(fs.readFileSync(f, 'utf8')).items || {}; SKINS_AT = t } }
+  catch { SKINS = SKINS || {} }
+  return SKINS
+}
 async function labLook(base, entries) {
   const [items, types] = await Promise.all([exports.getClass('Items'), exports.getClass('ItemTypes')])
-  const look = JSON.parse(JSON.stringify(base))
+  const look = JSON.parse(JSON.stringify(base)), skins = itemSkins()
   for (const x of entries || []) {
     const it = items[x.gid], t = it && types[it.typeId]
-    if (it && t && [7, 10, 11].includes(t.superTypeId) && it.appearanceId > 0) look.skins.push(it.appearanceId)
+    const skin = Number(skins[x.gid]) || (it && it.appearanceId) || 0
+    if (it && t && [7, 10, 11].includes(t.superTypeId) && skin > 0) look.skins.push(skin)
   }
   return look
 }
