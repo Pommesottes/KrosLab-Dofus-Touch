@@ -32,6 +32,24 @@ const t = (name, ok) => { console.log(ok ? 'OK ' : 'ÉCHEC', name); if (!ok) pro
   await fight._aiProfile({ fighters: [] }, { monster: { id: 1, spells: [] } }).catch(() => {}) // charge les données
   Math.random = () => 0
 
+  // Fossoyeur : Chaferfu invoqué à chaque fois que le sort est disponible (relance 10 tours au grade 1)
+  { const x = scene([346]); x.r.spells = { 373: 1 }; x.r.lastCast = {}
+    C.chTurnStart(x.f, x.r); x.f.chs.usedTurn['1:373'] = true; x.r.lastCast[373] = 1; C.chTurnEnd(x.f, x.r)
+    t('Fossoyeur : Chaferfu invoqué au tour 1', x.st(346) === null)
+    x.f.round = 5; C.chTurnStart(x.f, x.r); C.chTurnEnd(x.f, x.r)
+    t('Fossoyeur : sort en relance au tour 5, rien à faire', x.st(346) === null)
+    x.f.round = 11; C.chTurnStart(x.f, x.r); C.chTurnEnd(x.f, x.r)
+    t('Fossoyeur : disponible au tour 11 et pas lancé, échec', x.st(346) === false) }
+
+  // Kabahal (A bras le corps) : un Bras démoniaque touche un personnage
+  { const x = scene([]); x.f.ch.push({ id: 450, ok: null, ach: true, name: 'Kabahal (A bras le corps)', rule: fight.achievementRule({ nameId: 'Kabahal (A bras le corps)' }) })
+    t('A bras le corps : règle reconnue', x.f.ch[0].rule && x.f.ch[0].rule.type === 'bras')
+    hit(x.f, x.e, x.r, 10)
+    t('A bras le corps : coup d\'un autre monstre, rien', x.f.ch[0].ok === null)
+    const arm = mk(-9, 1, at(1, 0), { monster: { id: 5285, grade: 1, level: 100, name: 'Bras démoniaque', spells: [] }, summoner: -1 }); x.f.fighters.push(arm)
+    hit(x.f, arm, x.r, 10)
+    t('A bras le corps : touché par un bras, échec', x.f.ch[0].ok === false) }
+
   { const x = scene([368, 369])
     C.chTurnStart(x.f, x.r); x.r.ap = 1; x.r.mp = 1; C.chTurnEnd(x.f, x.r)
     t('Prévoyant et Sans se presser : 1 PA et 1 PM gardés', x.st(368) === null && x.st(369) === null)

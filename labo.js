@@ -352,8 +352,23 @@ async function dofusbook(body) {
     if (dmg) it.dmg = dmg.map(x => ({ ...x }))
     out.items[pos] = it
   }
-  const wfm = (st.stuffFm || {}).weapon || d.fmWeapon
-  if (wfm) warn.push('Forgemagie élémentaire de l\'arme non reprise : à refaire dans l\'éditeur de l\'arme (dégâts).')
+  // forgemagie élémentaire de l'arme : « dt-85 » = dommages neutres passés en Terre à 85 % (v = vol de vie)
+  const wfm = (st.stuffFm || {}).weapon || d.fmWeapon, wm = /^([dv])([ntfea])-(\d+)$/.exec(String(wfm || ''))
+  if (wfm && !wm) warn.push(`Forgemagie de l'arme « ${wfm} » non reconnue : à refaire dans l'éditeur de l'arme.`)
+  if (wm && out.items[1] != null) {
+    const gid = typeof out.items[1] === 'object' ? out.items[1].gid : out.items[1]
+    let it = typeof out.items[1] === 'object' ? out.items[1] : { gid, fx: (await g.itemLines(gid)).map(l => ({ k: l.key, v: l.value })) }
+    if (!it.dmg) { const dmg = await g.weaponLines(gid); if (dmg) it.dmg = dmg.map(x => ({ ...x })) }
+    const to = { d: { t: 97, f: 99, e: 96, a: 98, n: 100 }, v: { t: 92, f: 94, e: 91, a: 93, n: 95 } }[wm[1]][wm[2]], pct = Number(wm[3]) / 100
+    const neutral = (it.dmg || []).filter(x => x.e === 100)
+    if (!neutral.length) warn.push(`Forgemagie de l'arme « ${wfm} » : l'arme n'a pas de dommages Neutre à convertir.`)
+    for (const x of neutral) { x.e = to; x.min = Math.max(1, Math.floor(x.min * pct)); x.max = Math.max(1, Math.floor(x.max * pct)) }
+    out.items[1] = it
+  }
+  for (const k of ['steal', 'heal']) if ((st.stuffFm || {})[k]) warn.push(`Forgemagie de l'arme (${k === 'steal' ? 'vol' : 'soin'} « ${st.stuffFm[k]} ») non reprise : à refaire dans l'éditeur de l'arme.`)
+  // « forgemagie globale » de DofusBook (bonus hors objets) : pas d'emplacement pour elle dans le labo
+  const glob = Object.entries((st.stuffFm || {}).fm || {}).filter(([, v]) => Number(v))
+  if (glob.length) warn.push(`Bonus hors objets de DofusBook (${glob.map(([c, v]) => `${v} ${STAT_NAMES[DB_STATS[c]] || c}`).join(', ')}) non repris : à ajouter sur un objet si besoin.`)
   out.warnings = warn
   return out
 }
@@ -405,11 +420,12 @@ function clean(sc) {
     achievements: [...new Set((sc.achievements || []).map(Number).filter(id => id > 0))].slice(0, 4),
     // étage de l'Ascension préparé (score estimé en fin de combat)
     ...(sc.ascension && Number(sc.ascension.floor) ? { ascension: { floor: Math.max(1, Math.min(100, Number(sc.ascension.floor))),
+      ...(Number(sc.ascension.decor) > 0 ? { decor: Number(sc.ascension.decor) } : {}),
       challenges: (sc.ascension.challenges || []).slice(0, 5).map(c => ({ name: String(c.name || '').slice(0, 40), id: Number(c.id) || 0, points: Number(c.points) || 0 })) } } : {}),
     allies: (sc.allies || []).slice(0, 7).map(a => ({ name: String(a.name || '').slice(0, 30), breed: Number(a.breed) || 1, sex: !!a.sex,
       level: Math.max(1, Math.min(200, Number(a.level) || 1)), cell: a.cell == null ? null : Number(a.cell), ...build(a) })),
     monsters: sc.monsters.map(m => ({ id: Number(m.id), grade: Number(m.grade) || 1, cell: Number(m.cell),
-      ...(Number(m.level) > 0 ? { level: Math.min(300, Math.round(Number(m.level))) } : {}),
+      ...(Number(m.level) > 0 ? { level: Math.min(325, Math.round(Number(m.level))) } : {}),
       ai: ['aggressive', 'tactical', 'support', 'runaway', 'blocking', 'fixed'].includes(m.ai) ? m.ai : null })) }
 }
 
@@ -457,15 +473,15 @@ async function states(method, id, action, body) {
 }
 
 // ------------------------------------------------------------------ Ascension
-// 100 étages : Classique 1 à 50 (monstres niveau 100 à 200), Cauchemar 51 à 100 (200 à 300). Paliers de 3 étages (le 3e est un
+// 100 étages : Classique 1 à 50, Cauchemar 51 à 100 ; niveau des monstres = 75 + 2,5 × étage (77 à 325, comme le client). Paliers de 3 étages (le 3e est un
 // étage de boss), sauf les paliers 9, 18, 27 et 36 : un seul étage de boss spécial (25, 50, 75, 100). Cartes : MapPositions
 // « Palier X - étage Y » (sans cases de placement : la disposition change à chaque rotation). La rotation (familles par palier,
 // défis et monstres par étage) est saisie en texte (save/labo/_ascension.json), facile à recopier d'un guide ou à partager.
 const ASC_FILE = () => path.join(DIR(), '_ascension.json')
 const ascRead = () => { try { return JSON.parse(fs.readFileSync(ASC_FILE(), 'utf8')) } catch { return { text: '', layouts: {} } } }
 const ascWrite = d => { fs.mkdirSync(DIR(), { recursive: true }); fs.writeFileSync(ASC_FILE(), JSON.stringify(d, null, 1)) }
-// niveau des monstres d'un étage : réparti de façon linéaire sur le mode (estimation, modifiable monstre par monstre)
-const ascLevel = e => e <= 50 ? 100 + Math.round((e - 1) * 100 / 49) : 200 + Math.round((e - 51) * 100 / 49)
+// niveau des monstres d'un étage, comme le client (ToaData.getMonsterLevelScaled : BASE_MONSTER_LEVEL 75, MAX 325, 100 paliers)
+const ascLevel = e => Math.floor(75 + e * (325 - 75) / 100)
 const ASC_EXAMPLE = `# Rotation du … (les accents et les majuscules ne comptent pas)
 # P<palier> = famille de monstres (nom de la famille dans le bestiaire, ou d'un de ses monstres) ; P1-3 = plusieurs paliers
 # E<étage> = les 5 défis, séparés par des virgules / monstres exacts (facultatif ; « x2 » pour en mettre deux)
@@ -680,10 +696,11 @@ async function ascension(method, arg, sub, body) {
     const mapId = (cur.arenas || {})[f.floor] || f.mapId, lay = (cur.layouts || {})[f.floor]
     return { id: 'ascension-' + f.floor, name: `Ascension – étage ${f.floor}`, mapId, kind: 'ascension',
       layout: lay && (lay.mapId || f.mapId) === mapId ? lay : null,
-      ascension: { floor: f.floor, mode: f.mode, level: f.level, challenges: f.challenges },
+      // arène : le décor de l'étage s'affiche avec ses obstacles (obstacleMapId du client)
+      ascension: { floor: f.floor, mode: f.mode, level: f.level, challenges: f.challenges, ...(mapId !== f.mapId ? { decor: f.mapId } : {}) },
       monsters: ids.map(id => mons[id]).filter(Boolean).map(m => ({
         id: m.id, name: m.nameId, boss: !!m.isBoss, origin: originOf(m, races), stats: statSource(m.id),
-        level: f.level > m.grades[m.grades.length - 1].level ? f.level : null,
+        level: f.level, // comme le jeu : tous les monstres de l'étage au niveau de l'étage
         grades: m.grades.map(g => ({ grade: g.grade, level: g.level, life: g.lifePoints, ap: g.actionPoints, mp: g.movementPoints })),
         image: `/assets/${v}/gfx/monsters/${m.id}.png` })) }
   }

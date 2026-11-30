@@ -79,6 +79,16 @@ async function getMap(mapId) {
   try { mapCache[mapId] = await exports.loadMapFile(mapId) } catch (e) { log(`carte ${mapId} illisible : ${e.message}`); return null }
   return mapCache[mapId]
 }
+// carte affichée : une arène de l'Ascension = la carte de l'étage (décor) avec les cases et les obstacles d'une autre carte,
+// comme le jeu (CurrentMapMessage.obstacleMapId : le client prend cells, midgroundLayer et atlasLayout de la seconde).
+// c.decor = { mapId (cases, celle du scénario et du combat), decorId (carte affichée) }
+function sendMap(s, mapId) {
+  const d = s.character && s.character.decor
+  s.send('CurrentMapMessage', d && d.mapId === mapId ? { mapId: d.decorId, obstacleMapId: mapId, mapKey: '649ae451ca33ec53bbcbcc33becf15f4' } : { mapId, mapKey: '649ae451ca33ec53bbcbcc33becf15f4' })
+}
+exports.sendMap = sendMap
+const realMap = (s, id) => { const d = s.character && s.character.decor; return d && d.decorId === id ? d.mapId : id }
+const decorOf = (mapId, asc) => asc && asc.decor && asc.decor !== mapId ? { mapId, decorId: asc.decor } : null
 const walkable = (map, cell) => map && map.cells[cell] && (map.cells[cell].l & 1) === 1
 const dist = (a, b) => { const p = CELL_POS[a], q = CELL_POS[b]; return Math.abs(p.x - q.x) + Math.abs(p.y - q.y) }
 function nearestCell(map, target, filter = () => true) {
@@ -423,16 +433,16 @@ const HANDLERS = {
     s.send('GameContextDestroyMessage')
     s.send('GameContextCreateMessage', { context: 1 })
     s.send('CharacterStatsListMessage', await statsMessage(c))
-    s.send('CurrentMapMessage', { mapId: c.mapId, mapKey: '649ae451ca33ec53bbcbcc33becf15f4' })
+    sendMap(s, c.mapId)
   },
 
   async MapInformationsRequestMessage(s, d) {
-    const c = s.character
+    const c = s.character, real = realMap(s, d.mapId)
     const pos = (await exports.getClass('MapPositions'))[d.mapId]
-    const map = await getMap(d.mapId)
+    const map = await getMap(real)
     // Jamais sur une case non marchable (ancienne sauvegarde, case par défaut…)
     if (map && !walkable(map, c.cellId)) { c.cellId = nearestCell(map, c.cellId); saveDb() }
-    const lab = s.labScenario && s.labScenario.mapId === d.mapId ? s.labScenario : null
+    const lab = s.labScenario && s.labScenario.mapId === real ? s.labScenario : null
     const quiet = true // labo : les cartes restent vides (pas de monstres errants ni de PNJ)
     const groups = quiet ? [] : await spawnGroups(d.mapId, pos ? pos.subAreaId : 0, map, c.cellId)
     const inter = { interactiveElements: [], statedElements: [] }
@@ -496,7 +506,7 @@ const HANDLERS = {
     c.mapId = d.mapId
     c.cellId = next
     saveDb()
-    s.send('CurrentMapMessage', { mapId: c.mapId, mapKey: '649ae451ca33ec53bbcbcc33becf15f4' })
+    sendMap(s, c.mapId)
   },
 
   // ---- inventaire
@@ -916,7 +926,7 @@ async function teleport(s, mapId, cell = 300) {
   s.character.mapId = mapId
   s.character.cellId = nearestCell(map, cell)
   saveDb()
-  s.send('CurrentMapMessage', { mapId, mapKey: '649ae451ca33ec53bbcbcc33becf15f4' })
+  sendMap(s, mapId)
 }
 const COMMANDS = {
   aide: s => info(s, 'Commandes : .tp X,Y | .tp idCarte | .pos | .respawn | .item nom|id [qté] | .kamas N | .niveau N | .gagner (en combat)'),
@@ -981,7 +991,8 @@ async function command(s, text) {
 // Sorts de la classe, au rang le plus haut permis par le niveau
 // Sorts communs à toutes les classes (type 21 « Communs ») : Flamiche, Boomerang perfide, Marteau de Moon, Cawotte,
 // Libération, Foudroiement, Maîtrise d'Arme. Capture d'âmes et Apprivoisement de monture ne servent pas en combat.
-const COMMON_SPELLS = [350, 364, 366, 367, 368, 369, 4678]
+// Plus Invocation de Chaferfu (373, sort spécial) : le défi Fossoyeur de l'Ascension demande de l'invoquer.
+const COMMON_SPELLS = [350, 364, 366, 367, 368, 369, 4678, 373]
 exports.COMMON_SPELLS = COMMON_SPELLS
 async function breedSpells(c) {
   const breed = (await exports.getClass('Breeds'))[c.breed]
@@ -1064,6 +1075,7 @@ fight.init({
   breedSpells: (...a) => breedSpells(...a),
   spellBar: ids => spellBar(ids),
   log: (...a) => log(...a),
+  sendMap: (s, id) => sendMap(s, id),
 })
 
 // ------------------------------------------------------------------ labo de combat
@@ -1113,7 +1125,7 @@ async function applySelf(s, self) {
     c.xp = XP[level - 1] || 0
     s.send('CharacterLevelUpMessage', { newLevel: level })
     await sendSpells(s)
-  }
+  } else if ((await breedSpells(c)).some(x => !(c.spells || {})[x.spellId])) await sendSpells(s) // sorts ajoutés depuis la connexion (ex. sorts communs)
   c.base = self.base || {}
   c.scroll = self.scroll || {}
   const v = await labValidate(c, labEntries(self.items)); c.labEquip = v.entries; c.labProblems = v.problems
@@ -1165,9 +1177,10 @@ exports.labRestore = async function (s, snap) {
   const me = snap.state.fighters.find(f => f.charId !== undefined)
   c.mapId = snap.state.mapId
   if (me) c.cellId = me.cell
+  c.decor = decorOf(c.mapId, snap.state.ascension)
   s.send('GameContextDestroyMessage')
   s.send('GameContextCreateMessage', { context: 1 })
-  s.send('CurrentMapMessage', { mapId: c.mapId, mapKey: '649ae451ca33ec53bbcbcc33becf15f4' })
+  sendMap(s, c.mapId)
 }
 
 exports.labStart = async function (s, scen) {
@@ -1178,13 +1191,14 @@ exports.labStart = async function (s, scen) {
   s.labLast = { scenario: scen.name || 'Sans nom', state: 'chargement', at: Date.now() }
   await applySelf(s, scen.self)
   c.mapId = scen.mapId
+  c.decor = decorOf(scen.mapId, scen.ascension)
   c.cellId = scen.playerCells[0]
   c.life = null
   saveDb()
   s.send('GameContextDestroyMessage')
   s.send('GameContextCreateMessage', { context: 1 })
   s.send('CharacterStatsListMessage', await statsMessage(c))
-  s.send('CurrentMapMessage', { mapId: scen.mapId, mapKey: '649ae451ca33ec53bbcbcc33becf15f4' })
+  sendMap(s, scen.mapId)
 }
 
 async function startLabFight(s, scen) {
@@ -1195,7 +1209,7 @@ async function startLabFight(s, scen) {
   const members = scen.monsters.map(x => {
     const m = monsters[x.id]
     const grade = Math.max(1, Math.min(m.grades.length, x.grade || 1))
-    return { id: m.id, grade, look: parseLook(m.look), level: Math.max(m.grades[grade - 1].level, Math.min(300, Number(x.level) || 0)), xp: 0, cell: x.cell, ai: x.ai || null }
+    return { id: m.id, grade, look: parseLook(m.look), level: Number(x.level) > 0 ? Math.min(325, Math.round(Number(x.level))) : m.grades[grade - 1].level, xp: 0, cell: x.cell, ai: x.ai || null }
   })
   const group = { id: nextGroupId--, cell: members[0].cell, direction: 1, members }
   await enrichGroup(group)

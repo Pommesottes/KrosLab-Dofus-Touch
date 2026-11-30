@@ -725,7 +725,7 @@ function renderRoster() {
         <span class="token blue">${img}</span>
         <span class="who"><strong>${esc(m.name)}${originBadge(m.origin)}${statBadge(m.stats)}</strong>
           <small class="${m.cell == null ? 'todo' : ''}">${m.cell == null ? 'À placer' : 'Case ' + m.cell}</small>
-          <span class="grades">${m.grades.map(g => `<button aria-pressed="${g.grade === m.grade}" data-g="${g.grade}" title="${g.life} PV, ${g.ap} PA, ${g.mp} PM">Niv. ${g.level}</button>`).join('')}<input class="lvl" type="number" min="1" max="300" placeholder="niv." value="${m.level || ''}" title="Niveau imposé (jusqu'à 300) : PV et caractéristiques ramenés au niveau, au prorata du grade choisi" aria-label="Niveau imposé de ${esc(m.name)}"></span>
+          <span class="grades">${m.grades.map(g => `<button aria-pressed="${g.grade === m.grade}" data-g="${g.grade}" title="${g.life} PV, ${g.ap} PA, ${g.mp} PM">Niv. ${g.level}</button>`).join('')}<input class="lvl" type="number" min="1" max="325" placeholder="niv." value="${m.level || ''}" title="Niveau imposé (jusqu'à 325) : PV et caractéristiques ramenés au niveau, au prorata du grade choisi" aria-label="Niveau imposé de ${esc(m.name)}"></span>
           <select class="ai" aria-label="Comportement de ${esc(m.name)}">${AI_NAMES.map(([k, n]) => `<option value="${k}" ${k === (m.ai || '') ? 'selected' : ''}>${n}</option>`).join('')}</select>
         </span></div>
       <button class="remove" aria-label="Retirer ${esc(m.name)}">×</button>`
@@ -738,7 +738,7 @@ function renderRoster() {
     aiSel.addEventListener('change', () => { m.ai = aiSel.value || null; changed() })
     const lvl = li.querySelector('.lvl')
     lvl.addEventListener('click', e => e.stopPropagation())
-    lvl.addEventListener('change', () => { const v = Math.round(Number(lvl.value)); m.level = v > 0 ? Math.min(300, v) : null; changed() })
+    lvl.addEventListener('change', () => { const v = Math.round(Number(lvl.value)); m.level = v > 0 ? Math.min(325, v) : null; changed() })
     li.querySelectorAll('.grades button').forEach(b => b.addEventListener('click', () => { m.grade = Number(b.dataset.g); renderRoster(); changed(); updateHint() }))
     li.querySelector('.remove').addEventListener('click', () => {
       sc.monsters.splice(i, 1)

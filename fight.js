@@ -137,7 +137,8 @@ exports.start = async function (s, groupId, lab) {
     const data = allMonsters[m.id] || { grades: [] }
     const g = data.grades[m.grade - 1] || {}
     // niveau imposé (Ascension) : PV et caractéristiques ramenés au niveau, au prorata (estimation)
-    const k = m.level > (g.level || 0) && g.level ? m.level / g.level : 1, hp = Math.round((g.lifePoints || 10) * k)
+    // (Ascension : le jeu met tous les monstres de l'étage à son niveau, plus haut ou plus bas que leur grade)
+    const k = m.level && g.level && m.level !== g.level ? m.level / g.level : 1, hp = Math.round((g.lifePoints || 10) * k)
     return { id: -(fight.id * 100 + i + 1), team: TEAM_DEFENDER, isPlayer: false, look: m.look, ai: m.ai || null,
       cell: fight.cells[1][i] ?? fight.cells[1][0], dir: 5, alive: true,
       life: hp, maxLife: hp, ap: g.actionPoints || 6, maxAp: g.actionPoints || 6,
@@ -146,7 +147,7 @@ exports.start = async function (s, groupId, lab) {
         air: g.airResistance || 0, fire: g.fireResistance || 0 },
       fixedRes: { neutral: 0, earth: 0, water: 0, air: 0, fire: 0 },
       carac: { ...monsterStats(g, data, k), wisdom: Math.floor((g.wisdom || 0) * k), heal: 0, crit: 0, range: 0 },
-      monster: { id: m.id, grade: m.grade, level: m.level, scaled: k > 1, xp: g.gradeXp || 0, name: data.nameId, staticInfos: m.staticInfos, spells: data.spells || [] } }
+      monster: { id: m.id, grade: m.grade, level: m.level, scaled: k !== 1, xp: g.gradeXp || 0, name: data.nameId, staticInfos: m.staticInfos, spells: data.spells || [] } }
   })
 
   fight.fighters = [player, ...allies, ...monsters]
@@ -278,7 +279,10 @@ function startFighting(fight) {
   s.send('GameFightTurnListMessage', turnList(fight))
   s.send('GameFightSynchronizeMessage', { fighters: fight.fighters.map(fighterInfos) })
   chStart(fight, fight.labChallenges, fight.labAchievements)
-  bossStart(fight)
+  // passifs de début de combat dans une séquence : sinon le client lit la frise (TurnList) avant d'avoir créé les invocations
+  // qu'ils posent (Cœur élémentaire : « Fighter … not found when refreshing timeline »)
+  const boss = fight.fighters.find(f => f.monster) || fight.fighters[0]
+  sequence(s, boss.id, 1, 0, () => bossStart(fight))
   for (const f of fight.fighters.filter(f => f.isPlayer && (f.itemMods || []).length)) {
     for (const m of f.itemMods.filter(m => m.e === 283 || m.e === 293))
       f.buffs.push({ uid: nextBuffUid++, sourceId: f.id, targetId: f.id, turns: 999, kind: 'spellBoost', spell: m.spell, value: m.value || 0, spellId: 0, effectId: m.e })
@@ -318,7 +322,8 @@ async function startTurn(fight, f) {
   // buffs : décompte (ceux lancés par ce combattant), puis poisons du combattant qui commence
   tickBuffs(fight, f)
   journal(fight, `— Tour ${fight.round} : ${nameOf(f)} (${f.life}/${f.maxLife} PV) —`)
-  bossTurnStart(fight, f)
+  // dans une séquence : les invocations de début de tour (Ul'Khan) arrivent au client avant la frise qui les cite
+  sequence(s, f.id, 1, 0, () => bossTurnStart(fight, f))
   chTurnStart(fight, f)
   const skip = (f.buffs || []).find(b => b.kind === 'skipTurn')
   if (skip) { removeBuff(f, skip, fight); journal(fight, `  ${nameOf(f)} passe son tour`); s.send('GameFightTurnStartMessage', { id: f.id, ...turnClock(fight) }); return endTurn(fight, f) }
@@ -439,7 +444,7 @@ async function finish(fight, playerWon) {
   // retour sur la carte, puis application des gains (XP, niveaux, objets, kamas)
   s.send('GameContextDestroyMessage')
   s.send('GameContextCreateMessage', { context: 1 })
-  s.send('CurrentMapMessage', { mapId: c.mapId, mapKey: '649ae451ca33ec53bbcbcc33becf15f4' })
+  G.sendMap(s, c.mapId)
   if (playerWon && !fight.lab) await G.reward(s, xp, loot)
   else await G.refreshStats(s)
 }
@@ -1323,7 +1328,7 @@ async function castSpell(fight, caster, spellId, cell) {
   // sans arme, le sort 0 est le coup de poing (3 PA, 5 à 6 Neutre au contact, monstres seulement d'après son masque)
   const grade = spellId === 0 ? 1 : caster.isPlayer || caster.controllable ? (caster.spells[spellId] || 0) : (caster.spellGrades && caster.spellGrades[spellId]) || 1
   const level = spell && levels[spell.spellLevels[Math.max(0, Math.min(spell.spellLevels.length, grade) - 1)]]
-  const refuse = why => { if (caster.isPlayer || caster.controllable) { s.send('GameActionFightNoSpellCastMessage', { spellLevelId: level ? level.id : 0 }); G.info(s, why) } return false }
+  const refuse = why => { if (caster.isPlayer || caster.controllable) { s.send('GameActionFightNoSpellCastMessage', { spellLevelId: level ? level.id : 0 }); G.info(s, why); G.log(`  sort ${spellId} refusé (${nameOf(caster)}, niv. ${caster.level}, ${Object.keys(caster.spells || {}).length} sorts) : ${why}`) } return false }
   if (!spell || !level || !grade) return refuse('Sort inconnu.')
   if (fight.timeline[fight.turn] !== caster) return refuse("Ce n'est pas ton tour.")
   const why = canCast(fight, caster, level, caster.cell, cell, spellId)
@@ -2889,8 +2894,16 @@ exports.labEdit = async function (s, b) {
     changes.push(`case ${c}`)
   }
   if (b.cooldowns) { // relances et lancers du tour remis à zéro
-    for (const sp of Object.keys(f.lastCast || {})) s.send('GameActionFightSpellCooldownVariationMessage', { actionId: 1036, sourceId: f.id, targetId: f.id, spellId: Number(sp), value: 0 })
-    f.lastCast = {}; f.casts = {}; f.castsOn = {}
+    // relance initiale et relances imposées par un autre sort (f.cd, effet 1045) comprises
+    const ids = new Set([...Object.keys(f.lastCast || {}), ...Object.keys(f.cd || {}), ...(Array.isArray(f.spells) ? f.spells.map(x => x && (x.id || x.spellId || x)) : Object.keys(f.spells || {}))].map(Number).filter(n => n > 0))
+    f.initialCut = f.initialCut || {}
+    for (const sp of ids) {
+      const spell = DATA.spells[sp], lvl = spell && DATA.levels[spell.spellLevels[Math.max(0, Math.min(spell.spellLevels.length, (f.spells || {})[sp] || 1) - 1)]]
+      const had = (f.lastCast || {})[sp] !== undefined || (f.cd || {})[sp] > fight.round || (lvl && cooldownLeft(fight, f, sp, lvl) > 0)
+      if (lvl && lvl.initialCooldown) f.initialCut[sp] = lvl.initialCooldown + fight.round
+      if (had) s.send('GameActionFightSpellCooldownVariationMessage', { actionId: 1036, sourceId: f.id, targetId: f.id, spellId: sp, value: 0 })
+    }
+    f.lastCast = {}; f.casts = {}; f.castsOn = {}; f.cd = {}
     changes.push('relances remises à zéro')
   }
   if (b.kill) { kill(fight, f, f); changes.push('tué') }
@@ -2931,7 +2944,7 @@ const CHALLENGES = {
   30: "Les petits d'abord", 34: 'Imprévisible', 42: "Deux pour le prix d'un", 47: 'Contamination', 366: 'Rapide et furieux',
   368: 'Prévoyant', 369: 'Sans se presser', 370: 'Statique', 373: 'Insaisissable', 422: 'Chrono 5 tours', 423: 'Planté dans le sol',
   // défis de l'Ascension sans équivalent classique (catégorie 9)
-  348: 'Chrono (10 tours)', 389: 'Instable', 393: 'Frontal',
+  348: 'Chrono (10 tours)', 389: 'Instable', 393: 'Frontal', 346: 'Fossoyeur',
 }
 // tours maximum des défis Chrono (terminer en moins de N tours) ; icônes des défis de l'Ascension sans icône propre
 const CH_CHRONO = { 422: 5, 348: 10 }
@@ -2959,6 +2972,8 @@ function achievementRule(c) {
   if (kind === 'Premier' || kind === 'Dernier') return { type: kind === 'Premier' ? 'first' : 'last', monster: subject, text: `achever ${subject} en ${kind.toLowerCase()}` }
   if (kind === 'Sans se presser') return { type: 'keepmp', text: 'garder au moins 1 PM à la fin de chaque tour' }
   if (kind === 'Liberté') return { type: 'liberte', text: 'ne retirer ni PM ni PO aux adversaires' }
+  // Kabahal : les Bras démoniaques (5285, 5287, 5307) ne doivent toucher personne de l'équipe
+  if (plain(kind) === plain('A bras le corps')) return { type: 'bras', text: 'ne jamais être touché par un bras démoniaque' }
   const base = Object.entries(ACH_BASE).find(([k]) => plain(k) === plain(kind))
   if (base) return { type: 'challenge', track: base[1], text: `règle du défi ${CHALLENGES[base[1]]}` }
   return null // règle pas encore gérée par le moteur
@@ -3059,6 +3074,12 @@ function chTurnStart(fight, f) {
   // Contamination : l'allié touché a 5 tours de jeu pour mourir
   if (chOn(fight, 47) && chs.contam[f.id] != null && ++chs.contam[f.id] > 5) chFail(fight, 47, `${nameOf(f)} est touché depuis 5 tours et toujours en vie`)
   if (chOn(fight, 34)) chPickTarget(fight)
+  // Fossoyeur : Invocation de Chaferfu (373) disponible au début du tour = à lancer pendant ce tour
+  // (relance de 11 - grade tours : 10 au grade 1, 5 au grade 6 ; pas de relance initiale)
+  if (chOn(fight, 346) && (f.isPlayer || f.ally) && f.spells && f.spells[373]) {
+    const last = (f.lastCast || {})[373]
+    f._fossAvail = last === undefined || fight.round - last >= 11 - f.spells[373]
+  } else f._fossAvail = false
 }
 // Imprévisible : une nouvelle cible à chaque tour d'un personnage (et quand la cible meurt)
 function chPickTarget(fight) {
@@ -3084,10 +3105,13 @@ function chTurnEnd(fight, f) {
   if (chOn(fight, 368) && f.ap <= 0) chFail(fight, 368, `${nameOf(f)} a utilisé tous ses PA`)
   if (chOn(fight, 369) && f.mp < 1) chFail(fight, 369, `${nameOf(f)} a fini son tour sans PM`)
   if (chOn(fight, 42) && fight.chs.turnKills[f.id] === 1) chFail(fight, 42, `${nameOf(f)} n'a achevé qu'un adversaire ce tour`)
+  if (chOn(fight, 346) && f._fossAvail && !fight.chs.usedTurn[`${f.id}:373`]) chFail(fight, 346, `${nameOf(f)} n'a pas invoqué de Chaferfu alors que le sort était disponible`)
 }
 // effet lancé : tentative de téléportation (Planté dans le sol) ou de poussée (Statique), invocations comprises
+const isArm = f => !!(f && f.monster && /^bras d[ée]moniaque/i.test(f.monster.name || ''))
 function chEffect(fight, caster, id, targets) {
   if (!fight.ch || !fight.ch.length || !caster) return
+  if (isArm(caster)) { const hit = targets.find(isTeam); if (hit) for (const c of achOn(fight, 'bras')) achFail(fight, c, `${nameOf(hit)} touché par ${nameOf(caster)}`) }
   const author = caster.summoner ? byId(fight, caster.summoner) || caster : caster
   if (!author || author.team !== TEAM_CHALLENGER) return
   if (CH_TP.has(id) && chOn(fight, 423)) chFail(fight, 423, `${nameOf(caster)} a tenté une téléportation`)
@@ -3110,6 +3134,7 @@ function chDamage(fight, source, target, loss, effectId) {
   if (!fight.ch || !fight.ch.length || loss <= 0) return
   const author = source && source.summoner ? byId(fight, source.summoner) || source : source
   if (isTeam(target) && isFoe(source) && G.dist(source.cell, target.cell) <= 1 && chOn(fight, 17)) chFail(fight, 17, `${nameOf(target)} a perdu des PV en mêlée`)
+  if (isTeam(target) && isArm(source)) for (const c of achOn(fight, 'bras')) achFail(fight, c, `${nameOf(target)} touché par ${nameOf(source)}`)
   if (!(author && author.team === TEAM_CHALLENGER && isFoe(target))) return
   if (chOn(fight, 19) && ELEMENT[effectId]) chFail(fight, 19, `${nameOf(target)} a subi des dégâts directs`)
   const ctx = fight._ctx || {}
