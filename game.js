@@ -904,8 +904,9 @@ async function reward(s, xp, loot) {
 }
 // barre de sorts : les sorts puis l'arme ou le coup de poing (sort 0, que le client crée tout seul)
 function spellBar(ids) {
-  const list = ids.slice(0, 30).map((id, i) => T('ShortcutSpell', { slot: i, spellId: id }))
-  list.push(T('ShortcutSpell', { slot: Math.min(ids.length, 30), spellId: 0 }))
+  // 30 emplacements par page : au-delà (22 sorts de classe + 9 communs), la suite passe sur la page 2
+  const list = ids.slice(0, 59).map((id, i) => T('ShortcutSpell', { slot: i, spellId: id }))
+  list.push(T('ShortcutSpell', { slot: Math.min(ids.length, 59), spellId: 0 }))
   return list
 }
 // Le client remet tous les sorts à « indisponible » à chaque SpellListMessage et ne rend utilisables que ceux de la liste :
@@ -1154,6 +1155,8 @@ async function applySelf(s, self) {
     s.send('CharacterLevelUpMessage', { newLevel: level })
     await sendSpells(s)
   } else if ((await breedSpells(c)).some(x => !(c.spells || {})[x.spellId])) await sendSpells(s) // sorts ajoutés depuis la connexion (ex. sorts communs)
+  // barre de sorts renvoyée à chaque lancement : le client garde sinon celle de la connexion (sorts ajoutés ou barre étendue depuis)
+  else s.send('ShortcutBarContentMessage', { barType: 1, shortcuts: spellBar((await breedSpells(c)).map(x => x.spellId)) })
   c.base = self.base || {}
   c.scroll = self.scroll || {}
   const v = await labValidate(c, labEntries(self.items)); c.labEquip = v.entries; c.labProblems = v.problems
