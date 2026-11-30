@@ -291,5 +291,9 @@ function setup(fighters) { const s = { send() {} }; const f = { id: 1, map, sess
     a.cell = at(3, 5); F._castSub(f, u, u.cell, 4253, 1)
     t('Shulshok : retour aux positions de départ', rel(a.cell) === '0,5')
     t('Shulshok : invulnérable', B.hasState(u, 56))
+    // case de départ du joueur occupée par un monstre qui repart lui aussi : elle se libère pendant le retour
+    const sh = f.fighters.find(x => x.monster && x.monster.id === 3655)
+    sh.startCell = at(2, 2); a.cell = at(3, 5); sh.cell = at(0, 5); F._castSub(f, u, u.cell, 4253, 1)
+    t('Shulshok : case de départ libérée par un monstre', rel(a.cell) === '0,5' && sh.cell !== at(0, 5))
   }
 })().then(() => process.exit(process.exitCode || 0)) // la fin de combat lance des minuteries côté moteur

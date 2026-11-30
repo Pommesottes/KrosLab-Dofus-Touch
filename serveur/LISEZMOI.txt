@@ -20,10 +20,12 @@ Le fichier %USERPROFILE%\.ssh\labo_oracle reste chez toi : c'est lui qui ouvre l
 - Région d'origine (« Home Region ») : France Central (Paris) ou France South (Marseille). Elle ne
   pourra plus être changée.
 - Une carte bancaire est demandée pour vérifier ton identité : rien n'est débité avec l'offre gratuite.
-- Conseillé, une fois le compte ouvert : Facturation > « Mettre à niveau » vers « Pay As You Go ».
-  Ça reste gratuit tant qu'on reste dans l'offre Always Free, et Oracle ne récupère plus une
-  machine gratuite peu utilisée pendant 7 jours. Ajoute un budget avec une alerte à 1 € pour être
-  prévenu si quelque chose devenait payant.
+- NE PAS cliquer « Mettre à niveau » (Upgrade / Pay As You Go). Tant que le compte reste en offre
+  gratuite, Oracle ne peut rien facturer : ce qui n'est pas gratuit est simplement refusé.
+  Contrepartie : Oracle peut arrêter une machine gratuite restée presque inactive pendant 7 jours
+  (rare pour un labo utilisé ; il suffit alors de la redémarrer dans la console).
+- Si Oracle répond « Manque de capacité » (Out of capacity) à la création : aucune machine gratuite
+  libre dans la région à ce moment-là. Réessayer plus tard (souvent la nuit ou le matin).
 
 
 3. LA MACHINE
@@ -33,13 +35,18 @@ Menu ≡ > Compute > Instances > « Créer une instance » (Create instance) :
 - Image : Canonical Ubuntu 24.04 (bouton « Modifier l'image »)
 - Forme (Shape) : Ampere, VM.Standard.A1.Flex, 2 OCPU et 12 Go de mémoire
   (« Always Free eligible » doit être affiché ; l'offre gratuite va jusqu'à 4 OCPU et 24 Go)
-- Réseau : laisser par défaut, avec une adresse IPv4 publique attribuée
+- Réseau : laisser par défaut. Si l'option d'adresse IPv4 publique est grisée, l'ajouter après la
+  création : instance > Cartes d'interface réseau virtuelles > Adresses IP > Modifier >
+  « Adresse IP publique éphémère » (gratuite).
 - Clés SSH : « Coller les clés publiques », puis colle (Ctrl+V) la clé copiée à l'étape 1
 - Le reste par défaut, puis « Créer ».
 
 Si Oracle répond « Out of capacity » (plus de machines ARM libres) : réessaie plus tard ou choisis un
 autre « domaine de disponibilité ». En dernier recours, la forme VM.Standard.E2.1.Micro (AMD, 1 Go
 de mémoire, gratuite aussi) suffit : l'installation lui ajoute de la mémoire d'échange.
+
+Une fois créée, la machine garde sa place. Ne jamais l'« Arrêter » (Stop) : au redémarrage, Oracle
+peut répondre « Manque de capacité ». Pour relancer, utiliser « Redémarrer » (Reboot).
 
 Quand l'instance est « En cours d'exécution » (Running), note son « Adresse IP publique ».
 Aucun port n'est à ouvrir : la connexion passe par SSH et par Tailscale.

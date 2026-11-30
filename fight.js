@@ -1160,6 +1160,18 @@ function applyEffect(fight, caster, cell, e, crit, spellId) {
     }
     return
   }
+  // 784 (Shulshok d'Ul'Khan) : retour de tous à leur case de départ. Plusieurs passes : une case de départ encore
+  // occupée par un autre combattant qui repart lui aussi se libère pendant la passe (sinon le premier restait sur place)
+  if (id === 784) {
+    let left = targets.filter(t => t.alive && t.startCell != null && t.cell !== t.startCell)
+    for (let pass = 0; pass < 4 && left.length; pass++) {
+      for (const t of left) teleport(fight, caster, t, t.startCell, 'revient à sa position de départ')
+      const next = left.filter(t => t.cell !== t.startCell)
+      if (next.length === left.length) break
+      left = next
+    }
+    return
+  }
   // poussée : du plus loin au plus près du centre, pour ne pas se bloquer ; attirance : l'inverse
   const pulling = id === 6 || id === 1022
   const order = PUSH_EFFECTS.has(id) ? [...targets].sort((a, b) => (G.dist(b.cell, cell) - G.dist(a.cell, cell)) * (pulling ? -1 : 1)) : targets
@@ -1248,7 +1260,6 @@ function applyEffect(fight, caster, cell, e, crit, spellId) {
       if (dir) pushTarget(fight, caster, t, e.diceNum || 1, pull, { dir, noDamage: id === 1103, force: id === 1021 || id === 1022, stopAt: pull && e.diceSide === 4 ? cell : undefined })
     }
     else if (id === 78) { const v = roll(e); t.mp += v; fight.session.send('GameActionFightPointsVariationMessage', { actionId: 78, sourceId: caster.id, targetId: t.id, delta: v }) } // PM pour le tour
-    else if (id === 784 && t.startCell != null) teleport(fight, caster, t, t.startCell, 'revient à sa position de départ')
     else if (id === 2913) t.carac.moveResist = (t.carac.moveResist || 0) + (e.value || 1) // déplacements subis réduits
     else if (id === 2915) t.carac.moveResist = (t.carac.moveResist || 0) - (e.value || 1) // déplacements subis augmentés
     // 1190 : « +N bombes » (caractéristique 93, nombre maximal de bombes). Flamme éternelle (Dark Vlad) donne +10 : sans effet visible
@@ -2164,7 +2175,7 @@ function removeState(fight, caster, target, st) {
     target.buffs = target.buffs.filter(x => x !== b)
     if (b.linkedSpell) for (const x of (target.buffs || []).filter(x => x.spellId === b.linkedSpell)) removeBuff(target, x, fight)
     fireTriggers(fight, target, new RegExp(`Eo${st}(?!\\d)`)) // « quand l'état est perdu »
-    fight.session.send('GameActionFightDispellEffectMessage', { actionId: 951, sourceId: caster.id, targetId: target.id, boostUID: b.uid, boostEffectId: b.uid })
+    fight.session.send('GameActionFightDispelBoostMessage', { actionId: 951, sourceId: caster.id, targetId: target.id, boostUID: b.uid }) // par uid (DispellEffect cherche l'identifiant d'effet, pas le buff)
   }
 }
 
@@ -2526,7 +2537,7 @@ function updateAuras(fight) {
       const m = marks.find(m => m.id === b.aura)
       if (m && f.alive && m.cells.includes(f.cell) && concerns(m, f)) continue
       removeBuff(f, b, fight)
-      fight.session.send('GameActionFightDispellEffectMessage', { actionId: 951, sourceId: b.sourceId, targetId: f.id, boostUID: b.uid, boostEffectId: b.uid })
+      fight.session.send('GameActionFightDispelBoostMessage', { actionId: 951, sourceId: b.sourceId, targetId: f.id, boostUID: b.uid })
     }
     if (!f.alive) continue
     for (const m of marks) {
