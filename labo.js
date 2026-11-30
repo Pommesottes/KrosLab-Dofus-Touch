@@ -435,6 +435,27 @@ async function ascFloors() {
   })
 }
 
+// arènes de l'Ascension : cartes sans nom de la sous-zone de la tour (805), avec obstacles et cases de placement. Les données
+// ne disent pas quelle arène va avec quel étage (c'est le serveur d'Ankama qui la choisit) : on la choisit à l'œil, par étage.
+let arenaCache = null
+async function ascArenas() {
+  if (arenaCache) return arenaCache
+  const pos = await X.getClass('MapPositions'), v = await X.assetsVersion(), out = []
+  const sub = Object.values(pos).find(p => /^Palier \d+ - étage \d+$/.test(p.nameId || ''))
+  for (const p of Object.values(pos)) {
+    if (!sub || p.subAreaId !== sub.subAreaId || /^Palier /.test(p.nameId || '')) continue
+    let map
+    try { map = await X.loadMapFile(p.id) } catch (e) { continue }
+    const cells = map.cells || []
+    out.push({ id: p.id, x: p.posX, y: p.posY, name: p.nameId || '', background: `/assets/${v}/backgrounds/${p.id}.jpg`,
+      free: cells.filter(c => (c.l & 5) === 1).length, red: cells.filter(c => c.l & 8).length, blue: cells.filter(c => c.l & 16).length,
+      // plan des cases (le fond de ces cartes est noir) : r rouge, b bleue, . libre, o obstacle (bloque la vue), h trou
+      plan: cells.map(c => c.l & 8 ? 'r' : c.l & 16 ? 'b' : (c.l & 5) === 1 ? '.' : c.l & 2 ? 'h' : 'o').join('') })
+  }
+  // les vraies arènes (avec cases de placement) d'abord, puis par position
+  return (arenaCache = out.sort((a, b) => !!b.red - !!a.red || a.x - b.x || a.y - b.y))
+}
+
 // défis de l'Ascension (catégorie 9 de Challenge.json) ; points et suivi par le labo d'après le défi classique du même nom
 async function ascChallenges() {
   const v = await X.assetsVersion()
@@ -572,10 +593,22 @@ async function ascension(method, arg, sub, body) {
     if (!(n >= 1 && n <= 100)) return fail('Étage inconnu.')
     d.layouts = d.layouts || {}
     if (body.clear) delete d.layouts[n]
-    else d.layouts[n] = { terrain: body.terrain || {}, playerCells: (body.playerCells || []).map(Number), monsterCells: (body.monsterCells || []).map(Number) }
+    else d.layouts[n] = { mapId: Number(body.mapId) || null, terrain: body.terrain || {}, playerCells: (body.playerCells || []).map(Number), monsterCells: (body.monsterCells || []).map(Number) }
     ascWrite(d)
     return { ok: true }
   }
+  // arène choisie pour un étage (ou tout son palier) ; mapId vide = carte « Palier X - étage Y » des données
+  if (method === 'POST' && arg === 'arene') {
+    const n = Number(sub), floors = await ascFloors(), f = floors.find(x => x.floor === n)
+    if (!f) return fail('Étage inconnu.')
+    const id = Number(body.mapId) || 0
+    if (id && !(await ascArenas()).some(a => a.id === id)) return fail('Cette carte n\'est pas une arène de l\'Ascension.')
+    d.arenas = d.arenas || {}
+    for (const x of body.palier ? floors.filter(y => y.palier === f.palier) : [f]) { if (id) d.arenas[x.floor] = id; else delete d.arenas[x.floor] }
+    ascWrite(d)
+    return { ok: true }
+  }
+  if (arg === 'arenes') return ascArenas()
   if (arg === 'familles') return ascFamilies()
   const cur = ascRead(), parsed = await ascParse(cur.text)
   const [mons, races] = await Promise.all([X.getClass('Monsters'), X.getClass('MonsterRaces').catch(() => ({}))])
@@ -585,8 +618,10 @@ async function ascension(method, arg, sub, body) {
     const ids = f.monsters || (f.family ? ascDraw(f, mons, races) : [])
     if (!ids.length) return fail(`Étage ${f.floor} : la rotation ne donne ni sa famille (ligne P${f.palier > 18 ? f.palier - 18 : f.palier}) ni ses monstres (ligne E${f.floor}).`)
     const v = await X.assetsVersion()
-    return { id: 'ascension-' + f.floor, name: `Ascension – étage ${f.floor}`, mapId: f.mapId, kind: 'ascension',
-      layout: (cur.layouts || {})[f.floor] || null,
+    // arène choisie, sinon carte de l'étage ; une disposition gardée sur une autre carte ne s'applique pas
+    const mapId = (cur.arenas || {})[f.floor] || f.mapId, lay = (cur.layouts || {})[f.floor]
+    return { id: 'ascension-' + f.floor, name: `Ascension – étage ${f.floor}`, mapId, kind: 'ascension',
+      layout: lay && (lay.mapId || f.mapId) === mapId ? lay : null,
       ascension: { floor: f.floor, mode: f.mode, level: f.level, challenges: f.challenges },
       monsters: ids.map(id => mons[id]).filter(Boolean).map(m => ({
         id: m.id, name: m.nameId, boss: !!m.isBoss, origin: originOf(m, races), stats: statSource(m.id),
@@ -595,7 +630,7 @@ async function ascension(method, arg, sub, body) {
         image: `/assets/${v}/gfx/monsters/${m.id}.png` })) }
   }
   return { text: cur.text || '', example: ASC_EXAMPLE, title: parsed.title, warnings: parsed.warnings, savedAt: cur.savedAt || null,
-    layouts: Object.keys(cur.layouts || {}).map(Number),
+    layouts: Object.keys(cur.layouts || {}).map(Number), arenas: cur.arenas || {},
     floors: parsed.floors.map(f => ({ ...f, monsterIds: f.monsters, monsters: f.monsters && f.monsters.map(id => (mons[id] || {}).nameId) })),
     challenges: await ascChallenges() }
 }

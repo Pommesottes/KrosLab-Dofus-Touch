@@ -410,3 +410,5 @@ button { cursor: pointer; }
 .asc-floors li.asc-pal { display: block; padding: 6px 0 4px; border-top: 2px solid var(--line); }
 .asc-floors li.asc-pal:first-child { border-top: 0; }
 .asc-floors { max-height: 58vh; }
+.pick-grid.arenas { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
+.pick.arena canvas { width: 100%; height: auto; border-radius: 4px; background: var(--page); }

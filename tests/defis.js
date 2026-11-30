@@ -107,7 +107,9 @@ const t = (name, ok) => { console.log(ok ? 'OK ' : 'ÉCHEC', name); if (!ok) pro
   { const x = scene([11, 2]); x.f.ascension = { floor: 50, challenges: [{ name: 'Mystique', id: 11, points: 50 }, { name: 'Statue', id: 2, points: 40 }, { name: 'Fossoyeur', id: 0, points: 0 }] }
     C.chWin(x.f); C.ascScore(x.f)
     const line = x.f.log.map(l => l.t || l).find(l => /Ascension/.test(l)) || ''
-    t('Score : 100 + 200 + 90 + combo 15 = 405', /405 points/.test(line)) }
+    t('Score : 75 + 100 + 200 + 90 = 465 / 465', line.includes('465 / 465 points'))
+    x.f.teamDeaths = 2; x.f.log.length = 0; C.ascScore(x.f)
+    t('Score : 2 morts = -40', x.f.log.map(l => l.t || l).join(' ').includes('425 / 465 points')) }
 
   // ---- tacle : un chemin qui longe un ennemi sans être taclé reste un seul déplacement
   { const x = scene([]); x.r.mp = 6

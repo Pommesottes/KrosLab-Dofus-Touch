@@ -3025,20 +3025,21 @@ function chWin(fight) {
     journal(fight, c.ach ? `✓ Succès ${chName(c)} réussi` : `✓ Défi ${CHALLENGES[c.id]} réussi`)
   }
 }
-// Ascension (d'après Papycha) : 100 points par étage en Classique, 150 en Cauchemar, +200 / +300 au dernier étage du mode,
-// points des défis réussis, bonus de combo (2 défis : 15, 3 : 30, 4 : 50, 5 : 75), malus par mort (valeur inconnue)
-const ASC_COMBO = [0, 0, 15, 30, 50, 75]
+// Ascension, comme le client (calculateMaxStageScore, getSelectedMalusScore) : 75 points, +100 par étage en Classique ou
+// +150 en Cauchemar, +200 / +300 aux étages 50 et 100, points des défis réussis, -20 par mort dans l'équipe
+const ASC_BASE = 75, ASC_DEATH = 20
 function ascScore(fight) {
   const a = fight.ascension
   if (!a || !a.floor) return
-  const night = a.floor > 50, base = night ? 150 : 100, end = a.floor === 50 ? 200 : a.floor === 100 ? 300 : 0
+  const floor = a.floor > 50 ? 150 : 100, end = a.floor === 50 ? 200 : a.floor === 100 ? 300 : 0
   const done = (a.challenges || []).filter(c => c.id && (fight.ch || []).some(x => x.id === c.id && x.ok === true))
   const open = (a.challenges || []).filter(c => !c.id).map(c => c.name)
-  const pts = done.reduce((t, c) => t + (c.points || 0), 0), combo = ASC_COMBO[Math.min(5, done.length)]
-  const total = base + end + pts + combo, deaths = fight.teamDeaths || 0
-  journal(fight, `★ Ascension, étage ${a.floor} : ${total} points estimés (étage ${base}${end ? `, fin du mode ${end}` : ''}, défis ${pts}, combo ${combo})`)
-  if (open.length) journal(fight, `  à compter toi-même (défis non suivis) : ${open.join(', ')}`)
-  if (deaths) journal(fight, `  ${deaths} mort(s) dans l'équipe : malus à retirer (valeur inconnue)`)
+  const pts = done.reduce((t, c) => t + (c.points || 0), 0), deaths = fight.teamDeaths || 0
+  const max = ASC_BASE + floor + end + (a.challenges || []).reduce((t, c) => t + (c.points || 0), 0)
+  const total = Math.max(0, ASC_BASE + floor + end + pts - ASC_DEATH * deaths)
+  journal(fight, `★ Ascension, étage ${a.floor} : ${total} / ${max} points (base ${ASC_BASE}, étage ${floor}${end ? `, fin du mode ${end}` : ''}, défis ${pts}${deaths ? `, ${deaths} mort(s) -${ASC_DEATH * deaths}` : ''})`)
+  if (open.length) journal(fight, `  à ajouter toi-même (défis non suivis) : ${open.join(', ')}`)
+  return total
 }
 // début / fin de tour d'un personnage
 function chTurnStart(fight, f) {

@@ -980,13 +980,15 @@ function renderAscension() {
         return `<li class="fl ${cur === f.floor ? 'cur' : ''}">
           <span class="n">É${f.floor}<small>niv. ${f.level}</small></span>
           <span class="what"><button class="chips" data-ch="${f.floor}" title="Choisir les défis">${chips || '<span class="todo">+ défis</span>'}${off ? ` <span class="warn" title="${off} défi(s) non suivi(s) par le labo">⚠</span>` : ''}</button>
-            <button class="mons" data-mon="${f.floor}">${mons} ▸</button></span>
+            <button class="mons" data-mon="${f.floor}">${mons} ▸</button>
+            <button class="mons" data-arena="${f.floor}">${(asc.arenas || {})[f.floor] ? 'arène choisie' : 'arène à choisir'} ▸</button></span>
           <button class="ghost" data-floor="${f.floor}" ${ready ? '' : 'disabled'}>Préparer</button></li>`
       }).join('')}</ol></li>`
   }).join('')
   $$('#ascFloors [data-pal]').forEach(b => b.addEventListener('click', () => pickFamily(Number(b.dataset.pal))))
   $$('#ascFloors [data-ch]').forEach(b => b.addEventListener('click', () => pickChallenges(Number(b.dataset.ch))))
   $$('#ascFloors [data-mon]').forEach(b => b.addEventListener('click', () => pickMonsters(Number(b.dataset.mon))))
+  $$('#ascFloors [data-arena]').forEach(b => b.addEventListener('click', () => pickArena(Number(b.dataset.arena))))
   $$('#ascFloors button[data-floor]').forEach(b => b.addEventListener('click', () => prepareFloor(Number(b.dataset.floor))))
   $('#ascKeep').hidden = !cur
   if (cur) $('#ascKeep').textContent = `Garder cette disposition pour l'étage ${cur}`
@@ -1130,6 +1132,55 @@ function pickMonsters(n) {
   draw()
 }
 
+// arène d'un étage : les données ne la donnent pas, on la reconnaît à l'œil parmi les cartes de la tour
+let arenas = null
+// plan en losanges (14 colonnes, 40 rangées décalées) d'après les cases : rouge, bleue, libre, obstacle, trou
+function drawPlan(cv) {
+  const g = cv.getContext('2d'), plan = cv.dataset.plan, w = 16, h = 6, css = getComputedStyle(document.body)
+  const col = { r: '#d9534f', b: '#4a8fe0', '.': css.getPropertyValue('--muted').trim() || '#888', o: css.getPropertyValue('--text').trim() || '#eee' }
+  g.clearRect(0, 0, cv.width, cv.height)
+  for (let i = 0; i < plan.length; i++) {
+    const k = plan[i]
+    if (k === 'h') continue
+    const row = Math.floor(i / 14), x = (i % 14) * w + (row % 2) * w / 2 + w / 2, y = row * h / 2 + h / 2
+    g.globalAlpha = k === '.' ? 0.35 : 1
+    g.fillStyle = col[k]
+    g.beginPath(); g.moveTo(x, y - h / 2); g.lineTo(x + w / 2, y); g.lineTo(x, y + h / 2); g.lineTo(x - w / 2, y); g.closePath(); g.fill()
+  }
+  g.globalAlpha = 1
+}
+async function pickArena(n) {
+  if (!arenas) { try { arenas = await api('ascension/arenes') } catch (err) { toast(err.message, true); return } }
+  const fl = asc.floors.find(f => f.floor === n), cur = (asc.arenas || {})[n]
+  const ui = openModal(`Étage ${n} : arène`, {
+    tools: `<label><input type="checkbox" class="place" checked> avec cases de placement</label>
+      <label><input type="checkbox" class="pal"> pour tout le palier ${fl.palier > 18 ? fl.palier - 18 : fl.palier}</label><span class="count"></span>`,
+    foot: `<button class="ghost left none">Sans arène (carte vide du palier)</button><button class="ghost cancel">Fermer</button>`,
+  })
+  const el = k => ui.tools.querySelector(k)
+  const save = async id => {
+    try {
+      await api('ascension/arene/' + n, { method: 'POST', body: { mapId: id, palier: el('.pal').checked } })
+      asc = await api('ascension'); rot = fromAsc(asc); renderAscension(); closeModal()
+      toast(id ? `Arène choisie pour ${el('.pal').checked ? 'le palier' : 'l\'étage ' + n} : elle sera chargée à la préparation.` : 'Arène retirée : carte vide du palier.')
+    } catch (err) { toast(err.message, true) }
+  }
+  const paint = () => {
+    const list = arenas.filter(a => !el('.place').checked || a.red)
+    el('.count').textContent = `${list.length} arène(s)`
+    ui.body.innerHTML = `<p class="pick-section">Les données ne disent pas quelle arène va avec quel étage : prends celle que tu vois en jeu. Plan : cases libres en gris, obstacles en clair, trous vides, cases de départ rouges (ton équipe) et bleues (monstres).</p>
+      <div class="pick-grid arenas">${list.map(a => `<button class="pick arena" data-id="${a.id}" aria-pressed="${a.id === cur}">
+        <canvas width="232" height="126" data-plan="${a.plan}" aria-label="Plan de l'arène ${a.x},${a.y}"></canvas><strong>${a.x},${a.y}</strong>
+        <small>${a.free} cases libres · ${a.red ? `${a.red} rouges, ${a.blue} bleues` : 'sans cases de placement'}</small></button>`).join('')}</div>`
+    ui.body.querySelectorAll('.arena').forEach(b => b.addEventListener('click', () => save(Number(b.dataset.id))))
+    ui.body.querySelectorAll('canvas[data-plan]').forEach(drawPlan)
+  }
+  el('.place').addEventListener('change', paint)
+  ui.foot.querySelector('.none').addEventListener('click', () => save(0))
+  ui.foot.querySelector('.cancel').addEventListener('click', () => closeModal())
+  paint()
+}
+
 async function prepareFloor(n) {
   let p
   try { p = await api('ascension/etage/' + n) } catch (err) { toast(err.message, true); return }
@@ -1167,7 +1218,7 @@ $('#ascKeep').addEventListener('click', async () => {
   const n = sc.ascension && sc.ascension.floor
   if (!n) return
   try {
-    await api('ascension/disposition/' + n, { method: 'POST', body: { terrain: sc.terrain, playerCells: sc.playerCells, monsterCells: sc.monsters.map(m => m.cell) } })
+    await api('ascension/disposition/' + n, { method: 'POST', body: { mapId: sc.mapId, terrain: sc.terrain, playerCells: sc.playerCells, monsterCells: sc.monsters.map(m => m.cell) } })
     asc = await api('ascension'); rot = fromAsc(asc); renderAscension()
     toast(`Disposition gardée pour l'étage ${n} : elle reviendra à chaque préparation de cet étage.`)
   } catch (err) { toast(err.message, true) }
