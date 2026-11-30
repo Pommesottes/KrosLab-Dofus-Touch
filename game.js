@@ -1115,6 +1115,30 @@ exports.makeAlly = async function (def, i) {
   return c
 }
 
+// Le labo change la classe ou le sexe de ton personnage (comme pour un allié) : apparence de base de la classe, niveaux de
+// sorts choisis remis à zéro. Le client garde la classe reçue à la connexion : la page recharge le jeu juste après.
+exports.labSetBreed = async function (s, breedId, sex) {
+  const c = s && s.character
+  if (!c) return 'Le jeu n\'est pas ouvert.'
+  if (s.fight) return 'Termine d\'abord le combat en cours.'
+  const breeds = await exports.getClass('Breeds')
+  const b = breeds[breedId]
+  if (!b) return 'Classe inconnue.'
+  sex = !!sex
+  if (b.id === c.breed && sex === !!c.sex) return null
+  const look = parseLook(sex ? b.femaleLook : b.maleLook)
+  const heads = await exports.getClass('Heads').catch(() => ({}))
+  const head = Object.values(heads).find(h => h.breed === b.id && Number(h.gender) === (sex ? 1 : 0))
+  if (head && head.skins) look.skins.push(Number(String(head.skins).split(',')[0]))
+  const colors = (sex ? b.femaleColors : b.maleColors) || []
+  if (!look.indexedColors.length) look.indexedColors = colors.map((col, k) => ((k + 1) << 24) | (col & 0xFFFFFF))
+  c.breed = b.id; c.sex = sex; c.look = look; delete c.lookNaked; c.spellGrades = {}
+  c.spells = Object.fromEntries((await breedSpells(c)).map(x => [x.spellId, x.spellLevel]))
+  saveDb()
+  log(`labo : ${c.name} passe ${b.shortNameId || 'classe ' + b.id} ${sex ? '♀' : '♂'}`)
+  return null
+}
+
 // Le labo règle ton personnage : niveau, points de caractéristiques, parchemins, équipement (jets max)
 async function applySelf(s, self) {
   const c = s.character

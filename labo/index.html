@@ -104,6 +104,10 @@
           <button id="memberBack" class="ghost" aria-label="Retour à l'équipe">← Équipe</button>
           <div><strong id="memberName"></strong><small id="memberSub"></small></div>
         </div>
+        <div class="add-ally member-breed" role="group" aria-label="Classe et sexe">
+          <label class="field"><span>Classe</span><select id="memberBreed"></select></label>
+          <label class="field sex"><span>Sexe</span><select id="memberSex"><option value="0">Mâle</option><option value="1">Femelle</option></select></label>
+        </div>
         <label class="field lvl-row"><span>Niveau</span><input id="memberLevel" type="number" min="1" max="200"></label>
         <button id="importDofusbook" class="ghost wide">Importer un stuff DofusBook…</button>
 
@@ -279,7 +283,7 @@
           <li>Installe <strong>Node.js</strong> (version 20 ou plus récente) depuis nodejs.org, avec les options par défaut.</li>
           <li>Récupère le dossier du labo et place-le où tu veux, par exemple sur le Bureau.</li>
           <li>Double-clique sur <code>lancer_labo.bat</code>. Une fenêtre noire s'ouvre (le serveur du labo) : <strong>laisse-la ouverte</strong> tant que tu joues. La page du labo s'ouvre toute seule dans ton navigateur.</li>
-          <li>Dans le jeu, au centre de la page : <strong>Jouer → Compte Ankama</strong>, puis <strong>Valider</strong>. C'est un faux compte local, aucun mot de passe n'est demandé. Crée ensuite un personnage (la classe compte, le reste se règle dans le labo).</li>
+          <li>Dans le jeu, au centre de la page : <strong>Jouer → Compte Ankama</strong>, puis <strong>Valider</strong>. C'est un faux compte local, aucun mot de passe n'est demandé. Crée ensuite un personnage : sa classe et son sexe se changent à tout moment dans le labo.</li>
         </ol>
         <p class="note">Windows uniquement. Le labo utilise l'adresse http://localhost:8090 : un autre programme sur le même port l'empêche de démarrer. Fermer la fenêtre noire arrête le labo.</p>
       </section>
@@ -292,7 +296,7 @@
         <h4>Onglet Équipes</h4>
         <ul>
           <li><strong>Ton personnage</strong> et les <strong>alliés</strong> (classe, niveau, sexe, 7 au plus). Tu joues chaque allié à son tour, comme en multi-compte.</li>
-          <li>Clique sur un membre pour régler son <strong>niveau, ses caractéristiques, ses parchemins et son équipement</strong> (16 emplacements, objets aux jets max). Clique sur un objet porté pour retoucher ses lignes, ajouter un exo ou changer les dégâts d'une arme. Le résumé montre PV, PA, PM et résistances avant le combat.</li>
+          <li>Clique sur un membre (ou « Stuff &amp; caracs ») pour changer sa <strong>classe et son sexe</strong> (ton personnage aussi : le jeu se reconnecte tout seul, hors combat) et régler son <strong>niveau, ses caractéristiques, ses parchemins et son équipement</strong> (16 emplacements, objets aux jets max). Clique sur un objet porté pour retoucher ses lignes, ajouter un exo ou changer les dégâts d'une arme. Le résumé montre PV, PA, PM et résistances avant le combat.</li>
           <li><strong>Importer un stuff DofusBook</strong> : colle le lien du stuff, ouvre ses données, copie toute la page et colle-la. Niveau, caractéristiques, objets et forgemagie sont repris.</li>
           <li><strong>Adversaires</strong> : cherche un monstre ou parcours le bestiaire par familles. Pour chacun : grade, niveau imposé, comportement (IA). Clique ensuite sur la carte pour le placer, ou utilise « Placer automatiquement ».</li>
           <li><strong>Règles</strong> : chrono des tours (ou sans chrono), jusqu'à 6 défis, et les succès du donjon quand son boss est présent.</li>

@@ -412,7 +412,7 @@ async function renderAchievements() {
 async function loadBreeds() {
   try {
     breeds = await api('breeds')
-    $('#allyBreed').innerHTML = breeds.map(b => `<option value="${b.id}">${esc(b.name)}</option>`).join('')
+    $('#allyBreed').innerHTML = $('#memberBreed').innerHTML = breeds.map(b => `<option value="${b.id}">${esc(b.name)}</option>`).join('')
     renderTeams()
   } catch (e) { toast(e.message, true) }
 }
@@ -529,6 +529,11 @@ function renderMember() {
   $('#memberName').textContent = self ? (status && status.connected ? status.character.name : 'Ton personnage') : m.name
   $('#memberSub').textContent = self ? (status && status.connected ? status.character.breed : '') : `${breedName(m.breed)} ${m.sex ? '♀' : '♂'}`
   $('#memberLevel').value = m.level || (self && status && status.connected ? status.character.level : 1)
+  const on = status && status.connected
+  $('#memberBreed').value = String(self ? (on ? status.character.breedId : '') : m.breed)
+  $('#memberSex').value = (self ? on && status.character.sex : m.sex) ? '1' : '0'
+  $('#memberBreed').disabled = $('#memberSex').disabled = self && (!on || status.inFight)
+  $('#memberBreed').title = $('#memberSex').title = self && on && status.inFight ? 'Termine d\'abord le combat en cours.' : ''
   $('#caracRows').innerHTML = CARACS.map(([k, n]) => `<tr><td>${n}</td>
     <td><input type="number" min="0" max="5000" data-k="${k}" data-f="base" value="${m.base[k] || 0}" aria-label="${n} : points"></td>
     <td><input type="number" min="0" max="150" data-k="${k}" data-f="scroll" value="${m.scroll[k] || 0}" aria-label="${n} : parchemins"></td>
@@ -593,7 +598,7 @@ $('#importDofusbook').addEventListener('click', () => {
     const notes = [...r.warnings]
     if (who === 'self') {
       const cur = status && status.connected && status.character.breed
-      if (r.breed && cur && breedName(r.breed) !== cur) notes.push(`Stuff prévu pour un ${breedName(r.breed)} : ton personnage reste ${cur}.`)
+      if (r.breed && cur && breedName(r.breed) !== cur) notes.push(`Stuff prévu pour un ${breedName(r.breed)} : ton personnage reste ${cur} (change sa classe avec le menu Classe ci-dessus).`)
     } else if (r.breed && breeds.some(b => b.id === r.breed)) { m.breed = r.breed; m.sex = r.sex }
     const missing = Object.values(m.items).map(gidOf).filter(g => !itemMeta[g])
     if (missing.length) for (const it of await api('items?ids=' + missing.join(','))) itemMeta[it.id] = it
@@ -664,6 +669,25 @@ async function searchItems(q, offset = 0) {
     if (list.length === 40) morePages(ul, () => searchItems(q, offset + 40))
   } catch (e) { toast(e.message, true) }
 }
+// classe et sexe : un allié change tout de suite ; ton personnage change côté serveur, puis le jeu se reconnecte
+// (le client garde la classe reçue à la connexion)
+async function setSelfBreed(breed, sex) {
+  const r = await api('perso', { method: 'POST', body: { breed, sex } })
+  status = r
+  gameFrame.src = '/?labo=1&t=' + Date.now()
+  toast(`Ton personnage est maintenant ${r.character.breed} ${r.character.sex ? '♀' : '♂'}. Le jeu se reconnecte…`)
+}
+async function onBreedChange() {
+  const breed = Number($('#memberBreed').value) || 1, sex = $('#memberSex').value === '1'
+  if (member === 'self') {
+    try { await setSelfBreed(breed, sex) } catch (e) { toast(e.message, true) }
+  } else {
+    const m = memberDef(member); m.breed = breed; m.sex = sex; changed()
+  }
+  renderTeams(); renderMember(); refreshPreview()
+}
+$('#memberBreed').addEventListener('change', onBreedChange)
+$('#memberSex').addEventListener('change', onBreedChange)
 $('#memberLevel').addEventListener('change', () => {
   const m = memberDef(member)
   m.level = Math.max(1, Math.min(200, Number($('#memberLevel').value) || 1))

@@ -180,7 +180,7 @@ async function status() {
   if (!s) return { connected: false }
   const c = s.character
   const breeds = await X.getClass('Breeds')
-  return { connected: true, character: { name: c.name, level: c.level, breed: (breeds[c.breed] || {}).shortNameId || '' },
+  return { connected: true, character: { name: c.name, level: c.level, breed: (breeds[c.breed] || {}).shortNameId || '', breedId: c.breed, sex: !!c.sex },
     inFight: !!s.fight, last: s.labLast || null }
 }
 
@@ -774,6 +774,10 @@ exports.api = async function (method, route, q, body) {
     }
   }
   if (head === 'partage' && method === 'POST') return shareImport(body || {})
+  if (head === 'perso' && method === 'POST') {
+    const err = await X.getGame().labSetBreed(currentSession(), Number(body.breed), !!body.sex)
+    return err ? fail(err, 409) : status()
+  }
   if (head === 'states') return states(method, arg, route.split('/')[2], body)
   if (head === 'launch' && method === 'POST') {
     const err = validate(body)
