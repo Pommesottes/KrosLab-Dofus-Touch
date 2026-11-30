@@ -642,7 +642,8 @@ async function itemLines(gid) {
   }
   // familiers : leurs caractéristiques viennent de la nourriture, absentes des données ; maximum d'après Papycha
   const pet = it && (await petMax())[it.id]
-  if (pet) for (const l of pet) out.push({ key: l.key, value: l.value, min: l.value, max: l.value })
+  // (montiliers : leurs lignes sont déjà dans les données, ne pas les compter deux fois)
+  if (pet) for (const l of pet) if (!out.some(o => o.key === l.key && o.value === l.value)) out.push({ key: l.key, value: l.value, min: l.value, max: l.value })
   return out
 }
 exports.itemLines = itemLines

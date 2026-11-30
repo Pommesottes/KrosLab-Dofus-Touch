@@ -557,6 +557,55 @@ $('#copyGear').addEventListener('click', async () => {
   closeEditor(); changed(); renderSlots(); refreshPreview()
   toast('Stuff copié depuis ' + $('#copyFrom').selectedOptions[0].textContent + '.')
 })
+// ---- import d'un stuff DofusBook (niveau, caractéristiques, parchemins, objets et forgemagie). Le site refuse les requêtes du
+// serveur : on ouvre l'adresse de ses données dans le navigateur et on colle la page ici.
+const dbId = t => (/dofusbook\.net\/.*?(\d{4,})/.exec(t) || /^\s*(\d{4,})\s*$/.exec(t) || [])[1]
+const dbData = id => `https://touch.dofusbook.net/api/stuffs/touch/public/${id}`
+$('#importDofusbook').addEventListener('click', () => {
+  const who = member
+  const ui = openModal('Importer un stuff DofusBook', {
+    foot: `<button class="ghost cancel">Annuler</button><button class="ok">Importer</button>` })
+  ui.body.innerHTML = `<ol class="db-steps">
+      <li><label class="field"><span>Lien du stuff sur touch.dofusbook.net</span>
+        <input class="link" type="text" placeholder="https://touch.dofusbook.net/fr/equipement/3468137-…" autocomplete="off"></label>
+        <a class="data" target="_blank" rel="noopener" hidden>Ouvrir les données du stuff ↗</a></li>
+      <li>Dans l'onglet qui s'ouvre : <kbd>Ctrl</kbd>+<kbd>A</kbd> puis <kbd>Ctrl</kbd>+<kbd>C</kbd> (DofusBook refuse que le labo les lise lui-même).</li>
+      <li><label class="field"><span>Colle ici</span><textarea class="json" rows="5" placeholder='{"source":"database","stuff":{…'></textarea></label></li>
+    </ol>
+    <p class="note">Remplace le niveau, les caractéristiques, les parchemins et tout l'équipement de ce membre. La forgemagie est ajoutée aux jets max des objets.</p>
+    <ul class="problems db-warn" hidden></ul>`
+  const q = k => ui.body.querySelector(k), link = q('.link'), data = q('.data'), json = q('.json')
+  const sync = () => {
+    const id = dbId(link.value)
+    data.hidden = !id
+    if (id) data.href = dbData(id)
+    if (/^\s*\{/.test(link.value)) { json.value = link.value; link.value = '' }
+  }
+  link.addEventListener('input', sync)
+  setTimeout(() => link.focus(), 0)
+  ui.foot.querySelector('.cancel').addEventListener('click', () => closeModal())
+  ui.foot.querySelector('.ok').addEventListener('click', async () => {
+    if (!json.value.trim()) { toast(dbId(link.value) ? 'Ouvre les données du stuff, copie toute la page et colle-la dans le cadre.' : 'Colle le lien du stuff, puis ses données.', true); return }
+    let r
+    try { r = await api('dofusbook', { method: 'POST', body: { json: json.value } }) } catch (err) { toast(err.message, true); return }
+    const m = memberDef(who)
+    m.level = r.level; m.base = r.base; m.scroll = r.scroll; m.items = r.items
+    const notes = [...r.warnings]
+    if (who === 'self') {
+      const cur = status && status.connected && status.character.breed
+      if (r.breed && cur && breedName(r.breed) !== cur) notes.push(`Stuff prévu pour un ${breedName(r.breed)} : ton personnage reste ${cur}.`)
+    } else if (r.breed && breeds.some(b => b.id === r.breed)) { m.breed = r.breed; m.sex = r.sex }
+    const missing = Object.values(m.items).map(gidOf).filter(g => !itemMeta[g])
+    if (missing.length) for (const it of await api('items?ids=' + missing.join(','))) itemMeta[it.id] = it
+    closeEditor(); changed(); renderTeams(); renderMember(); refreshPreview()
+    const n = Object.keys(m.items).length
+    if (notes.length) {
+      const w = q('.db-warn'); w.hidden = false
+      w.innerHTML = `<li><strong>« ${esc(r.name)} » importé (${n} objets), à vérifier :</strong></li>` + notes.map(t => `<li>${esc(t)}</li>`).join('')
+      ui.foot.innerHTML = '<button class="ok">Fermer</button>'; ui.foot.querySelector('.ok').addEventListener('click', () => closeModal())
+    } else { closeModal(); toast(`« ${r.name} » importé : niveau ${r.level}, ${n} objets.`) }
+  })
+})
 let slotProblems = {}
 function renderSlots() {
   const m = memberDef(member)

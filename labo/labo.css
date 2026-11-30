@@ -412,3 +412,13 @@ button { cursor: pointer; }
 .asc-floors { max-height: 58vh; }
 .pick-grid.arenas { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
 .pick.arena canvas { width: 100%; height: auto; border-radius: 4px; background: var(--page); }
+
+/* ---- import DofusBook */
+#importDofusbook { margin: 6px 0 4px; }
+.db-steps { margin: 0 0 10px; padding-left: 20px; display: flex; flex-direction: column; gap: 10px; }
+.db-steps .field { display: flex; flex-direction: column; gap: 4px; }
+.db-steps input, .db-steps textarea { width: 100%; background: var(--page); border: 1px solid var(--line); border-radius: var(--radius); padding: 7px 9px; color: var(--text); font: inherit; }
+.db-steps textarea { font-family: ui-monospace, monospace; font-size: 12px; resize: vertical; }
+.db-steps .data { display: inline-block; margin-top: 6px; color: var(--accent); }
+.db-steps kbd { font-size: 12px; border: 1px solid var(--line); border-radius: 3px; padding: 0 4px; }
+.db-warn { margin-top: 8px; }

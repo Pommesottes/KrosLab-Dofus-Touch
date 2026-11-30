@@ -300,6 +300,64 @@ async function itemDetail(gid) {
     weapon: dmg ? { ap: it.apCost, minRange: it.minRange, range: it.range, crit: it.criticalHitProbability, critBonus: it.criticalHitBonus } : null }
 }
 
+// ------------------------------------------------------------------ import DofusBook
+// Stuff de touch.dofusbook.net : le JSON de leur API (/api/stuffs/touch/public/<id>), copié depuis le navigateur (le site refuse
+// les requêtes du serveur). Objets par identifiant officiel (= gid de Touch), forgemagie ajoutée aux jets max de l'objet,
+// caractéristiques de base et parchemins. Un bouclier prend directement les valeurs de DofusBook (ses bonus de niveau).
+const DB_SLOTS = { am: 0, ar: 1, a1: 2, ce: 3, a2: 4, bo: 5, ch: 6, ca: 7, fa: 8, d1: 9, d2: 10, d3: 11, d4: 12, d5: 13, d6: 14, br: 15 }
+const DB_STATS = { vi: 'vitality', sa: 'wisdom', fo: 'strength', in: 'intelligence', ch: 'chance', ag: 'agility', pa: 'actionPoints',
+  pm: 'movementPoints', po: 'range', ic: 'summonableCreaturesBoost', ii: 'initiative', pp: 'prospecting', cc: 'criticalHit',
+  dmg: 'allDamagesBonus', pu: 'damagesBonusPercent', so: 'healBonus', ta: 'tackleBlock', fu: 'tackleEvade', rpa: 'PAAttack', rpm: 'PMAttack',
+  epa: 'dodgePALostProbability', epm: 'dodgePMLostProbability', dc: 'criticalDamageBonus', rc: 'criticalDamageReduction',
+  dp: 'pushDamageBonus', rp: 'pushDamageReduction', pi: 'trapBonus', pip: 'trapBonusPercent', rv: 'reflect',
+  dnf: 'neutralDamageBonus', dtf: 'earthDamageBonus', dff: 'fireDamageBonus', def: 'waterDamageBonus', daf: 'airDamageBonus',
+  rnp: 'neutralElementResistPercent', rtp: 'earthElementResistPercent', rfp: 'fireElementResistPercent', rep: 'waterElementResistPercent', rap: 'airElementResistPercent',
+  rn: 'neutralElementReduction', rt: 'earthElementReduction', rf: 'fireElementReduction', re: 'waterElementReduction', ra: 'airElementReduction' }
+const DB_CARACS = { vi: 'vitality', sa: 'wisdom', fo: 'strength', in: 'intelligence', ch: 'chance', ag: 'agility' }
+async function dofusbook(body) {
+  let d = body.json
+  if (typeof d === 'string') { try { d = JSON.parse(d) } catch { return fail('Ce texte n\'est pas le JSON de DofusBook : ouvre le lien des données, copie toute la page (Ctrl+A, Ctrl+C) et colle-la ici.') } }
+  const st = d && d.stuff
+  if (!st || !st.stuffItem) return fail('Pas de stuff dans ce texte : il faut le JSON de l\'API DofusBook (lien « données du stuff »).')
+  const items = await X.getClass('Items'), g = X.getGame(), warn = []
+  const byId = new Map((d.items || []).map(i => [i.id, i]))
+  const out = { name: st.name || '', level: Math.max(1, Math.min(200, Number(st.character_level) || 200)), sex: !!st.character_gender,
+    breed: (st.allowed_classes || [])[0] || Number(String(st.avatar || '').slice(0, -2)) || null, base: {}, scroll: {}, items: {} }
+  const car = st.stuffCarac || d.stuffStats || {}
+  for (const [c, k] of Object.entries(DB_CARACS)) {
+    if (car['base_' + c]) out.base[k] = Math.max(0, Math.min(5000, Number(car['base_' + c]) || 0))
+    if (car['scroll_' + c]) out.scroll[k] = Math.max(0, Math.min(150, Number(car['scroll_' + c]) || 0))
+  }
+  const fmAll = st.stuffFmItem || d.fmItems || {}
+  for (const [slot, dbId] of Object.entries(st.stuffItem)) {
+    if (!dbId) continue
+    const src = byId.get(dbId), gid = src && src.official, pos = DB_SLOTS[slot]
+    const label = (src && src.name) || 'objet ' + dbId
+    if (pos == null) { warn.push(`${label} : emplacement « ${slot} » inconnu du labo, ignoré.`); continue }
+    if (!gid || !items[gid]) { warn.push(`${label} : absent des données de Touch, ignoré.`); continue }
+    const fm = fmAll[slot] || {}
+    const add = []
+    for (const [c, v] of Object.entries(fm)) {
+      const k = DB_STATS[c], n = Math.round(Number(v) || 0)
+      if (!n) continue
+      if (!k) { warn.push(`${label} : caractéristique « ${c} » (${n}) sans équivalent dans le labo, ignorée.`); continue }
+      add.push({ k, v: n })
+    }
+    if (!add.length) { out.items[pos] = gid; continue }
+    // jets max de l'objet + forgemagie ; bouclier : les valeurs de DofusBook remplacent ses bonus de niveau
+    const fx = pos === 15 ? [] : (await g.itemLines(gid)).map(l => ({ k: l.key, v: l.value }))
+    for (const a of add) { const l = fx.find(x => x.k === a.k); if (l) l.v += a.v; else fx.push({ ...a }) }
+    const it = { gid, fx }
+    const dmg = await g.weaponLines(gid)
+    if (dmg) it.dmg = dmg.map(x => ({ ...x }))
+    out.items[pos] = it
+  }
+  const wfm = (st.stuffFm || {}).weapon || d.fmWeapon
+  if (wfm) warn.push('Forgemagie élémentaire de l\'arme non reprise : à refaire dans l\'éditeur de l\'arme (dégâts).')
+  out.warnings = warn
+  return out
+}
+
 // points de caractéristiques dépensés selon les paliers de la classe
 function pointsCost(breed, k, value) {
   const field = { vitality: 'statsPointsForVitality', wisdom: 'statsPointsForWisdom', strength: 'statsPointsForStrength',
@@ -659,6 +717,7 @@ exports.api = async function (method, route, q, body) {
   if (head === 'slots') return SLOTS.map(({ pos, key, name }) => ({ pos, key, name }))
   if (head === 'items') return searchItems(q.q, q.pos, q.ids, q.offset)
   if (head === 'item') return itemDetail(Number(arg))
+  if (head === 'dofusbook' && method === 'POST') return dofusbook(body || {})
   if (head === 'statkeys') return Object.entries(STAT_NAMES).map(([k, name]) => ({ k, name }))
   if (head === 'preview' && method === 'POST') return preview(body)
   if (head === 'scenarios') {
