@@ -248,6 +248,9 @@ const SLOTS = [
   { pos: 30, key: 'legendary', name: 'Arme légendaire', st: [23] },
   // emblèmes de maîtrise (sur-type 51) : deux emplacements dédiés (31, 32), propres au labo comme l'arme légendaire
   { pos: 31, key: 'emblem', name: 'Emblème 1', st: [51] }, { pos: 32, key: 'emblem', name: 'Emblème 2', st: [51] },
+  // apparats (sur-types 26, 27, 24) : seulement l'apparence, à la place de la coiffe, de la cape ou du bouclier ; aucune caractéristique
+  { pos: 33, key: 'apparat', name: 'Apparat coiffe', st: [26] }, { pos: 34, key: 'apparat', name: 'Apparat cape', st: [27] },
+  { pos: 35, key: 'apparat', name: 'Apparat bouclier', st: [24] },
 ]
 const NO_TOOLS = new Set([8, 20, 21, 99]) // pelle, outil, pioche, filet : pas des armes de combat
 const STAT_NAMES = { vitality: 'Vitalité', wisdom: 'Sagesse', strength: 'Force', intelligence: 'Intelligence', chance: 'Chance', agility: 'Agilité',

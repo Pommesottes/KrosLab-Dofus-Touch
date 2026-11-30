@@ -730,11 +730,17 @@ function itemSkins() {
 async function labLook(base, entries) {
   const [items, types] = await Promise.all([exports.getClass('Items'), exports.getClass('ItemTypes')])
   const look = JSON.parse(JSON.stringify(base)), skins = itemSkins()
+  // un apparat (chapeau 26, cape 27, bouclier 24) remplace l'apparence de l'objet de la même catégorie
+  const APPARAT = { 26: 10, 27: 11, 24: 7 }, worn = {}
   for (const x of entries || []) {
     const it = items[x.gid], t = it && types[it.typeId]
     const skin = Number(skins[x.gid]) || (it && it.appearanceId) || 0
-    if (it && t && [7, 10, 11].includes(t.superTypeId) && skin > 0) look.skins.push(skin)
+    if (!t || skin <= 0) continue
+    const cat = APPARAT[t.superTypeId] || t.superTypeId
+    if (![7, 10, 11].includes(cat)) continue
+    if (APPARAT[t.superTypeId] || !worn[cat]) worn[cat] = skin
   }
+  for (const cat of [10, 11, 7]) if (worn[cat]) look.skins.push(worn[cat])
   return look
 }
 
@@ -762,7 +768,7 @@ async function labEquipBonus(entries) {
   for (const x of entries) {
     const gid = typeof x === 'object' ? x.gid : x
     const it = items[gid]
-    if (!it) continue
+    if (!it || x.pos >= 33) continue // apparats : aucune caractéristique
     if (x.fx) for (const l of x.fx) { if (l && l.k && l.v) out.push({ key: l.k, value: Number(l.v) }) }
     else for (const l of await itemLines(gid)) out.push({ key: l.key, value: l.value })
     if (setOf(it)) count[setOf(it)] = (count[setOf(it)] || 0) + 1
@@ -809,15 +815,19 @@ function critCheck(expr, ctx) {
   const ok = !expr || expr === 'null' ? true : evalExpr(String(expr))
   return { ok, why: fails.join(', ') }
 }
+// sur-types acceptés par emplacement (comme SLOTS de labo.js) : un import ou un fichier partagé ne peut pas mettre un objet ailleurs
+const SLOT_ST = { 0: [1], 1: [2], 2: [3], 3: [4], 4: [3], 5: [5], 6: [10], 7: [11], 8: [12], 9: [13], 10: [13], 11: [13], 12: [13], 13: [13], 14: [13],
+  15: [7], 30: [23], 31: [51], 32: [51], 33: [26], 34: [27], 35: [24] }
 async function labValidate(c, entries) {
   const items = await exports.getClass('Items'), types = await exports.getClass('ItemTypes')
   let keep = (entries || []).filter(x => items[x.gid])
   const problems = []
   const drop = (x, why) => { problems.push({ pos: x.pos, gid: x.gid, name: items[x.gid].nameId, why }); keep = keep.filter(y => y !== x) }
-  // niveau et doublons
+  // niveau, emplacement et doublons
   const seen = new Set()
   for (const x of [...keep].sort((a, b) => a.pos - b.pos)) {
-    const it = items[x.gid]
+    const it = items[x.gid], st = (types[it.typeId] || {}).superTypeId
+    if (SLOT_ST[x.pos] && !SLOT_ST[x.pos].includes(st)) { drop(x, "pas à sa place (mauvais type d'objet pour cet emplacement)"); continue }
     if (it.level > c.level) { drop(x, `niveau ${it.level} requis`); continue }
     const ring = x.pos === 2 || x.pos === 4, dofus = (x.pos >= 9 && x.pos <= 14) || x.pos === 31 || x.pos === 32 // Dofus, trophées, emblèmes : uniques
     if ((ring && setOf(it)) || dofus) {
@@ -852,7 +862,7 @@ async function labSpellMods(entries) {
   const take = e => { if (e && (SPELL_MOD[e.effectId] || e.effectId === 2822) && e.diceNum) out.push({ e: e.effectId, spell: e.diceNum, value: e.value || 0, grade: e.diceSide || 1 }) }
   for (const x of entries || []) {
     const it = items[x.gid]
-    if (!it) continue
+    if (!it || x.pos >= 33) continue
     for (const e of it.possibleEffects || []) take(e)
     if (setOf(it)) count[setOf(it)] = (count[setOf(it)] || 0) + 1
   }

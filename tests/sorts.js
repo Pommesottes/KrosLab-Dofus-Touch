@@ -280,5 +280,20 @@ const t = (name, ok) => { console.log(ok ? 'OK ' : 'ÉCHEC', name); if (!ok) pro
     t('aura : un allié qui entre la reçoit', aura(a) === 1)
   }
 
+  // ---- effets ajoutés le 30 novembre 2026 (batterie des sorts de classe)
+  { const { f, r, e } = scene(); e.turnStartCell = at(5, 0)
+    cast(f, r, e, fx(1099, 0, { triggers: 'TE', duration: 1, targetMask: 'A' }))
+    const b = e.buffs.find(b => b.kind === 'trigger'); t('Rembobinage : déclencheur TE posé', !!b)
+    fight._fireTriggers(f, e, /^TE$/); t('Rembobinage : retour à la case de début de tour', e.cell === at(5, 0)) }
+  { const { f, r, e } = scene()
+    cast(f, r, e, fx(2814, 10, { duration: 1, targetMask: 'A' }))
+    t('Contrat : −10 % résistance aux sorts', e.carac.spellResist === -10) }
+  { const { f, r, e } = scene(); f._lastHit = 200
+    cast(f, r, r, fx(2851, 50, { duration: 1, targetMask: 'C' }))
+    t('2851 : bouclier = 50 % des derniers dégâts', r.buffs.some(b => b.kind === 'stat' && b.delta === 100)) }
+  { const { f, r, e } = scene()
+    cast(f, r, r, fx(1171, 15, { duration: 1, targetMask: 'C' }))
+    t('1171 : +15 % dommages finaux', r.carac.finalMalus === -15) }
+
   process.exit(process.exitCode || 0)
 })().catch(e => { console.error(e); process.exit(1) })

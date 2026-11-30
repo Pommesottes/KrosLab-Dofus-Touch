@@ -670,7 +670,7 @@ function computeDamage(caster, target, e, crit) {
   if (e._combo) v = Math.floor(v * (100 + e._combo) / 100) // mur de bombes : combo de sa chaîne de bombes
   const melee = G.dist(caster.cell, target.cell) <= 1
   const pct = (melee ? caster.carac.meleePct || 0 : caster.carac.rangePct || 0) + (e._center !== undefined ? caster.carac.weaponPct || 0 : 0)
-    - (melee ? target.carac.meleeResist || 0 : target.carac.rangeResist || 0) - (caster.carac.finalMalus || 0)
+    - (melee ? target.carac.meleeResist || 0 : target.carac.rangeResist || 0) - (caster.carac.finalMalus || 0) - (e._center === undefined ? target.carac.spellResist || 0 : 0)
   if (pct) v = Math.floor(v * Math.max(0, 100 + pct) / 100)
   v = Math.floor(v * (100 - Math.min(100, target.res[el])) / 100) - (target.fixedRes[el] || 0)
   if (crit) v -= (target.carac && target.carac.critResist) || 0 // résistance critique : retirée des coups critiques
@@ -1092,7 +1092,7 @@ function pushTarget(fight, source, target, cells, towardSource, o = {}) {
 const spellName = id => (DATA && DATA.spells[id] && DATA.spells[id].nameId) || 'sort'
 const PUSH_EFFECTS = new Set([5, 6, 1021, 1022, 1103])
 // effets qui s'appliquent tout de suite même si les données leur donnent une durée
-const DIRECT_EFFECTS = new Set([...PUSH_EFFECTS, 4, 8, 78, 120, 141, 406, 1009, 1094, 1123, 1125, 1200, 2027, 2909, 2911, 2913, 2915, 1190])
+const DIRECT_EFFECTS = new Set([...PUSH_EFFECTS, 4, 8, 78, 120, 141, 406, 1009, 1094, 1123, 1125, 1200, 2027, 2909, 2911, 2913, 2915, 1190, 1099, 1100, 84])
 // pur affichage ou sans effet
 // 2945, 2947 : sans description, inactifs dans Effects ; leur valeur est un identifiant de texte (Ataraxie, Fanfaronnade…)
 const COSMETIC_EFFECTS = new Set([149, 335, 666, 2905, 2945, 2947])
@@ -1365,7 +1365,7 @@ async function castSpell(fight, caster, spellId, cell) {
     const uids = effectUids(level.id, crit && effects === level.criticalEffect)
     fight._tp = new Set() // téléportés pendant ce lancer (masque T)
     // masque T : cibles calculées au moment de l'effet, après les téléportations des effets précédents
-    const pre = effects.map(e => maskHas(e, 'T') ? null : targetsFor(fight, caster, zoneCells(fight, caster, cell, e.rawZone), e.targetMask))
+    const pre = effects.map(e => maskHas(e, 'U') || maskHas(e, 'T') ? null : targetsFor(fight, caster, zoneCells(fight, caster, cell, e.rawZone), e.targetMask))
     const skip = randomSkip(effects)
     effects.forEach((e, i) => skip.has(i) || applyEffect(fight, caster, cell, { ...e, _uid: uids[i], _grade: grade, ...(pre[i] ? { _targets: pre[i] } : {}) }, crit, spellId))
     if (crit) fireTriggers(fight, caster, { kind: 'crit' })
@@ -1899,6 +1899,11 @@ async function monsterTurn(fight, f) {
   }
   const late = all.filter(sp => sp.lvl.effects.some(e => e.effectId === 1097))
   let spells = all.filter(sp => !late.includes(sp)), lastPhase = false
+  // PA gardés pour l'illusion de fin de tour (Multicomte) : sinon les attaques les prennent tous et elle ne part jamais
+  // (sauf si un état l'interdit : Multicomte n'est lançable que lorsque le Comte n'est plus invulnérable)
+  const ready = late.filter(sp => !(f.cd && f.cd[sp.id] > fight.round) && !cooldownLeft(fight, f, sp.id, sp.lvl) &&
+    (sp.lvl.statesRequired || []).every(st => hasState(f, st)) && !(sp.lvl.statesForbidden || []).some(st => hasState(f, st)))
+  const reserve = ready.length ? Math.min(...ready.map(sp => effLevel(f, sp.lvl, sp.id).apCost || 0)) : 0
   for (let step = 0; step < 15 && alive(); step++) {
     const enemies = fight.fighters.filter(x => x.alive && x.team !== f.team && !(x.buffs || []).some(b => b.kind === 'invisible'))
     if (!enemies.length) break
@@ -1908,13 +1913,17 @@ async function monsterTurn(fight, f) {
     const healer = x => x.isPlayer && Object.keys(x.spells || {}).some(id => DATA.spells[id] && (DATA.levels[DATA.spells[id].spellLevels[0]] || { effects: [] }).effects.some(e => e.effectId === 108))
     const weight = x => G.dist(x.cell, f.cell) * 10 + 60 * (x.life + (x.shield || 0)) / Math.max(1, x.maxLife) - (healer(x) ? 25 : 0)
     ctx.main = enemies.slice().sort((a, b) => weight(a) - weight(b))[0]
-    const g = aiGenerators(fight, f, spells, ctx)
+    const held = !lastPhase && f.ap >= reserve ? reserve : 0
+    f.ap -= held
     let action = null
-    for (const name of lastPhase ? ['attack', 'boostSelf'] : aiPlan(profile, g)) {
-      if (!name || !g[name]) continue
-      action = g[name]()
-      if (action) break
-    }
+    try {
+      const g = aiGenerators(fight, f, spells, ctx)
+      for (const name of lastPhase ? ['attack', 'boostSelf'] : aiPlan(profile, g)) {
+        if (!name || !g[name]) continue
+        action = g[name]()
+        if (action) break
+      }
+    } finally { f.ap += held }
     if (!action && !lastPhase && late.length) { lastPhase = true; spells = late; step--; continue }
     if (!action) break
     if (action.type === 'cast') {
@@ -1998,7 +2007,7 @@ function applyStat(f, stat, delta, sign) {
   else if (stat === 'dodgePALostProbability') f.dodgeAp = (f.dodgeAp || 0) + d
   else if (stat === 'dodgePMLostProbability') f.dodgeMp = (f.dodgeMp || 0) + d
   else if (['rangeResist', 'critDamage', 'tackleBlock', 'tackleEvade', 'spellPct', 'erosion', 'pushResist', 'pushDamage', 'meleePct', 'rangePct', 'weaponPct', 'meleeResist',
-    'finalMalus', 'apAttack', 'mpAttack'].includes(stat)) f.carac[stat] = (f.carac[stat] || 0) + d
+    'finalMalus', 'spellResist', 'apAttack', 'mpAttack'].includes(stat)) f.carac[stat] = (f.carac[stat] || 0) + d
   // autres stats (initiative…) : affichées par le client, sans effet côté serveur pour l'instant
 }
 
@@ -2043,8 +2052,8 @@ function addBuff(fight, caster, target, e, spellId) {
   if (id === 1061) { base.kind = 'share'; base.group = `${spellId}:${caster.id}`; target.buffs.push(base); journal(fight, `  ${nameOf(target)} : dommages partagés`); return triggered(0, 0, 0) }
   if (id === 781) { base.kind = 'minimize'; target.buffs.push(base); journal(fight, `  ${nameOf(target)} : effets minimisés`); return triggered(0, 0, 0) }
   if (id === 140) { base.kind = 'skipTurn'; target.buffs.push(base); journal(fight, `  ${nameOf(target)} passera son prochain tour`); return triggered(0, 0, 0) }
-  if (id === 1134 || id === 1136) { // chaque x PA / PM utilisés font perdre y PV
-    base.kind = 'pain'; base.on = id === 1134 ? 'ap' : 'mp'; base.per = e.diceNum || 1; base.dmg = e.diceSide || 0; base.el = id === 1134 ? 100 : 98
+  if (id === 1134 || id === 1136 || id === 1140) { // chaque x PA / PM utilisés font perdre y PV
+    base.kind = 'pain'; base.on = id === 1134 ? 'ap' : 'mp'; base.per = e.diceNum || 1; base.dmg = e.diceSide || 0; base.el = id === 1134 ? 100 : id === 1140 ? 97 : 98
     target.buffs.push(base); journal(fight, `  ${nameOf(target)} : ${base.per} ${base.on === 'ap' ? 'PA' : 'PM'} utilisés font perdre ${base.dmg} PV`)
     return triggered(base.per, base.dmg, 0)
   }
@@ -2064,6 +2073,7 @@ function addBuff(fight, caster, target, e, spellId) {
     }
     // bouclier en % du niveau du lanceur -> bouclier classique (1040)
     if (id === 2849) { id = 1040; base.effectId = 1040; base.value = Math.floor(levelOf(caster) * roll(e) / 100) }
+    if (id === 2851) { id = 1040; base.effectId = 1040; base.value = Math.floor((fight._lastHit || 0) * roll(e) / 100) } // bouclier : x % des derniers dégâts infligés (Picada, Coagulation)
     if (id === 1039) { id = 1040; base.effectId = 1040; base.value = Math.floor(target.maxLife * roll(e) / 100) } // bouclier en % des PV
     if (id === 1078 || id === 1033) { base.value = Math.floor(target.maxLife * roll(e) / 100); id = id === 1078 ? 125 : 153; base.effectId = id } // % vitalité
     if (id === 2812) { // % dommages aux sorts
@@ -2141,7 +2151,8 @@ function addBuff(fight, caster, target, e, spellId) {
 const EXTRA_STAT = { 2802: ['meleeResist', -1, '% dommages de mêlée subis'], 2807: ['rangeResist', 1, '% résistance à distance'],
   418: ['critDamage', 1, 'dommages critiques'], 1027: ['spellPct', 1, '% dommages combo'], 776: ['erosion', 1, '% érosion'], 417: ['pushResist', -1, 'résistance aux poussées'], 414: ['pushDamage', 1, 'dommages de poussée'],
   2800: ['meleePct', 1, '% dommages en mêlée'], 2804: ['rangePct', 1, '% dommages à distance'], 2808: ['weaponPct', 1, '% dommages d\'armes'],
-  2803: ['meleeResist', 1, '% résistance mêlée'], 1172: ['finalMalus', 1, '% dommages finaux réduits'],
+  2803: ['meleeResist', 1, '% résistance mêlée'], 1172: ['finalMalus', 1, '% dommages finaux réduits'], 1171: ['finalMalus', -1, '% dommages finaux'],
+  2813: ['spellPct', -1, '% dommages aux sorts'], 2814: ['spellResist', -1, '% résistance aux sorts'], 2815: ['spellResist', 1, '% résistance aux sorts'],
   410: ['apAttack', 1, 'retrait PA'], 411: ['apAttack', -1, 'retrait PA'], 412: ['mpAttack', 1, 'retrait PM'] }
 
 // ------------------------------------------------------------------ états

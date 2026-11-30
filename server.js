@@ -40,7 +40,7 @@ fs.writeFileSync(LOG, '')
 function log(...a) {
   const line = `[${new Date().toISOString().slice(11, 19)}] ` + a.map(x => typeof x === 'string' ? x : JSON.stringify(x)).join(' ')
   console.log(line)
-  fs.appendFileSync(LOG, line + '\n')
+  try { fs.appendFileSync(LOG, line + '\n') } catch {} // fichier verrouillé un instant (lecture, antivirus) : ne pas faire échouer le traitement
 }
 game.setLogger(log)
 
