@@ -564,7 +564,7 @@ const dbData = id => `https://touch.dofusbook.net/api/stuffs/touch/public/${id}`
 $('#importDofusbook').addEventListener('click', () => {
   const who = member
   const ui = openModal('Importer un stuff DofusBook', {
-    foot: `<button class="ghost cancel">Annuler</button><button class="ok">Importer</button>` })
+    foot: `<button class="ghost cancel">Annuler</button><button class="launch ok">Importer</button>` })
   ui.body.innerHTML = `<ol class="db-steps">
       <li><label class="field"><span>Lien du stuff sur touch.dofusbook.net</span>
         <input class="link" type="text" placeholder="https://touch.dofusbook.net/fr/equipement/3468137-…" autocomplete="off"></label>
@@ -1313,9 +1313,16 @@ $('#openBtn').addEventListener('click', async e => {
       row.style.display = 'flex'
       const del = document.createElement('button'); del.className = 'del'; del.textContent = '×'; del.setAttribute('aria-label', `Supprimer ${s.name}`)
       del.addEventListener('click', async ev => { ev.stopPropagation(); await api('scenarios/' + s.id, { method: 'DELETE' }); row.remove(); toast(`Scénario « ${s.name} » supprimé.`) })
+      const exp = document.createElement('button'); exp.className = 'del'; exp.textContent = '⤓'; exp.title = `Exporter « ${s.name} » dans un fichier`; exp.setAttribute('aria-label', exp.title)
+      exp.addEventListener('click', async ev => { ev.stopPropagation(); try { downloadScenario(await api('scenarios/' + s.id)) } catch (err) { toast(err.message, true) } })
       row.querySelector('.item').addEventListener('click', () => { openMenu.hidden = true; loadScenario(s.id) })
-      row.append(del); openMenu.append(row)
+      row.append(exp, del); openMenu.append(row)
     }
+    const share = document.createElement('div'); share.className = 'pop-actions'
+    share.innerHTML = `<button class="ghost" data-act="export">⤓ Exporter ce scénario</button><button class="ghost" data-act="import">⤒ Importer un fichier…</button>`
+    share.querySelector('[data-act=export]').addEventListener('click', () => { openMenu.hidden = true; exportScenario() })
+    share.querySelector('[data-act=import]').addEventListener('click', () => { openMenu.hidden = true; $('#importFile').click() })
+    openMenu.append(share)
     openMenu.hidden = false
   } catch (err) { toast(err.message, true) }
 })
@@ -1351,6 +1358,65 @@ async function loadScenario(id) {
     toast(`Scénario « ${raw.name} » chargé.`)
   } catch (e) { toast(e.message, true) }
 }
+// ---- partage d'un scénario : un fichier .labo.json à envoyer, importé par le bouton Ouvrir ou en glissant le fichier sur la page
+const SHARE_FORMAT = 'labo-dt-scenario'
+function downloadScenario(s) {
+  const { draft, savedAt, ...scenario } = s
+  const file = { format: SHARE_FORMAT, version: 1, exportedAt: new Date().toISOString(), scenario }
+  const name = (scenario.name || 'scenario').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^\w-]+/g, '-').replace(/^-+|-+$/g, '').toLowerCase() || 'scenario'
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(file, null, 1)], { type: 'application/json' }))
+  a.download = `${name}.labo.json`
+  document.body.append(a); a.click(); a.remove()
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000)
+  toast(`Scénario « ${scenario.name} » exporté dans ${a.download}. Envoie ce fichier : il s'importe par Ouvrir → Importer un fichier.`)
+}
+function exportScenario() {
+  if (!sc.mapId) { toast('Choisis d\'abord une carte : il n\'y a rien à exporter.', true); return }
+  downloadScenario(payload())
+}
+async function importScenario(file) {
+  if (!file) return
+  if (file.size > 2e6) { toast('Ce fichier est trop gros pour être un scénario du labo.', true); return }
+  try {
+    const r = await api('partage', { method: 'POST', body: { text: await file.text() } })
+    const meta = []
+    for (const m of r.scenario.monsters) meta.push(await monsterById(m.id))
+    await hydrate(r.scenario, meta)
+    changed()
+    toast(`Scénario « ${r.scenario.name} » importé. Clique sur Enregistrer pour le garder.${r.warnings.length ? ' ' + r.warnings.join(' ') : ''}`, r.warnings.length > 0)
+  } catch (e) { toast(e.message, true) }
+}
+$('#importFile').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; importScenario(f) })
+// glisser un fichier .json sur la page (mode Préparer)
+document.addEventListener('dragover', e => { if ([...(e.dataTransfer && e.dataTransfer.types || [])].includes('Files')) { e.preventDefault(); document.body.classList.add('dropping') } })
+document.addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('dropping') })
+document.addEventListener('drop', e => {
+  const f = e.dataTransfer && e.dataTransfer.files[0]
+  document.body.classList.remove('dropping')
+  if (!f) return
+  e.preventDefault()
+  if (!/\.json$/i.test(f.name)) { toast('Glisse un fichier de scénario (.labo.json).', true); return }
+  importScenario(f)
+})
+
+// ---- aide : mode d'emploi en fenêtre, ouverte toute seule au premier passage
+function openHelp(section) {
+  const chips = [['aide-debut', 'Débuter'], ['aide-installer', 'Installer'], ['aide-preparer', 'Préparer'], ['aide-combat', 'Combattre'],
+    ['aide-partager', 'Partager'], ['aide-limites', 'À savoir'], ['aide-souci', 'Souci ?']]
+  const ui = openModal('Aide du labo', { tools: chips.map(([id, t]) => `<button class="ghost chip-link" data-go="${id}">${t}</button>`).join(''),
+    foot: `<button class="launch ok">Compris</button>` })
+  ui.body.innerHTML = ''
+  ui.body.append($('#helpTpl').content.cloneNode(true))
+  ui.body.scrollTop = 0
+  const go = id => { const el = ui.body.querySelector('#' + id); if (el) ui.body.scrollTo({ top: el.getBoundingClientRect().top - ui.body.getBoundingClientRect().top + ui.body.scrollTop - 8, behavior: 'smooth' }) }
+  ui.tools.querySelectorAll('[data-go]').forEach(b => b.addEventListener('click', () => go(b.dataset.go)))
+  ui.foot.querySelector('.ok').addEventListener('click', () => closeModal())
+  if (section) setTimeout(() => go(section), 0)
+}
+$('#helpBtn').addEventListener('click', () => openHelp())
+try { if (!localStorage.getItem('labo:aideVue')) { localStorage.setItem('labo:aideVue', '1'); setTimeout(() => openHelp(), 800) } } catch {}
+
 async function monsterById(id) {
   const r = await fetch('/data/map?lang=fr', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ class: 'Monsters', ids: [id] }) })
   const m = (await r.json())[id]

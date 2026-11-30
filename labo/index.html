@@ -21,6 +21,7 @@
     <input id="scenarioName" class="name" value="Nouveau scénario" aria-label="Nom du scénario" spellcheck="false">
     <div id="status" class="status" role="status"></div>
     <div class="actions">
+      <button id="helpBtn" class="ghost" title="Mode d'emploi du labo">Aide</button>
       <div class="menu">
         <button id="openBtn" class="ghost" aria-haspopup="true">Ouvrir</button>
         <div id="openMenu" class="popover" hidden></div>
@@ -259,6 +260,95 @@
       <footer class="modal-foot"></footer>
     </div>
   </div>
+  <input id="importFile" type="file" accept=".json,application/json" hidden>
+  <template id="helpTpl">
+    <div class="help">
+      <section id="aide-debut">
+        <h3>Le labo en deux mots</h3>
+        <p>Le labo sert à <strong>préparer un combat de Dofus Touch puis à le rejouer autant de fois que tu veux</strong> : une carte, des monstres, ton personnage et jusqu'à 7 alliés, le stuff de chacun, des défis. Le vrai client du jeu tourne au milieu de la page. Tout se passe sur ton ordinateur : rien n'est envoyé sur les serveurs d'Ankama et ton compte n'est jamais utilisé.</p>
+        <ol class="steps">
+          <li><strong>Préparer</strong> (en haut à gauche) : choisis la carte, l'équipe, les adversaires et les règles.</li>
+          <li><strong>Lancer le combat</strong> (en haut à droite) : la page passe en mode Combat et le jeu s'affiche.</li>
+          <li>Joue. Un état est sauvegardé à chaque action : clique sur un état pour revenir à cet instant et essayer autre chose.</li>
+        </ol>
+      </section>
+
+      <section id="aide-installer">
+        <h3>Installer le labo (pour un ami)</h3>
+        <ol>
+          <li>Installe <strong>Node.js</strong> (version 20 ou plus récente) depuis nodejs.org, avec les options par défaut.</li>
+          <li>Récupère le dossier du labo et place-le où tu veux, par exemple sur le Bureau.</li>
+          <li>Double-clique sur <code>lancer_labo.bat</code>. Une fenêtre noire s'ouvre (le serveur du labo) : <strong>laisse-la ouverte</strong> tant que tu joues. La page du labo s'ouvre toute seule dans ton navigateur.</li>
+          <li>Dans le jeu, au centre de la page : <strong>Jouer → Compte Ankama</strong>, puis <strong>Valider</strong>. C'est un faux compte local, aucun mot de passe n'est demandé. Crée ensuite un personnage (la classe compte, le reste se règle dans le labo).</li>
+        </ol>
+        <p class="note">Windows uniquement. Le labo utilise l'adresse http://localhost:8090 : un autre programme sur le même port l'empêche de démarrer. Fermer la fenêtre noire arrête le labo.</p>
+      </section>
+
+      <section id="aide-preparer">
+        <h3>Préparer un combat</h3>
+        <h4>Onglet Carte</h4>
+        <p><strong>Préconfiguration de donjon</strong> : tape le nom d'un boss ou d'un donjon (Comte Harebourg, Kwakwa…). La salle du boss est chargée avec ses monstres au grade max, puis tout le monde est placé. C'est le moyen le plus rapide de commencer.</p>
+        <p><strong>Trouver une carte</strong> : des coordonnées (<code>5,-18</code>) ou un nom de zone, pour composer un combat de zéro.</p>
+        <h4>Onglet Équipes</h4>
+        <ul>
+          <li><strong>Ton personnage</strong> et les <strong>alliés</strong> (classe, niveau, sexe, 7 au plus). Tu joues chaque allié à son tour, comme en multi-compte.</li>
+          <li>Clique sur un membre pour régler son <strong>niveau, ses caractéristiques, ses parchemins et son équipement</strong> (16 emplacements, objets aux jets max). Clique sur un objet porté pour retoucher ses lignes, ajouter un exo ou changer les dégâts d'une arme. Le résumé montre PV, PA, PM et résistances avant le combat.</li>
+          <li><strong>Importer un stuff DofusBook</strong> : colle le lien du stuff, ouvre ses données, copie toute la page et colle-la. Niveau, caractéristiques, objets et forgemagie sont repris.</li>
+          <li><strong>Adversaires</strong> : cherche un monstre ou parcours le bestiaire par familles. Pour chacun : grade, niveau imposé, comportement (IA). Clique ensuite sur la carte pour le placer, ou utilise « Placer automatiquement ».</li>
+          <li><strong>Règles</strong> : chrono des tours (ou sans chrono), jusqu'à 6 défis, et les succès du donjon quand son boss est présent.</li>
+        </ul>
+        <h4>Onglet Terrain</h4>
+        <p>Peins des murs, des trous ou du sol sur la carte, ou gomme pour revenir à l'origine. En combat, le mode tactique du jeu montre les murs ajoutés.</p>
+        <h4>Onglet Ascension</h4>
+        <p>Renseigne la rotation en cours (famille de chaque palier, défis et monstres des étages), puis clique sur un étage pour le préparer : monstres au niveau de l'étage, défis, arène. Le score de l'étage s'affiche dans le journal en fin de combat.</p>
+        <p class="note"><strong>Enregistrer</strong> garde le scénario sur ton ordinateur ; <strong>Ouvrir</strong> le recharge. Le brouillon en cours est conservé même si tu fermes la page.</p>
+      </section>
+
+      <section id="aide-combat">
+        <h3>Combattre</h3>
+        <ul>
+          <li><strong>Lancer le combat</strong> ouvre la phase de placement : tu peux encore changer de case, puis clique sur Prêt.</li>
+          <li><strong>États</strong> : un état est sauvegardé au début de chaque tour et après chacune de tes actions. Clique sur un état pour reprendre exactement à cet instant (PV, PA/PM, positions, effets). « Sauvegarder l'état » en ajoute un à la main.</li>
+          <li><strong>Déroulé retenu</strong> ne montre que le chemin qui mène au combat actuel, sans les essais abandonnés. « Garder ce déroulé » lui donne un nom pour le retrouver.</li>
+          <li><strong>Sauvegarde rapide</strong> : F2 ; <strong>chargement rapide</strong> : F4.</li>
+          <li><strong>Journal</strong> : tout ce qui s'est passé (sorts, dégâts, soins, retraits, états, morts, défis).</li>
+          <li><strong>Combattants</strong> : change en plein combat les PV, PA, PM ou la case d'un combattant, retire ses effets, remets ses relances à zéro ou tue-le.</li>
+          <li><strong>Raccourcis</strong> : 1 à 0 puis les lettres sélectionnent les sorts de la barre, ² l'arme, Espace finit le tour, Échap annule. Tout est réglable dans cet onglet.</li>
+          <li><strong>Recommencer</strong> relance le scénario depuis le placement. <strong>Préparer / Combat</strong> passe d'un mode à l'autre sans couper le jeu.</li>
+        </ul>
+      </section>
+
+      <section id="aide-partager">
+        <h3>Partager un scénario</h3>
+        <ol>
+          <li><strong>Ouvrir → Exporter ce scénario</strong> télécharge un fichier <code>.labo.json</code> (carte, terrain, monstres, équipe, stuffs, défis). La flèche ⤓ à côté d'un scénario enregistré exporte celui-là.</li>
+          <li>Envoie le fichier à ton ami (Discord, mail…).</li>
+          <li>De son côté : <strong>Ouvrir → Importer un fichier</strong>, ou glisse le fichier sur la page. Le scénario remplace celui en cours ; clique sur Enregistrer pour le garder.</li>
+        </ol>
+        <p class="note">Le stuff prévu pour « ton personnage » s'applique au personnage de celui qui importe, quelle que soit sa classe.</p>
+      </section>
+
+      <section id="aide-limites">
+        <h3>À savoir</h3>
+        <ul>
+          <li>Les caractéristiques des monstres (force, intelligence…) ne sont pas dans les données de Touch : elles viennent d'autres sources. Le logo « ≈ stats » signale une estimation, leurs dégâts peuvent donc différer du jeu.</li>
+          <li>Les sorts du Dédale (Novice, Expert, Maître) ne sont pas gérés : seuls les sorts classiques le sont.</li>
+          <li>L'apparence des équipements n'est pas affichée sur les personnages.</li>
+          <li>Les mécaniques des boss suivent les données du jeu et les guides de Touch : si un combat ne se passe pas comme en jeu, note le boss et le tour.</li>
+        </ul>
+      </section>
+
+      <section id="aide-souci">
+        <h3>En cas de souci</h3>
+        <ul>
+          <li><strong>Le jeu reste sur « Connexion au jeu… »</strong> : recharge la page (F5). Si une fenêtre « Enregistrer le nom de compte » apparaît, clique sur Valider.</li>
+          <li><strong>Un bouton ne fait rien ou le combat semble bloqué</strong> : recharge un état récent dans l'onglet États, ou clique sur Recommencer.</li>
+          <li><strong>La page ne s'ouvre pas</strong> : vérifie que la fenêtre noire de <code>lancer_labo.bat</code> est ouverte et sans message d'erreur, puis va sur http://localhost:8090/labo.</li>
+          <li>Le détail de ce qui s'est passé est dans le fichier <code>labo.log</code> du dossier du labo : joins-le si tu signales un problème.</li>
+        </ul>
+      </section>
+    </div>
+  </template>
   <script src="/labo/labo.js"></script>
 </body>
 </html>

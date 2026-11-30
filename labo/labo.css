@@ -422,3 +422,23 @@ button { cursor: pointer; }
 .db-steps .data { display: inline-block; margin-top: 6px; color: var(--accent); }
 .db-steps kbd { font-size: 12px; border: 1px solid var(--line); border-radius: 3px; padding: 0 4px; }
 .db-warn { margin-top: 8px; }
+
+/* ---------- partage d'un scénario */
+.popover .pop-actions { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); }
+.popover .pop-actions button { text-align: left; }
+.popover .del + .del { margin-left: 2px; }
+body.dropping .layout { outline: 3px dashed var(--accent); outline-offset: -6px; }
+
+/* ---------- aide */
+.help { max-width: 760px; }
+.help section { padding: 4px 0 14px; border-bottom: 1px solid var(--line); }
+.help section:last-child { border-bottom: 0; }
+.help h3 { margin: 10px 0 6px; font-size: 17px; color: var(--accent); }
+.help h4 { margin: 12px 0 4px; font-size: 15px; }
+.help p, .help li { color: var(--text); }
+.help ul, .help ol { padding-left: 20px; margin: 6px 0; }
+.help li { margin: 4px 0; }
+.help code { background: var(--page); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; font-size: 13px; }
+.help .note { color: var(--muted); font-size: 14px; }
+.help .steps li::marker { color: var(--accent); font-weight: 700; }
+.modal-tools .chip-link { padding: 4px 10px; font-size: 13px; border-radius: 14px; }

@@ -314,6 +314,28 @@ const DB_STATS = { vi: 'vitality', sa: 'wisdom', fo: 'strength', in: 'intelligen
   rnp: 'neutralElementResistPercent', rtp: 'earthElementResistPercent', rfp: 'fireElementResistPercent', rep: 'waterElementResistPercent', rap: 'airElementResistPercent',
   rn: 'neutralElementReduction', rt: 'earthElementReduction', rf: 'fireElementReduction', re: 'waterElementReduction', ra: 'airElementReduction' }
 const DB_CARACS = { vi: 'vitality', sa: 'wisdom', fo: 'strength', in: 'intelligence', ch: 'chance', ag: 'agility' }
+// Import d'un scénario partagé (fichier .labo.json exporté par la page) : enveloppe vérifiée, scénario nettoyé comme
+// un enregistrement, monstres et objets inconnus de ce labo signalés puis retirés.
+async function shareImport(body) {
+  let d = body.text
+  if (typeof d === 'string') { try { d = JSON.parse(d) } catch { return fail('Ce fichier n\'est pas un scénario du labo (JSON illisible).') } }
+  const raw = d && d.format === 'labo-dt-scenario' ? d.scenario : d
+  if (!raw || typeof raw !== 'object' || !raw.mapId || !Array.isArray(raw.monsters)) return fail('Ce fichier n\'est pas un scénario du labo.')
+  if (d.version > 1) return fail('Ce scénario vient d\'une version plus récente du labo : mets ton labo à jour.')
+  const sc = clean({ ...raw, playerCells: raw.playerCells || [], monsters: raw.monsters || [] })
+  const monsters = await X.getClass('Monsters'), items = await X.getClass('Items'), warnings = []
+  const unknown = sc.monsters.filter(m => !monsters[m.id])
+  if (unknown.length) warnings.push(`${unknown.length} monstre(s) inconnu(s) de ce labo, retiré(s).`)
+  sc.monsters = sc.monsters.filter(m => monsters[m.id])
+  let lost = 0
+  for (const m of [sc.self, ...(sc.allies || [])]) {
+    if (!m || !m.items) continue
+    for (const [slot, it] of Object.entries(m.items)) { const gid = typeof it === 'object' ? it && it.gid : it; if (!items[gid]) { delete m.items[slot]; lost++ } }
+  }
+  if (lost) warnings.push(`${lost} objet(s) inconnu(s) de ce labo, retiré(s).`)
+  return { scenario: sc, warnings }
+}
+
 async function dofusbook(body) {
   let d = body.json
   if (typeof d === 'string') { try { d = JSON.parse(d) } catch { return fail('Ce texte n\'est pas le JSON de DofusBook : ouvre le lien des données, copie toute la page (Ctrl+A, Ctrl+C) et colle-la ici.') } }
@@ -751,6 +773,7 @@ exports.api = async function (method, route, q, body) {
       return { ok: true, id: slug(sc.name) }
     }
   }
+  if (head === 'partage' && method === 'POST') return shareImport(body || {})
   if (head === 'states') return states(method, arg, route.split('/')[2], body)
   if (head === 'launch' && method === 'POST') {
     const err = validate(body)

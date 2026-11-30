@@ -35,6 +35,14 @@ Mode Combat (sauvegardes d etat, facon TAS) :
   - onglet Combattants : modifier PV, PV max, PA, PM, case d un combattant, retirer ses effets, le tuer
   - Preparer / Combat (en haut) : passe d un mode a l autre sans couper le jeu
 
+Aide : bouton "Aide" en haut de la page (mode d emploi complet, ouvert tout seul au premier passage)
+
+Partager un scenario :
+  - Ouvrir > "Exporter ce scenario" telecharge un fichier .labo.json (la fleche a cote d un scenario
+    enregistre exporte celui-la)
+  - Ouvrir > "Importer un fichier", ou glisser le fichier sur la page : le scenario remplace celui en cours,
+    clique sur Enregistrer pour le garder
+
 Au premier lancement, le cache (cartes, graphismes), les donnees et les personnages
 sont repris automatiquement du dossier voisin "DT Local" s il existe.
 
