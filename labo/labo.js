@@ -24,6 +24,7 @@ const portraits = {}
 
 const api = async (route, opts = {}) => {
   const r = await fetch('/labo/api/' + route, { method: opts.method || 'GET', headers: { 'Content-Type': 'application/json' }, body: opts.body ? JSON.stringify(opts.body) : undefined })
+  if (r.status === 401) { location.reload(); throw new Error('Accès retiré.') } // code d'accès retiré : retour à la page d'accès
   const j = await r.json().catch(() => ({ error: 'Réponse illisible du serveur.' }))
   if (!r.ok || j.error) throw new Error(j.error || `Erreur ${r.status}`)
   return j
@@ -1427,7 +1428,7 @@ document.addEventListener('drop', e => {
 // ---- aide : mode d'emploi en fenêtre, ouverte toute seule au premier passage
 function openHelp(section) {
   const chips = [['aide-debut', 'Débuter'], ['aide-installer', 'Installer'], ['aide-preparer', 'Préparer'], ['aide-combat', 'Combattre'],
-    ['aide-partager', 'Partager'], ['aide-limites', 'À savoir'], ['aide-souci', 'Souci ?']]
+    ['aide-partager', 'Partager'], ['aide-amis', 'Amis'], ['aide-limites', 'À savoir'], ['aide-souci', 'Souci ?']]
   const ui = openModal('Aide du labo', { tools: chips.map(([id, t]) => `<button class="ghost chip-link" data-go="${id}">${t}</button>`).join(''),
     foot: `<button class="launch ok">Compris</button>` })
   ui.body.innerHTML = ''
@@ -1439,6 +1440,44 @@ function openHelp(section) {
   if (section) setTimeout(() => go(section), 0)
 }
 $('#helpBtn').addEventListener('click', () => openHelp())
+
+// ------------------------------------------------------------------ partage avec des amis (PC qui lance le labo seulement)
+// Le code d'accès ouvre le labo à qui le connaît ; chaque ami a son personnage, ses scénarios et ses sauvegardes.
+async function openShare() {
+  const ui = openModal('Partager le labo', { foot: `<button class="ghost renew">Nouveau code</button><button class="launch ok">Fermer</button>` })
+  const copy = (txt, what) => navigator.clipboard.writeText(txt).then(() => toast(what + ' copié.'), () => toast('Copie impossible : sélectionne le texte.', true))
+  const ago = t => { if (!t) return '—'; const m = Math.round((Date.now() - t) / 6e4); return m < 2 ? "à l'instant" : m < 60 ? `il y a ${m} min` : m < 2880 ? `il y a ${Math.round(m / 60)} h` : `il y a ${Math.round(m / 1440)} j` }
+  const draw = d => {
+    const link = d.url && d.funnel ? d.url + '/labo' : ''
+    const msg = link ? `Labo de combat Dofus Touch : ${link} (code d'accès : ${d.code})` : ''
+    ui.body.innerHTML = `<div class="share">
+      <section><h4>Lien à envoyer</h4>${link
+        ? `<div class="share-row"><code>${esc(link)}</code><button class="ghost" data-copy="link">Copier</button></div>
+           <p class="note">Il marche tant que ce PC est allumé et le labo lancé.</p>`
+        : d.url ? `<p class="note">Tailscale est installé, mais Funnel n'est pas ouvert : dans PowerShell, tape <code>tailscale funnel --bg 8090</code> (Aide, section Amis), puis rouvre cette fenêtre.</p>`
+        : `<p class="note">Pas encore de lien public. Installe Tailscale et ouvre Funnel une fois pour toutes (Aide, section Amis), puis rouvre cette fenêtre.</p>`}</section>
+      <section><h4>Code d'accès</h4><div class="share-row"><code class="share-code">${esc(d.code)}</code><button class="ghost" data-copy="code">Copier</button></div>
+        <p class="note">Demandé une seule fois par navigateur. « Nouveau code » bloque les nouvelles entrées avec l'ancien, sans déconnecter les amis déjà entrés.</p></section>
+      ${msg ? `<section><h4>Message tout prêt</h4><div class="share-row"><span class="share-msg">${esc(msg)}</span><button class="ghost" data-copy="msg">Copier</button></div></section>` : ''}
+      <section><h4>Amis entrés</h4>${d.users.length ? `<ul class="share-users">${d.users.map(u => `<li><span class="led-dot${u.online ? ' on' : ''}" title="${u.online ? 'Jeu ouvert' : 'Hors ligne'}"></span><b>${esc(u.name)}</b><span class="note">vu ${ago(u.last)}</span><button class="ghost" data-del="${u.id}" title="Ses données restent sur ce PC">Retirer l'accès</button></li>`).join('')}</ul>` : "<p class=\"note\">Personne pour l'instant.</p>"}</section>
+    </div>`
+    ui.body.querySelectorAll('[data-copy]').forEach(b => b.addEventListener('click', () => {
+      const k = b.dataset.copy; copy(k === 'link' ? link : k === 'code' ? d.code : msg, k === 'link' ? 'Lien' : k === 'code' ? 'Code' : 'Message') }))
+    ui.body.querySelectorAll('[data-del]').forEach(b => b.addEventListener('click', async () => {
+      const u = d.users.find(x => x.id === b.dataset.del)
+      if (!confirm(`Retirer l'accès de ${u.name} ? Il devra entrer le code à nouveau.`)) return
+      try { draw(await api('acces/' + u.id, { method: 'DELETE' })) } catch (e) { toast(e.message, true) }
+    }))
+  }
+  ui.body.innerHTML = '<p class="note">Chargement…</p>'
+  ui.foot.querySelector('.ok').addEventListener('click', () => closeModal())
+  ui.foot.querySelector('.renew').addEventListener('click', async () => {
+    if (!confirm("Créer un nouveau code ? L'ancien ne marchera plus pour entrer.")) return
+    try { draw(await api('acces/code', { method: 'POST' })); toast('Nouveau code créé.') } catch (e) { toast(e.message, true) }
+  })
+  try { draw(await api('acces')) } catch (e) { ui.body.innerHTML = `<p class="note">${esc(e.message)}</p>` }
+}
+$('#shareBtn').addEventListener('click', openShare)
 try { if (!localStorage.getItem('labo:aideVue')) { localStorage.setItem('labo:aideVue', '1'); setTimeout(() => openHelp(), 800) } } catch {}
 
 async function monsterById(id) {
@@ -1649,6 +1688,7 @@ $('#restartBtn').addEventListener('click', async () => {
 async function pollStatus() {
   try {
     status = await api('status')
+    $('#shareBtn').hidden = !status.local
     const el = $('#status')
     el.classList.toggle('on', !!status.connected)
     if (!status.connected) el.innerHTML = '<i class="led"></i><span>Connexion du jeu en cours…</span>'

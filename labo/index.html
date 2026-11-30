@@ -21,6 +21,7 @@
     <input id="scenarioName" class="name" value="Nouveau scénario" aria-label="Nom du scénario" spellcheck="false">
     <div id="status" class="status" role="status"></div>
     <div class="actions">
+      <button id="shareBtn" class="ghost" title="Donner accès au labo à des amis" hidden>Partager</button>
       <button id="helpBtn" class="ghost" title="Mode d'emploi du labo">Aide</button>
       <div class="menu">
         <button id="openBtn" class="ghost" aria-haspopup="true">Ouvrir</button>
@@ -330,6 +331,18 @@
           <li>De son côté : <strong>Ouvrir → Importer un fichier</strong>, ou glisse le fichier sur la page. Le scénario remplace celui en cours ; clique sur Enregistrer pour le garder.</li>
         </ol>
         <p class="note">Le stuff prévu pour « ton personnage » s'applique au personnage de celui qui importe, quelle que soit sa classe.</p>
+      </section>
+
+      <section id="aide-amis">
+        <h3>Ouvrir le labo à des amis</h3>
+        <p>Tes amis jouent dans leur navigateur, sans rien installer, sur ton labo à toi : il doit être lancé sur ton PC pendant qu'ils jouent. Chacun a son personnage (un Féca niveau 200 à son pseudo, à changer dans la fiche), ses scénarios et ses sauvegardes ; les tiens ne bougent pas.</p>
+        <ol>
+          <li><strong>Une seule fois</strong> : installe Tailscale (gratuit, tailscale.com/download) et connecte-toi avec un compte Google, Microsoft ou GitHub.</li>
+          <li>Toujours une seule fois, dans PowerShell : <code>tailscale funnel --bg 8090</code>. La première fois, la commande affiche un lien pour autoriser Funnel : ouvre-le, accepte, puis retape la commande. Le lien public reste ensuite le même, même après un redémarrage.</li>
+          <li>Bouton <strong>Partager</strong> (en haut, visible seulement sur ton PC) : copie le message tout prêt (lien et code d'accès) et envoie-le.</li>
+          <li>Ton ami ouvre le lien, tape le code et son pseudo : c'est tout. Son navigateur s'en souvient.</li>
+        </ol>
+        <p class="note">Sans le code, personne n'entre. « Nouveau code » bloque l'ancien pour les nouvelles entrées ; « Retirer l'accès » renvoie un ami à la page du code. Pour fermer complètement : <code>tailscale funnel reset</code>.</p>
       </section>
 
       <section id="aide-limites">

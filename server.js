@@ -9,10 +9,11 @@ const fs = require('fs')
 const path = require('path')
 const { URL } = require('url')
 const Primus = require('primus')
+const crypto = require('crypto')
+const { AsyncLocalStorage } = require('async_hooks')
 
 const ROOT = __dirname
 const PORT = Number(process.env.PORT || 8090)
-const ORIGIN = `http://localhost:${PORT}`
 const ANKAMA = 'https://dt-proxy-production-login.ankama-games.com'
 const OFFLINE = process.argv.includes('--offline')
 const CACHE = path.join(ROOT, 'cache')
@@ -83,7 +84,7 @@ async function getUpstreamConfig() {
   if (!upstreamConfig) upstreamConfig = JSON.parse(await cached(path.join(CACHE, 'config.upstream.json'), `${ANKAMA}/config.json?lang=fr`))
   return upstreamConfig
 }
-async function localConfig() {
+async function localConfig(ORIGIN) {
   const c = JSON.parse(JSON.stringify(await getUpstreamConfig()))
   // Les assets sont servis par nous (proxy + cache), sous le même chemin versionné
   c.assetsUrl = `${ORIGIN}/assets/` + c.assetsUrl.split('/assets/')[1]
@@ -94,7 +95,7 @@ async function localConfig() {
   c.webAuth = { ...c.webAuth, authUrl: `${ORIGIN}/auth/`, browserLink: `${ORIGIN}/`, referer: ORIGIN,
     shortcuts: [] }
   c.recaptcha = { proxyUrl: ORIGIN, ankamaUrl: ORIGIN }
-  c.megaShop = { hostname: 'localhost', iapHostname: 'localhost' }
+  c.megaShop = { hostname: new URL(ORIGIN).hostname, iapHostname: new URL(ORIGIN).hostname }
   c.isMegaShop = false
   c.logging.config = { console: ['warn', 'error', 'critical'], server: [] }
   c.sessionId = 'local'
@@ -231,10 +232,115 @@ function haapi(route, body) {
   return {}
 }
 
+// ------------------------------------------------------------------ accès des amis (code d'accès)
+// Sur ce PC (localhost), rien ne change : c'est le compte « local ». Une requête venue d'ailleurs (tunnel Tailscale ou
+// Cloudflare, autre machine du réseau) doit présenter le cookie obtenu avec le code d'accès ; chaque ami a ses
+// personnages, scénarios et sauvegardes d'état (game.js et labo.js lisent le visiteur dans « visitor »).
+const ACCESS_FILE = path.join(ROOT, 'save', 'acces.json')
+const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+const newCode = () => Array.from(crypto.randomBytes(8), b => CODE_CHARS[b % CODE_CHARS.length]).join('')
+let access = (() => { try { return JSON.parse(fs.readFileSync(ACCESS_FILE, 'utf8')) } catch { return null } })()
+const saveAccess = () => { fs.mkdirSync(path.dirname(ACCESS_FILE), { recursive: true }); fs.writeFileSync(ACCESS_FILE, JSON.stringify(access, null, 1)) }
+if (!access) { access = { code: newCode(), users: {} }; saveAccess() }
+const visitor = new AsyncLocalStorage()
+const LOOPBACK = /^(::1|127\.\d+\.\d+\.\d+|::ffff:127\.\d+\.\d+\.\d+)$/
+function isRemote(req) {
+  const h = req.headers || {}
+  if (h['x-forwarded-for'] || h['cf-connecting-ip'] || h['tailscale-funnel-request'] || h['x-forwarded-host']) return true
+  if (!/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(h.host || 'localhost')) return true
+  const ip = req.socket && req.socket.remoteAddress
+  return !!ip && !LOOPBACK.test(ip)
+}
+const cookies = req => Object.fromEntries(String((req.headers || {}).cookie || '').split(';').map(x => x.trim().split('='))
+  .filter(x => x[0]).map(([k, ...v]) => { try { return [k, decodeURIComponent(v.join('='))] } catch { return [k, ''] } }))
+// { owner, name } du visiteur, ou null s'il n'a pas (ou plus) d'accès
+function who(req) {
+  if (!isRemote(req)) return { owner: 'local', name: null }
+  const id = cookies(req).labo_acces, u = id && access.users[id]
+  if (!u) return null
+  if (Date.now() - (u.last || 0) > 6e4) { u.last = Date.now(); saveAccess() }
+  return { owner: id, name: u.name }
+}
+const originOf = req => {
+  const h = req.headers || {}
+  const proto = String(h['x-forwarded-proto'] || (req.socket && req.socket.encrypted ? 'https' : 'http')).split(',')[0]
+  return proto + '://' + (h['x-forwarded-host'] || h.host || 'localhost:' + PORT)
+}
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
+const tries = new Map() // essais de code ratés par adresse : 10 par quart d'heure
+function accessPage(res, msg = '') {
+  const html = `<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Labo DT</title><style>
+:root{--bg:#f4f1ea;--card:#fff;--ink:#2a2620;--mute:#6b645a;--accent:#9a6c17;--err:#b3261e}
+@media (prefers-color-scheme:dark){:root{--bg:#1c1a17;--card:#26231f;--ink:#ece6da;--mute:#a59d90;--accent:#c8922c;--err:#ff8a80}}
+body{margin:0;min-height:100vh;display:grid;place-items:center;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif;padding:16px;box-sizing:border-box}
+form{background:var(--card);padding:28px;border-radius:14px;max-width:360px;width:100%;box-shadow:0 6px 30px #0002}
+h1{margin:0 0 4px;font-size:22px}p{margin:0 0 18px;color:var(--mute);font-size:14px}
+label{display:block;font-size:13px;color:var(--mute);margin:12px 0 4px}
+input{width:100%;box-sizing:border-box;padding:10px 12px;border-radius:8px;border:1px solid #8884;background:transparent;color:inherit;font-size:16px}
+button{margin-top:18px;width:100%;padding:11px;border:0;border-radius:8px;background:var(--accent);color:#fff;font-weight:600;font-size:16px;cursor:pointer}
+.err{color:var(--err);font-size:14px;margin-top:12px}</style></head><body>
+<form method="post" action="/acces"><h1>Labo de combat</h1><p>Entre le code d'accès qu'on t'a donné et ton pseudo.</p>
+<label for="code">Code d'accès</label><input id="code" name="code" autocomplete="off" autocapitalize="characters" required autofocus>
+<label for="name">Pseudo</label><input id="name" name="name" maxlength="18" required>
+<button>Entrer</button>${msg ? '<div class="err">' + esc(msg) + '</div>' : ''}</form></body></html>`
+  return send(res, msg ? 403 : 200, html, MIME['.html'])
+}
+async function enter(req, res) {
+  const ip = String(req.headers['x-forwarded-for'] || req.headers['cf-connecting-ip'] || req.socket.remoteAddress).split(',')[0].trim()
+  const t = tries.get(ip) || { n: 0, at: Date.now() }
+  if (Date.now() - t.at > 15 * 6e4) { t.n = 0; t.at = Date.now() }
+  if (t.n >= 10) return accessPage(res, "Trop d'essais. Réessaie dans un quart d'heure.")
+  const b = parseBody(await readBody(req))
+  const code = String(b.code || '').toUpperCase().replace(/\s+/g, ''), name = String(b.name || '').trim().slice(0, 18)
+  if (!code || code !== access.code) { t.n++; tries.set(ip, t); log('accès refusé (' + ip + ')'); return accessPage(res, 'Code incorrect.') }
+  if (!name) return accessPage(res, 'Choisis un pseudo.')
+  const id = crypto.randomBytes(12).toString('hex')
+  access.users[id] = { name, created: Date.now(), last: Date.now() }
+  saveAccess()
+  log('accès accordé : ' + name)
+  const secure = originOf(req).startsWith('https') ? '; Secure' : ''
+  res.writeHead(302, { Location: '/labo', 'Set-Cookie': 'labo_acces=' + id + '; Path=/; Max-Age=31536000; SameSite=Lax; HttpOnly' + secure })
+  return res.end()
+}
+// Adresse publique du labo si Tailscale est installé (affichée dans « Partager »)
+const TAILSCALE = process.platform === 'win32' && fs.existsSync('C:\\Program Files\\Tailscale\\tailscale.exe') ? 'C:\\Program Files\\Tailscale\\tailscale.exe' : 'tailscale'
+const tsJson = args => new Promise(r => require('child_process').execFile(TAILSCALE, args, { timeout: 4000, windowsHide: true }, (e, out) => {
+  try { r(JSON.parse(out)) } catch { r(null) }
+}))
+// { url, funnel } : adresse du PC sur Tailscale, et Funnel (accès depuis Internet) ouvert ou non
+async function tailscaleUrl() {
+  const st = await tsJson(['status', '--json'])
+  const name = st && st.Self && String(st.Self.DNSName || '').replace(/\.$/, '')
+  if (!name) return { url: null, funnel: false, installed: !!st }
+  const f = await tsJson(['funnel', 'status', '--json'])
+  return { url: 'https://' + name, funnel: !!(f && f.AllowFunnel && Object.values(f.AllowFunnel).some(Boolean)), installed: true }
+}
+async function accessApi(method, arg, body) {
+  if (method === 'POST' && arg === 'code') { access.code = newCode(); saveAccess(); log("nouveau code d'accès") }
+  if (method === 'DELETE' && arg && access.users[arg]) {
+    log('accès retiré : ' + access.users[arg].name); delete access.users[arg]; saveAccess()
+    for (const s of sessions) if (s.owner === arg) try { s.spark.end() } catch {}
+  }
+  return { code: access.code, ...(await tailscaleUrl()),
+    users: Object.entries(access.users).map(([id, u]) => ({ id, name: u.name, created: u.created, last: u.last,
+      online: [...sessions].some(s => s.owner === id && s.character) })).sort((a, b) => (b.last || 0) - (a.last || 0)) }
+}
+
 // ------------------------------------------------------------------ routeur HTTP
 const server = http.createServer(async (req, res) => {
-  const u = new URL(req.url, ORIGIN)
-  const p = decodeURIComponent(u.pathname)
+  const u = new URL(req.url, 'http://localhost')
+  let p = u.pathname
+  try { p = decodeURIComponent(p) } catch {}
+  if (req.method === 'POST' && p === '/acces') return enter(req, res)
+  const w = who(req)
+  if (!w) {
+    if (req.method === 'GET' && ['/', '/index.html', '/labo', '/labo/', '/acces'].includes(p)) return accessPage(res)
+    return send(res, 401, { error: "Code d'accès requis" })
+  }
+  return visitor.run(w, () => route(req, res, u, p, originOf(req)))
+})
+async function route(req, res, u, p, ORIGIN) {
   const q = Object.fromEntries(u.searchParams)
   try {
     if (req.method === 'OPTIONS') return send(res, 204, '')
@@ -248,7 +354,7 @@ const server = http.createServer(async (req, res) => {
     if (p === '/build/script.js') return send(res, 200, await patchedScript(), MIME['.js'])
     if (p === '/build/styles-native.css') {
       let css = (await cached(path.join(CACHE, 'client', 'styles-native.css'), `${ANKAMA}/build/styles-native.css`)).toString()
-      const c = await localConfig()
+      const c = await localConfig(ORIGIN)
       css = css.replace(/cdvfile:\/\/localhost\/persistent\/data\/assets/g, c.assetsUrl)
       // images de l'interface : par notre cache (/assets/ui/…) plutôt que directement chez Ankama (hors ligne compris)
       css = css.split('https://dofustouch.cdn.ankama.com/assets/').join(`${ORIGIN}/assets/`)
@@ -258,7 +364,7 @@ const server = http.createServer(async (req, res) => {
     if (['/fixes.js', '/fixes.css', '/labo-auto.js'].includes(p))
       return send(res, 200, fs.readFileSync(path.join(ROOT, 'client', p.slice(1))), mime(p))
 
-    if (p === '/config.json') return send(res, 200, await localConfig())
+    if (p === '/config.json') return send(res, 200, await localConfig(ORIGIN))
     if (p === '/getLanguage.json') return send(res, 200, { language: 'fr' })
     if (p === '/assetsVersions.json')
       return send(res, 200, { assetsVersion: q.assetsVersion || '', staticDataVersion: q.staticDataVersion || '', changedFiles: [] })
@@ -327,13 +433,16 @@ const server = http.createServer(async (req, res) => {
     log(`ERREUR ${req.method} ${p} : ${e.stack || e.message}`)
     return send(res, 500, { error: e.message })
   }
-})
+}
 
 // ------------------------------------------------------------------ Primus (connexion + jeu)
 const primus = new Primus(server, { transformer: 'websockets', pathname: '/primus' })
-const sessions = new Set() // sessions ouvertes (le labo lance le combat dans la plus récente)
+const sessions = new Set() // sessions ouvertes (le labo lance le combat dans la plus récente du même visiteur)
+primus.authorize((req, done) => who(req) ? done() : done({ statusCode: 401, message: "Code d'accès requis" }))
 primus.on('connection', spark => {
   const session = game.newSession(spark)
+  const w = who(spark.request) || { owner: '?', name: null }
+  session.owner = w.owner; session.ownerName = w.name
   session.openedAt = Date.now()
   sessions.add(session)
   spark.on('data', msg => game.handle(session, msg))
@@ -349,7 +458,7 @@ function labo() {
     delete require.cache[require.resolve('./labo')]
     laboMod = require('./labo')
     laboMtime = mt
-    laboMod.init({ getGame: () => game, sessions, getClass, loadMapFile, log, ROOT,
+    laboMod.init({ getGame: () => game, sessions, getClass, loadMapFile, log, ROOT, who: () => visitor.getStore(), access: accessApi,
       assetsVersion: async () => (await getUpstreamConfig()).assetsUrl.split('/assets/')[1] })
   }
   return laboMod
@@ -377,6 +486,7 @@ for (const f of ['game.js', 'fight.js']) {
   fs.watch(p, () => { let m = 0; try { m = fs.statSync(p).mtimeMs } catch {} if (m && m !== mtime) { mtime = m; reloadGame(f) } })
 }
 
+const ORIGIN = `http://localhost:${PORT}`
 server.listen(PORT, () => {
   log(`Labo de combat : ${ORIGIN}/labo   —   jeu : ${ORIGIN}/   (${OFFLINE ? 'hors ligne' : 'graphismes et données mis en cache au premier accès'})`)
   // ouvre le labo dans le navigateur par défaut (Windows), sauf si --sans-navigateur
