@@ -230,6 +230,8 @@ async function slaveSwitch(fight, f) {
   const s = fight.session
   const ids = await spellOrder(f)
   const spells = ids.map((id, i) => G.T('SpellItem', { spellId: id, spellLevel: f.spells[id], position: i }))
+  // arme ou coup de poing d'un allié (sort 0) : sans lui dans la liste, le client grise son bouton d'arme
+  if (f.character && !ids.includes(0)) spells.push(G.T('SpellItem', { spellId: 0, spellLevel: 1, position: 63 }))
   s.send('SlaveSwitchContextMessage', { summonerId: playerOf(fight).id, slaveId: f.id, slaveSpells: spells, slaveStats: await allyStats(f, fight) })
   // barre de sorts de l'allié (le client la range sur le personnage contrôlé)
   s.send('ShortcutBarContentMessage', { barType: 1, shortcuts: G.spellBar(ids) })

@@ -908,11 +908,15 @@ function spellBar(ids) {
   list.push(T('ShortcutSpell', { slot: Math.min(ids.length, 30), spellId: 0 }))
   return list
 }
+// Le client remet tous les sorts à « indisponible » à chaque SpellListMessage et ne rend utilisables que ceux de la liste :
+// sans le sort 0 (arme ou coup de poing, que le client crée lui-même), son bouton d'arme restait grisé.
+const withWeapon = spells => spells.some(x => x.spellId === 0) ? spells : [...spells, { spellId: 0, spellLevel: 1, position: 63, isDisabled: false }]
+exports.withWeapon = withWeapon
 async function sendSpells(s) {
   const c = s.character
   const spells = await breedSpells(c)
   c.spells = Object.fromEntries(spells.map(x => [x.spellId, x.spellLevel]))
-  s.send('SpellListMessage', { spellPrevisualization: true, spells: spells.map(x => T('SpellItem', x)) })
+  s.send('SpellListMessage', { spellPrevisualization: true, spells: withWeapon(spells).map(x => T('SpellItem', x)) })
   // entityType 0 + entityId : barre de TON personnage, même si le client contrôle un allié à ce moment-là
   s.send('ShortcutBarContentMessage', { barType: 1, entityType: 0, entityId: c.id,
     shortcuts: spellBar(spells.map(x => x.spellId)) })
@@ -992,7 +996,7 @@ async function command(s, text) {
 // Sorts communs à toutes les classes (type 21 « Communs ») : Flamiche, Boomerang perfide, Marteau de Moon, Cawotte,
 // Libération, Foudroiement, Maîtrise d'Arme. Capture d'âmes et Apprivoisement de monture ne servent pas en combat.
 // Plus Invocation de Chaferfu (373, sort spécial) : le défi Fossoyeur de l'Ascension demande de l'invoquer.
-const COMMON_SPELLS = [350, 364, 366, 367, 368, 369, 4678, 373]
+const COMMON_SPELLS = [350, 364, 366, 367, 368, 369, 4678, 373, 370]
 exports.COMMON_SPELLS = COMMON_SPELLS
 async function breedSpells(c) {
   const breed = (await exports.getClass('Breeds'))[c.breed]
@@ -1048,7 +1052,7 @@ async function selectCharacter(s, d) {
   s.send('ShortcutBarContentMessage', { barType: 1, shortcuts: spellBar((await breedSpells(c)).map(x => x.spellId)) })
   const spells = await breedSpells(c)
   c.spells = Object.fromEntries(spells.map(x => [x.spellId, x.spellLevel]))
-  s.send('SpellListMessage', { spellPrevisualization: true, spells: spells.map(x => T('SpellItem', x)) })
+  s.send('SpellListMessage', { spellPrevisualization: true, spells: withWeapon(spells).map(x => T('SpellItem', x)) })
   s.send('EmoteListMessage', { emoteIds: [1] })
   s.send('AlignmentRankUpdateMessage', { alignmentRank: 0, verbose: false })
   s.send('TitlesAndOrnamentsListMessage', { titles: [], ornaments: [], activeTitle: 0, activeOrnament: 0 })
