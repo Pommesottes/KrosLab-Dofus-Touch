@@ -453,11 +453,15 @@ const ASC_GFX = { 348: 388, 389: 20, 393: 19 }
 
 // familles de monstres pour la rotation : races du bestiaire classique (sans archimonstres, quêtes, raids, Dédale, tests)
 const FAMILY_SKIP = new Set([1, 20, 34, 45, 51, 53, 55, 57])
+// familles qui n'apparaissent jamais dans l'Ascension (liste de l'utilisateur, 30 novembre 2026) : retirées du choix de la rotation
+// seulement, le reste du labo les garde
+const ASC_EXCLUDED = new Set([162, 49, 2, 136, 201, 79, 30, 319, 178, 182, 184, 186, 197, 194, 196, 21, 317, 44, 53, 54, 156, 26, 116, 7,
+  134, 6, 117, 154, 90, 99, 81, 82, 114, 43, 93, 96, 48, 73, 77, 86, 47, 33, 41, 158, 168, 64, 62, 63, 66, 65, 40, 118, 329, 138])
 async function ascFamilies() {
   const [mons, races, sups] = await Promise.all([X.getClass('Monsters'), X.getClass('MonsterRaces').catch(() => ({})), X.getClass('MonsterSuperRaces').catch(() => ({}))])
   const v = await X.assetsVersion(), by = {}
   for (const m of Object.values(mons)) if ((m.grades || []).length && m.nameId) (by[m.race] = by[m.race] || []).push(m)
-  return Object.values(races).filter(r => r.id > 1 && r.nameId && by[r.id] && !FAMILY_SKIP.has(r.superRaceId) && !/^pnj/i.test(r.nameId)).map(r => {
+  return Object.values(races).filter(r => r.id > 1 && r.nameId && by[r.id] && !FAMILY_SKIP.has(r.superRaceId) && !ASC_EXCLUDED.has(r.id) && !/^pnj/i.test(r.nameId)).map(r => {
     const all = by[r.id].sort((a, b) => !!a.isBoss - !!b.isBoss || a.grades[0].level - b.grades[0].level)
     const common = all.filter(m => !m.isBoss && m.isVisibleInBestiary !== false), list = common.length ? common : all
     const lv = all.map(m => m.grades[m.grades.length - 1].level)
@@ -504,6 +508,7 @@ async function ascParse(text) {
     if (m[1].toUpperCase() === 'P') {
       const r = findRace(rest)
       if (!r) { warnings.push(`ligne ${i + 1} : famille « ${rest} » inconnue`); continue }
+      if (ASC_EXCLUDED.has(r.id)) warnings.push(`ligne ${i + 1} : la famille ${r.nameId} n'apparaît pas dans l'Ascension`)
       // en Cauchemar, P1 à P18 = paliers 19 à 36 des données (étages 51 à 100)
       for (let p = a; p <= b; p++) families[mode === 'cauchemar' && p <= 18 ? p + 18 : p] = { id: r.id, name: r.nameId }
       continue
