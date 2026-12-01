@@ -709,3 +709,7 @@ mark.hl { background: rgba(232, 176, 74, .32); color: #FFE3A8; border-radius: 2p
 .fighters details.fedit summary:hover { color: var(--text); }
 .fighters details.fedit .grid { grid-template-columns: repeat(5, 1fr); margin-top: 6px; }
 .fighters .acts { flex-wrap: wrap; }
+
+/* liste des adversaires : écartée du bouton « Parcourir le bestiaire » */
+#browseMonsters + .roster { margin-top: 12px; }
+#browseMonsters + .roster:empty { margin-top: 0; }

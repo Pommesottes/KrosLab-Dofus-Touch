@@ -186,6 +186,23 @@ for (var id in events) {
   }, 500)
 })()
 
+// Labo : le client ne marque le combattant actif de la frise (classe current) que si le tour a un chrono.
+// Sans chrono, plus rien ne montrait qui joue : on pose nous-mêmes la classe laboCurrent sur sa vignette.
+;(function () {
+  var last = null
+  setInterval(function () {
+    try {
+      var tl = window.gui && window.gui.timeline
+      var f = tl && tl.currentFighter, el = f && f.picto && f.picto.rootElement
+      if (!window.gui.playerData.isFighting) el = null
+      if (el === last) return
+      if (last) last.classList.remove('laboCurrent')
+      if (el) el.classList.add('laboCurrent')
+      last = el
+    } catch (e) {}
+  }, 250)
+})()
+
 // Labo : états des combattants affichés au-dessus d'eux (invulnérable, pesanteur, jauges…), en pastilles colorées.
 // Touch n'a pas d'icônes d'état : on reprend le nom et la couleur du client (base SpellStates).
 ;(function () {

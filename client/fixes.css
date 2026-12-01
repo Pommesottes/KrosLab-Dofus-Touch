@@ -55,8 +55,8 @@ body, html {
   color: #fff; text-shadow: 0 0 2px #000, 0 0 2px #000, 0 0 2px #000; }
 
 /* Labo : combattant dont c'est le tour bien visible dans la frise (le client ne montre que la barre du chrono, vide sans chrono) */
-.Timeline .fighter.current { box-shadow: inset 0 0 0 3px #f2c230, 0 0 8px 2px rgba(242, 194, 48, .8); border-radius: 6px; }
-.Timeline .fighter.current .fighterIllus { filter: brightness(1.15); }
+.Timeline .fighter.current, .Timeline .fighter.laboCurrent { box-shadow: inset 0 0 0 3px #f2c230, 0 0 8px 2px rgba(242, 194, 48, .8); border-radius: 6px; }
+.Timeline .fighter.current .fighterIllus, .Timeline .fighter.laboCurrent .fighterIllus { filter: brightness(1.15); }
 
 /* Labo : états au-dessus des combattants */
 #laboStates { position: absolute; left: 0; top: 0; width: 0; height: 0; pointer-events: none; }
