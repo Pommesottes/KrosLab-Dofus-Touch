@@ -28,7 +28,7 @@
         <div id="openMenu" class="popover" hidden></div>
       </div>
       <button id="newBtn" class="ghost">Nouveau</button>
-      <button id="saveBtn" class="ghost">Enregistrer</button>
+      <button id="saveBtn" class="ghost accent" title="Enregistrer le scénario (Ctrl+Z / Ctrl+Y : annuler, rétablir)">Enregistrer</button>
       <button id="launchBtn" class="launch">Lancer le combat</button>
     </div>
   </header>
@@ -119,7 +119,7 @@
         </table>
         <div class="row-btns">
           <button id="scrollAll" class="ghost">Tout parchotter (150)</button>
-          <button id="resetCaracs" class="ghost">Remettre à zéro</button>
+          <button id="resetCaracs" class="ghost danger">Remettre à zéro</button>
         </div>
 
         <h2>Équipement</h2>
@@ -139,7 +139,7 @@
           <div class="row-btns">
             <button id="ieMax" class="ghost">Jets max</button>
             <button id="ieChange" class="ghost">Changer d'objet</button>
-            <button id="ieRemove" class="ghost">Retirer</button>
+            <button id="ieRemove" class="ghost danger">Retirer</button>
           </div>
         </div>
         <div id="itemPicker" class="picker" hidden>
@@ -184,7 +184,7 @@
           <button class="brush" data-brush="free" role="radio"><i class="sw free"></i><span><strong>Sol</strong><small>Rend une case jouable</small></span></button>
           <button class="brush" data-brush="erase" role="radio"><i class="sw erase"></i><span><strong>Gomme</strong><small>Rend la case d'origine</small></span></button>
         </div>
-        <button id="clearTerrain" class="ghost wide">Effacer toutes les retouches</button>
+        <button id="clearTerrain" class="ghost wide danger">Effacer toutes les retouches</button>
         <p class="note">En combat, active le mode tactique du jeu pour voir les murs ajoutés.</p>
       </section>
     </aside>
@@ -220,7 +220,7 @@
       <div class="fpanel" data-fpanel="keys" hidden>
         <p class="note pad">Une touche sélectionne le sort de la barre (page affichée) ; clique ensuite sa cible. Clique une touche ci-dessous puis appuie sur la nouvelle ; Retour arrière la retire.</p>
         <ul id="keys" class="keys"></ul>
-        <button id="keysReset" class="ghost wide">Remettre les touches par défaut</button>
+        <button id="keysReset" class="ghost wide danger">Remettre les touches par défaut</button>
       </div>
       <div class="fpanel" data-fpanel="fighters" hidden>
         <p class="note pad">Modifie un combattant en plein combat (un état est sauvegardé juste après).</p>
@@ -261,6 +261,7 @@
       </div>
       <footer class="hint" id="prepHint">
         <span id="hint">Sélectionne une carte.</span>
+        <span class="check-wrap"><button id="checkBtn" class="check ok" type="button"><i>✓</i> Prêt à lancer</button><ul id="checkList" class="check-list" hidden></ul></span>
         <span class="legend"><i class="dot red"></i>Ton équipe <i class="dot blue"></i>Adversaires <i class="sw wall"></i>Mur <i class="sw hole"></i>Trou</span>
       </footer>
     </section>
@@ -319,7 +320,7 @@
         <p>Peins des murs, des trous ou du sol sur la carte, ou gomme pour revenir à l'origine. En combat, le mode tactique du jeu montre les murs ajoutés.</p>
         <h4>Onglet Ascension</h4>
         <p>Renseigne la rotation en cours (famille de chaque palier, défis et monstres des étages), puis clique sur un étage pour le préparer : monstres au niveau de l'étage, défis, arène. Le score de l'étage s'affiche dans le journal en fin de combat.</p>
-        <p class="note"><strong>Enregistrer</strong> garde le scénario sur ton ordinateur ; <strong>Ouvrir</strong> le recharge. Le brouillon en cours est conservé même si tu fermes la page.</p>
+        <p class="note"><strong>Enregistrer</strong> garde le scénario sur ton ordinateur ; <strong>Ouvrir</strong> le recharge. Le brouillon en cours est conservé même si tu fermes la page. <strong>Ctrl+Z</strong> annule la dernière modification (terrain, placement, monstres, équipement), <strong>Ctrl+Y</strong> la rétablit. En bas à droite, la pastille <strong>Prêt à lancer</strong> signale ce qui bloque le lancement ou mérite un coup d’œil (personnage hors des cases rouges, objet non porté) ; clique-la pour voir le détail.</p>
       </section>
 
       <section id="aide-combat">
@@ -330,7 +331,7 @@
           <li><strong>Déroulé retenu</strong> ne montre que le chemin qui mène au combat actuel, sans les essais abandonnés. « Garder ce déroulé » lui donne un nom pour le retrouver.</li>
           <li><strong>Sauvegarde rapide</strong> : F2 ; <strong>chargement rapide</strong> : F4.</li>
           <li><strong>Journal</strong> : tout ce qui s'est passé (sorts, dégâts, soins, retraits, états, morts, défis). Une recherche et des filtres (Actions, Dégâts, Soins, Effets) aident à retrouver une ligne.</li>
-          <li><strong>Combattants</strong> : change en plein combat les PV, PA, PM ou la case d'un combattant, retire ses effets, remets ses relances à zéro ou tue-le.</li>
+          <li><strong>Combattants</strong> : PV, PA et PM de chaque combattant, ses états ; sous <em>Modifier</em>, change en plein combat les PV, PA, PM ou la case d'un combattant, retire ses effets, remets ses relances à zéro ou tue-le.</li>
           <li><strong>Raccourcis</strong> : 1 à 0 puis les lettres sélectionnent les sorts de la barre, ² l'arme, Espace finit le tour, Échap annule. Tout est réglable dans cet onglet.</li>
           <li><strong>Recommencer</strong> relance le scénario depuis le placement. <strong>Préparer / Combat</strong> passe d'un mode à l'autre sans couper le jeu.</li>
         </ul>

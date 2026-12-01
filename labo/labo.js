@@ -333,6 +333,7 @@ function renderTeams() {
   renderAllies()
   renderRoster()
   if (challengeList.length) renderChallenges()
+  try { checkSoon() } catch {} // le scénario peut avoir été remplacé d'un bloc (chargement, restauration)
 }
 
 // prochain combattant sans case : d'abord les alliés, puis les adversaires
@@ -624,7 +625,7 @@ function renderSlots() {
     const gid = gidOf(m.items[s.pos]), it = gid && itemMeta[gid]
     const custom = gid && typeof m.items[s.pos] === 'object'
     const bad = gid && slotProblems[s.pos]
-    return `<button class="sl ${pickPos === s.pos || editPos === s.pos ? 'on' : ''} ${custom ? 'custom' : ''} ${bad ? 'bad' : ''}" data-pos="${s.pos}" title="${esc(it ? it.name + ' (niv. ' + it.level + ')' + (custom ? ', retouché' : '') + (bad ? ' : non porté, ' + bad : '') : s.name)}">
+    return `<button class="sl ${it ? 'full' : 'empty'} ${pickPos === s.pos || editPos === s.pos ? 'on' : ''} ${custom ? 'custom' : ''} ${bad ? 'bad' : ''}" data-pos="${s.pos}" title="${esc(it ? it.name + ' (niv. ' + it.level + ')' + (custom ? ', retouché' : '') + (bad ? ' : non porté, ' + bad : '') : s.name)}">
       ${it ? `<img alt="${esc(it.name)}" src="${it.image}">` : esc(s.name)}
       ${it ? `<span class="x" role="button" aria-label="Retirer ${esc(it.name)}">×</span>` : ''}</button>`
   }).join('')
@@ -1315,7 +1316,48 @@ $('#clearTerrain').addEventListener('click', () => { sc.terrain = {}; draw(); ch
 // ------------------------------------------------------------------ scénarios
 const nameInput = $('#scenarioName')
 nameInput.addEventListener('input', () => { sc.name = nameInput.value; changed() })
-function changed() { saveDraft() }
+function changed() { saveDraft(); try { if (!restoring) recordSoon(); checkSoon() } catch {} } // appelé parfois avant l'initialisation de l'historique
+// ---- annuler / rétablir en préparation (Ctrl+Z, Ctrl+Y) : instantanés du scénario, regroupés par 400 ms
+const undoStack = [], redoStack = []
+let lastSnap = null, restoring = false
+const snapOf = () => JSON.stringify(sc)
+function record() {
+  const now = snapOf()
+  if (lastSnap !== null && now !== lastSnap) { undoStack.push(lastSnap); if (undoStack.length > 100) undoStack.shift(); redoStack.length = 0 }
+  lastSnap = now
+}
+const recordSoon = debounce(record, 400)
+async function restoreSnap(snap) {
+  const s = JSON.parse(snap), mapChanged = s.mapId !== sc.mapId
+  restoring = true
+  try {
+    sc = s; armed = null; drag = null
+    nameInput.value = sc.name; turnTimeSel.value = String(sc.turnTime)
+    if (!sc.mapId) { map = null; bg.removeAttribute('src'); $('#empty').hidden = false }
+    else if (mapChanged) await selectMap(sc.mapId, true)
+    if (member != null && member !== 'self' && !sc.allies[member]) setTab('teams')
+    renderTeams(); draw(); updateHint()
+    if (member != null) { renderMember(); refreshPreviewSoon() }
+    saveDraft(); checkSoon()
+  } finally { restoring = false; lastSnap = snapOf() }
+}
+async function undo(back) {
+  record()
+  const from = back ? undoStack : redoStack, to = back ? redoStack : undoStack
+  if (!from.length) return toast(back ? 'Rien à annuler.' : 'Rien à rétablir.')
+  to.push(lastSnap)
+  await restoreSnap(from.pop())
+  toast(back ? 'Modification annulée (Ctrl+Y pour la rétablir).' : 'Modification rétablie.')
+}
+document.addEventListener('keydown', e => {
+  if (mode !== 'prep' || !(e.ctrlKey || e.metaKey) || e.altKey) return
+  const k = e.key.toLowerCase()
+  if (k !== 'z' && k !== 'y') return
+  if (e.target.closest && e.target.closest('input, textarea, select, [contenteditable]')) return // annulation du champ par le navigateur
+  if (!$('#ascModal').hidden) return
+  e.preventDefault()
+  undo(k === 'z' && !e.shiftKey)
+})
 const turnTimeSel = $('#turnTime')
 turnTimeSel.value = '30'
 turnTimeSel.addEventListener('change', () => { sc.turnTime = Number(turnTimeSel.value); changed() })
@@ -1495,9 +1537,64 @@ async function monsterById(id) {
   return list.find(x => x.id === id) || null
 }
 
+// ------------------------------------------------------------------ contrôle avant lancement
+// mêmes règles bloquantes que le serveur (validate), plus des avertissements : case de départ hors des cases rouges, objets non portés
+const previewCache = {}
+async function memberProblems(def, who) {
+  if (!def || !def.items || !Object.keys(def.items).length) return []
+  const key = who + JSON.stringify(def)
+  if (!previewCache[key]) previewCache[key] = api('preview', { method: 'POST', body: { ...def, who } }).then(p => p.problems || []).catch(() => [])
+  return previewCache[key]
+}
+let checkSeq = 0
+async function runCheck() {
+  const seq = ++checkSeq, out = []
+  const err = (t, act) => out.push({ k: 'err', t, act }), warn = (t, act) => out.push({ k: 'warn', t, act })
+  if (!sc.mapId) err('Aucune carte choisie.', () => setTab('map'))
+  else {
+    if (!sc.playerCells.length) err('Ton personnage n\'est pas placé.', () => { setTab('teams'); armed = { kind: 'player' }; renderTeams(); updateHint() })
+    if (!sc.monsters.length) err('Aucun adversaire.', () => { setTab('teams'); $('#monsterSearch').focus() })
+    const um = sc.monsters.filter(m => m.cell == null).length
+    if (um) err(`${um} adversaire${um > 1 ? 's' : ''} à placer.`, () => { setTab('teams'); armed = nextToPlace('monster'); renderTeams(); updateHint() })
+    const ua = sc.allies.filter(a => a.cell == null).length
+    if (ua) err(`${ua} allié${ua > 1 ? 's' : ''} à placer.`, () => { setTab('teams'); armed = nextToPlace(); renderTeams(); updateHint() })
+    const cells = [sc.playerCells[0], ...sc.allies.map(a => a.cell), ...sc.monsters.map(m => m.cell)].filter(c => c != null)
+    if (new Set(cells).size !== cells.length) err('Deux combattants sont sur la même case.')
+    if (map && (map.red || []).length) {
+      const off = [sc.playerCells.length && !map.red.includes(sc.playerCells[0]) ? 'ton personnage' : null,
+        ...sc.allies.filter(a => a.cell != null && !map.red.includes(a.cell)).map(a => a.name)].filter(Boolean)
+      if (off.length) warn(`Hors des cases rouges du jeu : ${off.join(', ')}.`)
+    }
+  }
+  const members = [['self', 'Ton personnage', sc.self], ...sc.allies.map((a, i) => [i, a.name, a])]
+  for (const [w, name, def] of members) {
+    const probs = await memberProblems(def, w === 'self' ? 'self' : 'ally')
+    if (probs.length) warn(`${name} : ${probs.length} objet${probs.length > 1 ? 's' : ''} non porté${probs.length > 1 ? 's' : ''} (${probs.map(p => p.name).join(', ')}).`, () => openMember(w))
+  }
+  if (seq !== checkSeq) return
+  renderCheck(out)
+}
+const checkSoon = debounce(runCheck, 300)
+let checkItems = []
+function renderCheck(list) {
+  checkItems = list
+  const b = $('#checkBtn'), errs = list.filter(x => x.k === 'err').length, warns = list.length - errs
+  b.className = 'check ' + (errs ? 'err' : warns ? 'warn' : 'ok')
+  b.innerHTML = errs ? `<i>✗</i> ${errs} point${errs > 1 ? 's' : ''} bloquant${errs > 1 ? 's' : ''}${warns ? ` · ${warns} à voir` : ''}` : warns ? `<i>!</i> ${warns} point${warns > 1 ? 's' : ''} à voir` : '<i>✓</i> Prêt à lancer'
+  b.setAttribute('aria-label', list.length ? 'Points à vérifier avant le lancement' : 'Scénario prêt à lancer')
+  const ul = $('#checkList')
+  ul.innerHTML = list.length ? list.map((x, i) => `<li class="${x.k}"><i>${x.k === 'err' ? '✗' : '!'}</i><span>${esc(x.t)}</span>${x.act ? `<button class="ghost" data-i="${i}">Voir</button>` : ''}</li>`).join('') : '<li class="ok"><i>✓</i><span>Rien à signaler.</span></li>'
+  ul.querySelectorAll('[data-i]').forEach(x => x.addEventListener('click', () => { ul.hidden = true; checkItems[x.dataset.i].act() }))
+}
+$('#checkBtn').addEventListener('click', e => { e.stopPropagation(); $('#checkList').hidden = !$('#checkList').hidden })
+document.addEventListener('click', e => { if (!e.target.closest('#checkList, #checkBtn')) $('#checkList').hidden = true })
+
 // ------------------------------------------------------------------ lancement
 $('#launchBtn').addEventListener('click', async () => {
   const b = $('#launchBtn')
+  await runCheck()
+  const errs = checkItems.filter(x => x.k === 'err')
+  if (errs.length) { $('#checkList').hidden = false; return toast(errs[0].t, true) }
   b.disabled = true; b.textContent = 'Lancement…'; b.classList.add('busy'); b.setAttribute('aria-busy', 'true')
   try {
     await launch()
@@ -1668,44 +1765,57 @@ function ago(at) {
   const d = new Date(at)
   return s < 86400 ? d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) : d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })
 }
+const openEdits = new Set()
 function renderFighters() {
   const list = states.fighters || []
   const sig = JSON.stringify(list)
   if (ftab !== 'fighters' || sig === fightersSig) return
   // ne pas écraser une saisie en cours
-  if (document.activeElement && document.activeElement.closest && document.activeElement.closest('#fighters')) return
+  if (document.activeElement && document.activeElement.closest && document.activeElement.closest('#fighters input')) return
   fightersSig = sig
   const ul = $('#fighters')
   ul.innerHTML = list.length ? '' : '<li class="empty">Aucun combat en cours.</li>'
-  for (const f of list) {
-    const li = document.createElement('li')
-    if (f.current) li.className = 'cur'
-    li.innerHTML = `<div class="top"><i class="dot ${f.team === 'allies' ? 'red' : 'blue'}"></i><strong>${esc(f.name)}${f.summon ? ' (invocation)' : ''}</strong><small>${f.current ? 'joue' : 'case ' + f.cell}</small></div>
-      <div class="bar"><i style="width:${Math.round(100 * f.life / Math.max(1, f.maxLife))}%"></i></div>
-      <div class="grid">
-        <label>PV<input type="number" data-k="life" value="${f.life}"></label>
-        <label>PV max<input type="number" data-k="maxLife" value="${f.maxLife}"></label>
-        <label>PA<input type="number" data-k="ap" value="${f.ap}"></label>
-        <label>PM<input type="number" data-k="mp" value="${f.mp}"></label>
-      </div>
-      <div class="grid" style="margin-top:4px"><label>Case<input type="number" data-k="cell" value="${f.cell}"></label></div>
-      ${f.states.length ? `<small class="st">États : ${esc(f.states.join(', '))}</small>` : ''}
-      <div class="acts"><button class="ghost" data-a="apply">Appliquer</button><button class="ghost" data-a="dispel" ${f.buffs ? '' : 'disabled'}>Retirer les effets</button><button class="ghost" data-a="cd" title="Relances des sorts et lancers du tour remis à zéro">Relances à zéro</button><button class="ghost" data-a="kill">Tuer</button></div>`
-    const send = async extra => {
-      const body = { id: f.id, ...extra }
-      try { await api('states/edit', { method: 'POST', body }); fightersSig = ''; toast(`${f.name} modifié.`); setTimeout(pollStates, 400) } catch (e) { toast(e.message, true) }
+  const pill = (n, v, max, cls) => `<span class="pill ${cls}"><b>${v}</b>${max != null && max !== v ? `<small>/${max}</small>` : ''} ${n}</span>`
+  for (const side of ['allies', 'enemies']) {
+    const team = list.filter(f => f.team === side)
+    if (!team.length) continue
+    const h = document.createElement('li'); h.className = 'side-head ' + side
+    h.innerHTML = `<span>${side === 'allies' ? 'Ton équipe' : 'Adversaires'}</span><small>${team.length} en vie</small>`; ul.append(h)
+    for (const f of team) {
+      const li = document.createElement('li')
+      li.className = 'fc ' + side + (f.current ? ' cur' : '')
+      const p = Math.max(0, Math.min(100, Math.round(100 * f.life / Math.max(1, f.maxLife))))
+      li.innerHTML = `<div class="top"><strong>${esc(f.name)}</strong>${f.summon ? '<em class="badge sum">invocation</em>' : ''}${f.current ? '<em class="badge cur">joue</em>' : ''}<small>case ${f.cell}</small></div>
+        <div class="hpline"><span class="hpb big ${side === 'allies' ? 'ally' : 'foe'}${p <= 25 ? ' low' : ''}"><i style="width:${p}%"></i></span><span class="hpt"><b>${f.life}</b> / ${f.maxLife} PV</span></div>
+        <div class="pills">${pill('PA', f.ap, f.maxAp, 'ap')}${pill('PM', f.mp, f.maxMp, 'mp')}</div>
+        ${f.states.length ? `<div class="sts">${f.states.map(x => `<span class="st${/^★/.test(x) ? ' vuln' : ''}">${esc(x)}</span>`).join('')}</div>` : ''}
+        <details class="fedit"${openEdits.has(f.id) ? ' open' : ''}><summary>Modifier</summary>
+          <div class="grid">
+            <label>PV<input type="number" data-k="life" value="${f.life}"></label>
+            <label>PV max<input type="number" data-k="maxLife" value="${f.maxLife}"></label>
+            <label>PA<input type="number" data-k="ap" value="${f.ap}"></label>
+            <label>PM<input type="number" data-k="mp" value="${f.mp}"></label>
+            <label>Case<input type="number" data-k="cell" value="${f.cell}"></label>
+          </div>
+          <div class="acts"><button class="ghost accent" data-a="apply">Appliquer</button><button class="ghost" data-a="dispel" ${f.buffs ? '' : 'disabled'}>Retirer les effets</button><button class="ghost" data-a="cd" title="Relances des sorts et lancers du tour remis à zéro">Relances à zéro</button><button class="ghost danger" data-a="kill">Tuer</button></div>
+        </details>`
+      li.querySelector('details').addEventListener('toggle', e => { e.target.open ? openEdits.add(f.id) : openEdits.delete(f.id) })
+      const send = async extra => {
+        const body = { id: f.id, ...extra }
+        try { await api('states/edit', { method: 'POST', body }); fightersSig = ''; toast(`${f.name} modifié.`); setTimeout(pollStates, 400) } catch (e) { toast(e.message, true) }
+      }
+      li.querySelector('[data-a="apply"]').addEventListener('click', () => {
+        const v = {}
+        li.querySelectorAll('input').forEach(i => { if (Number(i.value) !== f[i.dataset.k]) v[i.dataset.k] = Number(i.value) })
+        if (!Object.keys(v).length) return toast('Rien à changer.')
+        document.activeElement.blur(); send(v)
+      })
+      li.querySelector('[data-a="dispel"]').addEventListener('click', () => send({ dispel: true }))
+      li.querySelector('[data-a="kill"]').addEventListener('click', () => send({ kill: true }))
+      li.querySelector('[data-a="cd"]').addEventListener('click', () => send({ cooldowns: true }))
+      li.querySelectorAll('input').forEach(i => i.addEventListener('keydown', e => { if (e.key === 'Enter') li.querySelector('[data-a="apply"]').click() }))
+      ul.append(li)
     }
-    li.querySelector('[data-a="apply"]').addEventListener('click', () => {
-      const v = {}
-      li.querySelectorAll('input').forEach(i => { if (Number(i.value) !== f[i.dataset.k]) v[i.dataset.k] = Number(i.value) })
-      if (!Object.keys(v).length) return toast('Rien à changer.')
-      document.activeElement.blur(); send(v)
-    })
-    li.querySelector('[data-a="dispel"]').addEventListener('click', () => send({ dispel: true }))
-    li.querySelector('[data-a="kill"]').addEventListener('click', () => send({ kill: true }))
-    li.querySelector('[data-a="cd"]').addEventListener('click', () => send({ cooldowns: true }))
-    li.querySelectorAll('input').forEach(i => i.addEventListener('keydown', e => { if (e.key === 'Enter') li.querySelector('[data-a="apply"]').click() }))
-    ul.append(li)
   }
 }
 
@@ -1881,3 +1991,40 @@ document.addEventListener('keydown', e => {
   document.addEventListener('focusin', e => { const el = e.target.closest && e.target.closest('button[aria-label], button[data-tip]'); if (el && el.matches(':focus-visible')) { owner = el; show(el) } })
   document.addEventListener('focusout', hide)
 })()
+
+// ---- surlignage du texte cherché dans les listes de résultats (sans tenir compte des accents ni de la casse)
+;(() => {
+  const PAIRS = [['#presetResults', '#presetSearch'], ['#mapResults', '#mapSearch'], ['#monsterResults', '#monsterSearch'], ['#itemResults', '#itemSearch'], ['#log', '#logSearch']]
+  const fold = ch => ch.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+  function mark(root, q) {
+    q = fold(q.trim())
+    root.querySelectorAll('mark.hl').forEach(m => m.replaceWith(m.textContent))
+    root.normalize()
+    if (q.length < 2) return
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, { acceptNode: n => n.parentElement.closest('.preset-kinds, .origin, .badge, .r, mark') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT })
+    const nodes = []; while (walker.nextNode()) nodes.push(walker.currentNode)
+    for (const node of nodes) {
+      const t = node.textContent
+      let f = '', map = []
+      for (let i = 0; i < t.length; i++) { const x = fold(t[i]); for (let j = 0; j < x.length; j++) map.push(i); f += x }
+      let at = f.indexOf(q); if (at < 0) continue
+      const frag = document.createDocumentFragment(); let last = 0
+      while (at >= 0) {
+        const a = map[at], b = map[at + q.length - 1] + 1
+        if (a >= last) { frag.append(t.slice(last, a)); const m = document.createElement('mark'); m.className = 'hl'; m.textContent = t.slice(a, b); frag.append(m); last = b }
+        at = f.indexOf(q, at + q.length)
+      }
+      frag.append(t.slice(last)); node.replaceWith(frag)
+    }
+  }
+  for (const [list, input] of PAIRS) {
+    const root = $(list), inp = $(input)
+    if (!root || !inp) continue
+    let busy = false
+    const run = () => { if (busy) return; busy = true; obs.disconnect(); try { mark(root, inp.value || '') } finally { obs.observe(root, { childList: true, subtree: true }); busy = false } }
+    const obs = new MutationObserver(() => requestAnimationFrame(run))
+    obs.observe(root, { childList: true, subtree: true })
+    inp.addEventListener('input', () => requestAnimationFrame(run))
+  }
+})()
+lastSnap = snapOf(); checkSoon()

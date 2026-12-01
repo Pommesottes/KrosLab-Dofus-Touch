@@ -158,6 +158,13 @@ Les fichiers sont à la racine de `dossier du projet`. Node.js, dépendances `pr
   - serveur : `LABO_SERVEUR=1` (personne n'est local), systemd cloisonné (`NoNewPrivileges`, `ProtectSystem=full`, `UMask=0077`…), SSH sans mot de passe ni root, fail2ban, mises à jour automatiques, `IdentitiesOnly` dans les scripts.
 
   La clé SSH est créée sans phrase de passe, sinon chaque script la redemanderait plusieurs fois : elle est protégée par le compte Windows.
+- **Interface (30 novembre 2026)**, `labo/labo.css` (blocs « finitions » et « contraste » en fin de fichier) et `labo/labo.js` :
+  - boutons en relief qui s'enfoncent au clic ; trois niveaux : `.launch` (vert plein), `.ghost` (relief clair, bord `--btn-edge`), `.ghost.accent` (Enregistrer, Appliquer) et `.ghost.danger` (Remettre à zéro, Retirer, Effacer les retouches, Tuer) ; emplacements d'équipement `.sl.empty` en pointillés, `.sl.full` en cadre plein ;
+  - info-bulles maison (`title` déplacé en `data-tip`, IIFE en fin de `labo.js`), bandeau de la fiche d'un membre à la couleur de sa classe (`breedColor`), roue sur « Lancer le combat » ;
+  - journal : en-têtes de tour fixes, couleur par type de ligne (`logKind`), recherche et filtres (`logFilter`) ; liste des états avec barres de PV ; onglet Combattants en cartes (barres de PV, pastilles PA/PM, états, édition repliée dans `<details>`, ouverture gardée par `openEdits`) ;
+  - texte cherché surligné (`mark.hl`, sans accents ni casse) dans les préconfigurations, cartes, monstres, objets et le journal : un `MutationObserver` par liste (`PAIRS`) ;
+  - contrôle avant lancement (`runCheck`, pastille `#checkBtn` dans la barre du bas) : mêmes règles bloquantes que `validate` côté serveur, plus des avertissements (personnage ou allié hors des cases rouges, objets non portés d'après `preview`, mis en cache). Le lancement s'arrête sur un point bloquant ;
+  - Ctrl+Z / Ctrl+Y en Préparer (pas dans un champ de saisie) : `changed()` enregistre l'état précédent du scénario, regroupé par 400 ms, 100 pas au plus (`undoStack`, `restoreSnap`).
 - **Document de tests manuels** (Claude Docs) : https://claude.ai/artifact/9vTNX5yKc3x2BP5vDgCrmm. Préconfigurations, boss, monstres des salles de boss, sorts de classe, équipement, outils du labo, avec des colonnes à remplir.
 
 ## Lancer et tester
