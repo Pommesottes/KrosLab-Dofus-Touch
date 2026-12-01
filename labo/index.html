@@ -203,7 +203,20 @@
         <button role="tab" data-ftab="fighters" aria-selected="false">Combattants</button>
         <button role="tab" data-ftab="keys" aria-selected="false">Raccourcis</button>
       </nav>
-      <div class="fpanel" data-fpanel="log" hidden><ol id="log" class="log"></ol><p id="logEmpty" class="empty pad">Le journal du combat s'affichera ici.</p></div>
+      <div class="fpanel" data-fpanel="log" hidden>
+        <div class="log-tools">
+          <input id="logSearch" type="search" placeholder="Chercher un nom, un sort…" aria-label="Chercher dans le journal">
+          <div class="seg" role="radiogroup" aria-label="Lignes affichées">
+            <button data-lfilter="all" role="radio" aria-checked="true">Tout</button>
+            <button data-lfilter="act" role="radio" aria-checked="false" data-tip="Sorts, coups d'arme et déplacements">Actions</button>
+            <button data-lfilter="dmg" role="radio" aria-checked="false">Dégâts</button>
+            <button data-lfilter="heal" role="radio" aria-checked="false">Soins</button>
+            <button data-lfilter="fx" role="radio" aria-checked="false" data-tip="États, bonus, malus et défis">Effets</button>
+          </div>
+        </div>
+        <ol id="log" class="log"></ol>
+        <button id="logBottom" class="ghost log-bottom" hidden>↓ Dernières lignes</button>
+        <p id="logEmpty" class="empty pad">Le journal du combat s'affichera ici.</p></div>
       <div class="fpanel" data-fpanel="keys" hidden>
         <p class="note pad">Une touche sélectionne le sort de la barre (page affichée) ; clique ensuite sa cible. Clique une touche ci-dessous puis appuie sur la nouvelle ; Retour arrière la retire.</p>
         <ul id="keys" class="keys"></ul>
@@ -316,7 +329,7 @@
           <li><strong>États</strong> : un état est sauvegardé au début de chaque tour et après chacune de tes actions. Clique sur un état pour reprendre exactement à cet instant (PV, PA/PM, positions, effets). « Sauvegarder l'état » en ajoute un à la main.</li>
           <li><strong>Déroulé retenu</strong> ne montre que le chemin qui mène au combat actuel, sans les essais abandonnés. « Garder ce déroulé » lui donne un nom pour le retrouver.</li>
           <li><strong>Sauvegarde rapide</strong> : F2 ; <strong>chargement rapide</strong> : F4.</li>
-          <li><strong>Journal</strong> : tout ce qui s'est passé (sorts, dégâts, soins, retraits, états, morts, défis).</li>
+          <li><strong>Journal</strong> : tout ce qui s'est passé (sorts, dégâts, soins, retraits, états, morts, défis). Une recherche et des filtres (Actions, Dégâts, Soins, Effets) aident à retrouver une ligne.</li>
           <li><strong>Combattants</strong> : change en plein combat les PV, PA, PM ou la case d'un combattant, retire ses effets, remets ses relances à zéro ou tue-le.</li>
           <li><strong>Raccourcis</strong> : 1 à 0 puis les lettres sélectionnent les sorts de la barre, ² l'arme, Espace finit le tour, Échap annule. Tout est réglable dans cet onglet.</li>
           <li><strong>Recommencer</strong> relance le scénario depuis le placement. <strong>Préparer / Combat</strong> passe d'un mode à l'autre sans couper le jeu.</li>

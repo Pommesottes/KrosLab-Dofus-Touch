@@ -524,9 +524,14 @@ async function openMember(w) {
   renderMember(); refreshPreview()
 }
 $('#memberBack').addEventListener('click', () => { member = null; setTab('teams') })
+// ------------------------------------------------------------------ couleur de chaque classe (bandeau de la fiche d'un membre)
+function breedColor(id) { return ({ 1: '#D4A62A', 2: '#3FAF8F', 3: '#B8862F', 4: '#8E7BC8', 5: '#4C7FD1', 6: '#D9822B', 7: '#E06BA0', 8: '#D94B3A', 9: '#6BAE3D',
+  10: '#4E9A3A', 11: '#C23B44', 12: '#6BB6C9', 13: '#C9603A', 14: '#A585D0', 15: '#3E9AA8', 16: '#4FB3A0', 17: '#7C7FE0', 18: '#B07D45' })[id] }
 function renderMember() {
   const m = memberDef(member)
   const self = member === 'self'
+  const bid = self ? (status && status.connected ? status.character.breedId : 0) : m.breed
+  $('[data-panel="member"]').style.setProperty('--breed', breedColor(bid) || 'var(--accent)')
   $('#memberName').textContent = self ? (status && status.connected ? status.character.name : 'Ton personnage') : m.name
   $('#memberSub').textContent = self ? (status && status.connected ? status.character.breed : '') : `${breedName(m.breed)} ${m.sex ? '♀' : '♂'}`
   $('#memberLevel').value = m.level || (self && status && status.connected ? status.character.level : 1)
@@ -1493,11 +1498,11 @@ async function monsterById(id) {
 // ------------------------------------------------------------------ lancement
 $('#launchBtn').addEventListener('click', async () => {
   const b = $('#launchBtn')
-  b.disabled = true; b.textContent = 'Lancement…'
+  b.disabled = true; b.textContent = 'Lancement…'; b.classList.add('busy'); b.setAttribute('aria-busy', 'true')
   try {
     await launch()
   } catch (e) { toast(e.message, true) }
-  finally { b.disabled = false; b.textContent = 'Lancer le combat' }
+  finally { b.disabled = false; b.textContent = 'Lancer le combat'; b.classList.remove('busy'); b.removeAttribute('aria-busy') }
 })
 async function launch() {
   const r = await api('launch', { method: 'POST', body: payload() })
@@ -1578,13 +1583,16 @@ function renderStates() {
   for (const x of list) {
     if (x.round !== round) {
       round = x.round
-      const h = document.createElement('li'); h.className = 'round'; h.textContent = `Tour ${round}${x.scenario ? ' · ' + x.scenario : ''}`; ol.append(h)
+      let n = 0; for (let i = list.indexOf(x); i < list.length && list[i].round === round; i++) n++ // états de ce groupe seulement (pas ceux d'autres combats)
+      const h = document.createElement('li'); h.className = 'round'; h.innerHTML = `<span>Tour ${round}${x.scenario ? ' · ' + esc(x.scenario) : ''}</span><small>${n} état${n > 1 ? 's' : ''}</small>`; ol.append(h)
     }
     const li = document.createElement('li')
     if (x.id === loadedState) li.className = 'current'
     const label = x.label.replace(/^Tour \d+ : /, '')
-    const life = (x.life || []).map(l => `${l.name} ${l.life}/${l.maxLife}`).join(' · ')
-    li.innerHTML = `<button title="Reprendre le combat à cet instant"><i class="k ${x.kind}"></i><span class="lbl"><span>${esc(label)}</span><small>${esc(life)}</small></span><span class="load">Charger</span></button>`
+    const bars = (x.life || []).map(l => { const p = Math.max(0, Math.min(100, Math.round(100 * l.life / Math.max(1, l.maxLife))))
+      return `<span class="hpb ${l.team === 0 || l.team === 'allies' ? 'ally' : 'foe'}${p <= 25 ? ' low' : ''}" data-tip="${esc(l.name)} : ${l.life} / ${l.maxLife} PV"><i style="width:${p}%"></i></span>` }).join('')
+    const badges = (x.id === loadedState ? '<em class="badge cur">Actuel</em>' : '') + (x.pinned ? '<em class="badge pin">Gardé</em>' : '')
+    li.innerHTML = `<button aria-label="Reprendre le combat à cet instant"><i class="k ${x.kind}"></i><span class="lbl"><span class="t">${esc(label)}${badges}</span><span class="hp">${bars}</span></span><span class="side"><time>${ago(x.at)}</time><span class="load">Charger ▸</span></span></button>`
     li.querySelector('button').addEventListener('click', () => loadState(x))
     ol.append(li)
   }
@@ -1599,19 +1607,66 @@ $$('[data-ftab]').forEach(b => b.addEventListener('click', () => {
   renderLog(); renderFighters()
 }))
 let logSig = '', fightersSig = ''
+let logFilter = 'all'
+function logKind(t) {
+  const s = t.trim()
+  if (/^— /.test(t)) return 'turn'
+  if (s.startsWith('✎')) return 'edit'
+  if (s.startsWith('✝') || / meurt\b/.test(s)) return 'death'
+  if (s.startsWith('✗')) return 'fail'
+  if (s.startsWith('★')) return 'star'
+  if (/: −\d+ PV/.test(s)) return 'dmg'
+  if (/: \+\d+ PV/.test(s)) return 'heal'
+  if (!/^\s/.test(t) && / (lance|frappe avec) /.test(t)) return /frappe avec/.test(t) ? 'weapon' : 'cast'
+  if (!/^\s/.test(t) && / se déplace /.test(t)) return 'move'
+  return 'fx'
+}
+const LOG_FILTER = { act: k => ['cast', 'weapon', 'move'].includes(k), dmg: k => k === 'dmg' || k === 'death', heal: k => k === 'heal', fx: k => ['fx', 'fail', 'star', 'edit'].includes(k) }
+const LOG_ICON = { cast: '✦', weapon: '⚔', move: '➜' }
+function logHtml(t) {
+  return esc(t.trim()).replace(/([−+]\d+)( PV max| PV| PA| PM| PO| ?%)?/g, (m, n, u) => `<b class="${n[0] === '+' ? 'up' : 'down'}">${n}${u || ''}</b>`)
+}
 function renderLog() {
   const log = states.log || []
   $('#logEmpty').hidden = log.length > 0
-  const sig = log.length + ':' + (log.length ? log[log.length - 1].t : '')
+  const q = ($('#logSearch').value || '').trim().toLowerCase()
+  const sig = log.length + ':' + (log.length ? log[log.length - 1].t : '') + '|' + logFilter + '|' + q
   if (sig === logSig || ftab !== 'log') return
   logSig = sig
   const ol = $('#log')
-  const atBottom = ol.scrollTop + ol.clientHeight >= ol.scrollHeight - 30
+  const atBottom = !ol.dataset.seen || ol.scrollTop + ol.clientHeight >= ol.scrollHeight - 30
+  const keep = LOG_FILTER[logFilter]
   ol.innerHTML = log.map(l => {
-    const cls = l.t.startsWith('—') ? 'turn' : l.t.startsWith('✎') ? 'edit' : /: −\d+ PV/.test(l.t) ? 'dmg' : /: \+\d+ PV/.test(l.t) ? 'heal' : ''
-    return `<li class="${cls}">${esc(l.t)}</li>`
+    const k = logKind(l.t)
+    if (k === 'turn') {
+      const m = l.t.match(/^— Tour (\d+) : (.*?)(?: \((\d+)\/(\d+) PV\))? —$/)
+      return m ? `<li class="turn"><span class="r">Tour ${m[1]}</span><strong>${esc(m[2])}</strong>${m[3] ? `<small>${m[3]} / ${m[4]} PV</small>` : ''}</li>`
+        : `<li class="turn"><strong>${esc(l.t.replace(/^— | —$/g, ''))}</strong></li>`
+    }
+    if (keep && !keep(k)) return ''
+    if (q && !l.t.toLowerCase().includes(q)) return ''
+    const sub = /^\s/.test(l.t) ? ' sub' : ''
+    return `<li class="${k}${sub}">${LOG_ICON[k] ? `<i class="ic">${LOG_ICON[k]}</i>` : ''}<span>${logHtml(l.t)}</span></li>`
   }).join('')
   if (atBottom) ol.scrollTop = ol.scrollHeight
+  ol.dataset.seen = '1'
+  $('#logBottom').hidden = ol.scrollTop + ol.clientHeight >= ol.scrollHeight - 30
+}
+$$('[data-lfilter]').forEach(b => b.addEventListener('click', () => {
+  logFilter = b.dataset.lfilter
+  $$('[data-lfilter]').forEach(x => x.setAttribute('aria-checked', String(x === b)))
+  logSig = ''; renderLog()
+}))
+$('#logSearch').addEventListener('input', () => { logSig = ''; renderLog() })
+$('#log').addEventListener('scroll', e => { const o = e.target; $('#logBottom').hidden = o.scrollTop + o.clientHeight >= o.scrollHeight - 30 })
+$('#logBottom').addEventListener('click', () => { const o = $('#log'); o.scrollTo({ top: o.scrollHeight, behavior: 'smooth' }) })
+function ago(at) {
+  if (!at) return ''
+  const s = Math.round((Date.now() - at) / 1000)
+  if (s < 60) return "à l'instant"
+  if (s < 3600) return `il y a ${Math.round(s / 60)} min`
+  const d = new Date(at)
+  return s < 86400 ? d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) : d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })
 }
 function renderFighters() {
   const list = states.fighters || []
@@ -1666,9 +1721,9 @@ async function loadState(x) {
 $('#saveState').addEventListener('click', async () => {
   try { await api('states/save', { method: 'POST', body: {} }); toast('État sauvegardé.'); pollStates() } catch (e) { toast(e.message, true) }
 })
-$$('.seg button').forEach(b => b.addEventListener('click', () => {
+$$('[data-filter]').forEach(b => b.addEventListener('click', () => {
   stateFilter = b.dataset.filter
-  $$('.seg button').forEach(x => x.setAttribute('aria-checked', x === b))
+  $$('[data-filter]').forEach(x => x.setAttribute('aria-checked', x === b))
   renderStates()
 }))
 $('#keepPath').addEventListener('click', async () => {
@@ -1797,3 +1852,32 @@ document.addEventListener('keydown', e => {
   e.preventDefault()
   try { gameFrame.contentWindow.postMessage({ laboKey: e.code }, location.origin) } catch {}
 })
+
+
+// ------------------------------------------------------------------ info-bulles des boutons d'icône (aria-label ou title), plus rapides que celles du navigateur
+;(() => {
+  const tip = document.createElement('div'); tip.className = 'tip'; tip.setAttribute('role', 'tooltip'); tip.hidden = true; document.body.append(tip)
+  let timer = null, owner = null
+  const textOf = el => el.dataset.tip || el.getAttribute('aria-label') || ''
+  const show = el => {
+    const t = textOf(el); if (!t || el.textContent.trim() === t) return
+    tip.textContent = t; tip.hidden = false
+    const r = el.getBoundingClientRect(), w = tip.offsetWidth, h = tip.offsetHeight
+    let x = r.left + r.width / 2 - w / 2, y = r.bottom + 8
+    if (y + h > innerHeight - 4) y = r.top - h - 8
+    tip.style.left = Math.max(4, Math.min(innerWidth - w - 4, x)) + 'px'; tip.style.top = y + 'px'
+  }
+  const hide = () => { clearTimeout(timer); timer = null; owner = null; tip.hidden = true }
+  document.addEventListener('pointerover', e => {
+    const el = e.target.closest && e.target.closest('button[title], button[aria-label], [role=button][aria-label], [data-tip]')
+    if (el === owner) return
+    hide(); if (!el) return
+    // le title natif ferait une seconde bulle : on le garde dans data-tip
+    if (el.hasAttribute('title')) { el.dataset.tip = el.getAttribute('title'); el.removeAttribute('title') }
+    owner = el; timer = setTimeout(() => show(el), 350)
+  })
+  document.addEventListener('pointerdown', hide, true)
+  document.addEventListener('scroll', hide, true)
+  document.addEventListener('focusin', e => { const el = e.target.closest && e.target.closest('button[aria-label], button[data-tip]'); if (el && el.matches(':focus-visible')) { owner = el; show(el) } })
+  document.addEventListener('focusout', hide)
+})()
