@@ -317,26 +317,6 @@ const CALLS = {
   disconnecting(s) { s.spark.end() },
 }
 
-// Chaque visiteur (session.owner, posé par server.js : « local » ou un ami passé par le code d'accès) a ses personnages.
-const ownerOf = c => c.owner || 'local'
-const mine = s => db.characters.filter(c => ownerOf(c) === (s.owner || 'local'))
-// Premier passage d'un ami : un Féca niveau 200 à son nom (classe et sexe se changent dans le labo)
-async function defaultCharacter(s) {
-  const breeds = await exports.getClass('Breeds'), b = breeds[1]
-  const look = parseLook(b.maleLook)
-  const heads = await exports.getClass('Heads').catch(() => ({}))
-  const head = Object.values(heads).find(h => h.breed === b.id && Number(h.gender) === 0)
-  if (head && head.skins) look.skins.push(Number(String(head.skins).split(',')[0]))
-  if (!look.indexedColors.length) look.indexedColors = (b.maleColors || []).map((col, k) => ((k + 1) << 24) | (col & 0xFFFFFF))
-  let name = String(s.ownerName || 'Ami').replace(/[^\p{L}\p{N}-]+/gu, '').slice(0, 18) || 'Ami'
-  while (db.characters.some(c => c.name.toLowerCase() === name.toLowerCase())) name = name.replace(/-d+$/, '') + '-' + Math.floor(Math.random() * 900 + 100)
-  const c = { id: db.nextId++, owner: s.owner, name, breed: b.id, sex: false, level: 200, kamas: 0,
-    mapId: START.mapId, cellId: START.cellId, direction: 3, look, xp: XP[199], base: {}, scroll: {}, spellGrades: {} }
-  db.characters.push(c)
-  saveDb()
-  log(`personnage créé pour ${s.ownerName || s.owner} : ${c.name}`)
-}
-
 function serverInfo() {
   return T('GameServerInformations', {
     id: SERVER.id, status: 3, completion: 0, isSelectable: true, isLocked: false, isNewPlayersAllowed: true,
@@ -402,7 +382,7 @@ const HANDLERS = {
     s.send('TrustStatusMessage', { trusted: true, certified: true })
   },
 
-  async CharactersListRequestMessage(s) { if (!mine(s).length) await defaultCharacter(s); sendCharacterList(s) },
+  CharactersListRequestMessage(s) { sendCharacterList(s) },
 
   CharacterNameSuggestionRequestMessage(s) {
     const pick = a => a[Math.floor(Math.random() * a.length)]
@@ -431,7 +411,6 @@ const HANDLERS = {
       look: { bonesId: m ? Number(m[1]) : 1, skins, indexedColors: (d.colors || []).map((col, i) => col === -1 ? -1 : ((i + 1) << 24) | (col & 0xFFFFFF)).filter(x => x !== -1),
         scales: [scale ? Number(scale[1]) : 100], subentities: [] }
     }
-    if (s.owner && s.owner !== 'local') c.owner = s.owner
     db.characters.push(c)
     saveDb()
     log(`personnage créé : ${c.name} (classe ${c.breed})`)
@@ -440,7 +419,7 @@ const HANDLERS = {
   },
 
   CharacterDeletionRequestMessage(s, d) {
-    db.characters = db.characters.filter(c => c.id !== d.characterId || ownerOf(c) !== (s.owner || 'local'))
+    db.characters = db.characters.filter(c => c.id !== d.characterId)
     saveDb()
     sendCharacterList(s)
   },
@@ -1059,7 +1038,7 @@ async function breedSpells(c) {
 exports.breedSpells = breedSpells
 
 function sendCharacterList(s) {
-  s.send('CharactersListMessage', { hasStartupActions: false, characters: mine(s).map(baseInfos) })
+  s.send('CharactersListMessage', { hasStartupActions: false, characters: db.characters.map(baseInfos) })
 }
 
 // Sauvegardes d'état du labo : gardées par personnage dans save/labo/_etats.json (survivent au redémarrage)
@@ -1080,7 +1059,7 @@ if (!global.__laboStatesTimer) global.__laboStatesTimer = setInterval(() => {
 }, 5000)
 
 async function selectCharacter(s, d) {
-  const c = mine(s).find(x => x.id === d.id)
+  const c = db.characters.find(x => x.id === d.id)
   if (!c) return s.send('CharacterSelectedErrorMessage')
   s.character = c
   s.labStates = exports.labStatesFor(c.id)

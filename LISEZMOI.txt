@@ -43,12 +43,6 @@ Partager un scenario :
   - Ouvrir > "Importer un fichier", ou glisser le fichier sur la page : le scenario remplace celui en cours,
     clique sur Enregistrer pour le garder
 
-Ouvrir le labo a des amis (gratuit, 24 h/24, rien a installer de leur cote) :
-  - labo sur une machine gratuite d Oracle Cloud : guide pas a pas dans serveur\LISEZMOI.txt
-  - entre avec ton code administrateur : bouton "Partager" (lien, code des amis, message tout pret)
-  - chaque ami a son personnage, ses scenarios et ses sauvegardes ; le labo de ce PC reste a part
-  - mise a jour apres un commit : serveur\mettre_a_jour_serveur.bat
-
 Au premier lancement, le cache (cartes, graphismes), les donnees et les personnages
 sont repris automatiquement du dossier voisin "DT Local" s il existe.
 

@@ -4,14 +4,10 @@
 const fs = require('fs')
 const path = require('path')
 
-let X = null // { getGame, sessions, getClass, loadMapFile, log, ROOT, assetsVersion, who, access }
+let X = null // { getGame, sessions, getClass, loadMapFile, log, ROOT, assetsVersion }
 exports.init = x => { X = x }
 
-// Visiteur de la requête en cours (server.js : AsyncLocalStorage). « local » = celui qui lance le labo sur son PC ;
-// un ami passé par le code d'accès a ses propres scénarios, terrain, rotation et personnage.
-const who = () => (X.who && X.who()) || { owner: 'local' }
-const LOCAL_DIR = () => path.join(X.ROOT, 'save', 'labo')
-const DIR = () => { const o = who().owner; return o === 'local' ? LOCAL_DIR() : path.join(LOCAL_DIR(), 'comptes', o) }
+const DIR = () => path.join(X.ROOT, 'save', 'labo')
 const ACTIVE = () => path.join(DIR(), '_terrain_actif.json')
 
 const norm = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
@@ -19,17 +15,16 @@ const slug = s => norm(s).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slic
 const fail = (error, status = 400) => ({ error, status })
 
 // ------------------------------------------------------------------ terrain actif (carte servie retouchée au client)
-const actives = {} // par visiteur
+let active = null
 function loadActive() {
-  const o = who().owner
-  if (actives[o]) return actives[o]
-  try { actives[o] = JSON.parse(fs.readFileSync(ACTIVE(), 'utf8')) } catch { actives[o] = { mapId: 0, terrain: {} } }
-  return actives[o]
+  if (active) return active
+  try { active = JSON.parse(fs.readFileSync(ACTIVE(), 'utf8')) } catch { active = { mapId: 0, terrain: {} } }
+  return active
 }
 function setActive(mapId, terrain) {
-  actives[who().owner] = { mapId, terrain: terrain || {} }
+  active = { mapId, terrain: terrain || {} }
   fs.mkdirSync(DIR(), { recursive: true })
-  fs.writeFileSync(ACTIVE(), JSON.stringify(actives[who().owner]))
+  fs.writeFileSync(ACTIVE(), JSON.stringify(active))
 }
 exports.patchMap = function (mapId, buf) {
   const a = loadActive()
@@ -178,16 +173,15 @@ async function listBreeds() {
 
 // ------------------------------------------------------------------ session de jeu
 function currentSession() {
-  const o = who().owner
-  return [...X.sessions].filter(s => s.character && s.mode === 'game' && (s.owner || 'local') === o).sort((a, b) => b.openedAt - a.openedAt)[0] || null
+  return [...X.sessions].filter(s => s.character && s.mode === 'game').sort((a, b) => b.openedAt - a.openedAt)[0] || null
 }
 async function status() {
-  const s = currentSession(), w = who(), me = { local: w.owner === 'local', user: w.name || null }
-  if (!s) return { connected: false, ...me }
+  const s = currentSession()
+  if (!s) return { connected: false }
   const c = s.character
   const breeds = await X.getClass('Breeds')
   return { connected: true, character: { name: c.name, level: c.level, breed: (breeds[c.breed] || {}).shortNameId || '', breedId: c.breed, sex: !!c.sex },
-    inFight: !!s.fight, last: s.labLast || null, ...me }
+    inFight: !!s.fight, last: s.labLast || null }
 }
 
 // ------------------------------------------------------------------ scénarios
@@ -510,7 +504,7 @@ async function states(method, id, action, body) {
 // défis et monstres par étage) est saisie en texte (save/labo/_ascension.json), facile à recopier d'un guide ou à partager.
 const ASC_FILE = () => path.join(DIR(), '_ascension.json')
 // un ami qui n'a pas encore écrit de rotation part de celle du propriétaire du labo
-const ascRead = () => { for (const f of [ASC_FILE(), path.join(LOCAL_DIR(), '_ascension.json')]) { try { return JSON.parse(fs.readFileSync(f, 'utf8')) } catch {} } return { text: '', layouts: {} } }
+const ascRead = () => { try { return JSON.parse(fs.readFileSync(ASC_FILE(), 'utf8')) } catch { return { text: '', layouts: {} } } }
 const ascWrite = d => { fs.mkdirSync(DIR(), { recursive: true }); fs.writeFileSync(ASC_FILE(), JSON.stringify(d, null, 1)) }
 // niveau des monstres d'un étage, comme le client (ToaData.getMonsterLevelScaled : BASE_MONSTER_LEVEL 75, MAX 325, 100 paliers)
 const ascLevel = e => Math.floor(75 + e * (325 - 75) / 100)
@@ -746,14 +740,8 @@ async function ascension(method, arg, sub, body) {
 exports.api = async function (method, route, q, body) {
   const [head, arg] = route.split('/')
   if (head === 'status') return status()
-  // partage : code d'accès et amis (seulement depuis le PC qui lance le labo)
-  if (head === 'acces') {
-    if (who().owner !== 'local') return fail('Réservé au PC qui lance le labo.', 403)
-    return X.access(method, arg, body || {})
-  }
   // journal du serveur (labo.log) pour les tests par script : lignes après « since », filtrées par « grep » (expression régulière)
   if (head === 'log') {
-    if (who().owner !== 'local') return fail('Réservé au PC qui lance le labo.', 403)
     let lines = []
     try { lines = require('fs').readFileSync(require('path').join(__dirname, 'labo.log'), 'utf8').split(/\r?\n/).filter(Boolean) } catch (e) {}
     const since = Number(q.since) || 0, re = q.grep ? new RegExp(q.grep, 'i') : null

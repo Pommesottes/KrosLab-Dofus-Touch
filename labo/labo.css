@@ -443,18 +443,6 @@ body.dropping .layout { outline: 3px dashed var(--accent); outline-offset: -6px;
 .help .steps li::marker { color: var(--accent); font-weight: 700; }
 .modal-tools .chip-link { padding: 4px 10px; font-size: 13px; border-radius: 14px; }
 
-/* fenêtre Partager */
-.share section { margin: 0 0 18px; }
-.share h4 { margin: 0 0 6px; font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
-.share-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-.share-row code, .share-msg { flex: 1 1 220px; padding: 8px 10px; border-radius: 8px; background: rgba(127,127,127,.12); word-break: break-all; user-select: all; }
-.share-code { font-size: 22px; letter-spacing: .15em; font-weight: 700; }
-.share-users { list-style: none; margin: 0; padding: 0; }
-.share-users li { display: flex; gap: 10px; align-items: center; padding: 6px 0; border-bottom: 1px solid rgba(127,127,127,.18); }
-.share-users li b { flex: 0 1 auto; }
-.share-users li .note { flex: 1; }
-.led-dot { width: 9px; height: 9px; border-radius: 50%; background: rgba(127,127,127,.5); flex: none; }
-.led-dot.on { background: #3a9d5d; }
 
 /* ---------- finitions : boutons en relief, appui, survol (30 novembre 2026) */
 :root {

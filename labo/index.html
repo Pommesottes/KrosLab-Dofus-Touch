@@ -21,7 +21,6 @@
     <input id="scenarioName" class="name" value="Nouveau scénario" aria-label="Nom du scénario" spellcheck="false">
     <div id="status" class="status" role="status"></div>
     <div class="actions">
-      <button id="shareBtn" class="ghost" title="Donner accès au labo à des amis" hidden>Partager</button>
       <button id="helpBtn" class="ghost" title="Mode d'emploi du labo">Aide</button>
       <div class="menu">
         <button id="openBtn" class="ghost" aria-haspopup="true">Ouvrir</button>
@@ -345,18 +344,6 @@
           <li>De son côté : <strong>Ouvrir → Importer un fichier</strong>, ou glisse le fichier sur la page. Le scénario remplace celui en cours ; clique sur Enregistrer pour le garder.</li>
         </ol>
         <p class="note">Le stuff prévu pour « ton personnage » s'applique au personnage de celui qui importe, quelle que soit sa classe.</p>
-      </section>
-
-      <section id="aide-amis">
-        <h3>Ouvrir le labo à des amis</h3>
-        <p>Le labo partagé tourne 24 h/24 sur une machine gratuite d'Oracle Cloud : tes amis l'ouvrent dans leur navigateur, sans rien installer, même quand ton PC est éteint. Chacun y a son personnage (un Féca niveau 200 à son pseudo, à changer dans la fiche), ses scénarios et ses sauvegardes. Le labo de ton PC reste à part : passe un scénario de l'un à l'autre avec Exporter puis Importer.</p>
-        <ol>
-          <li><strong>Une seule fois</strong> : suis le guide <code>serveur\LISEZMOI.txt</code> (compte Oracle, machine gratuite, puis <code>serveur\installer_serveur.bat</code>). À la fin s'affichent le lien du labo, le code des amis et ton code administrateur.</li>
-          <li>Ouvre le lien et entre avec ton <strong>code administrateur</strong> : tu retrouves ton labo et le bouton <strong>Partager</strong> (lien, message tout prêt, liste des amis). Ne donne jamais ce code.</li>
-          <li>Envoie le message à tes amis : ils ouvrent le lien, tapent le code et leur pseudo. Leur navigateur s'en souvient.</li>
-          <li>Après une modification du labo (commitée) : <code>serveur\mettre_a_jour_serveur.bat</code>.</li>
-        </ol>
-        <p class="note">Sans un code valide, personne n'entre. « Nouveau code » bloque l'ancien pour les nouvelles entrées ; « Retirer l'accès » renvoie un ami à la page du code.</p>
       </section>
 
       <section id="aide-limites">
