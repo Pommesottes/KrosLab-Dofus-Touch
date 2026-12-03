@@ -1,9 +1,48 @@
 {
-  "name": "labo-combat-dofus-touch",
+  "name": "kroslab",
+  "productName": "KrosLab",
   "version": "1.0.0",
   "private": true,
-  "description": "Labo de combat Dofus Touch : composer un combat (carte, terrain, monstres, placement) et le jouer dans le client",
-  "main": "server.js",
-  "scripts": { "start": "node server.js", "offline": "node server.js --offline" },
-  "dependencies": { "primus": "^8.0.9", "ws": "^8.18.0" }
+  "description": "KrosLab : préparer et rejouer des combats Dofus Touch",
+  "author": "KrosLab",
+  "main": "electron/main.js",
+  "scripts": {
+    "start": "node server.js",
+    "offline": "node server.js --offline",
+    "app": "electron .",
+    "installeur": "electron-builder --win nsis"
+  },
+  "dependencies": {
+    "primus": "^8.0.9",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "electron": "45.6.0",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "fr.kroslab.app",
+    "productName": "KrosLab",
+    "copyright": "KrosLab — outil non officiel, sans lien avec Ankama",
+    "directories": { "output": "dist", "buildResources": "electron" },
+    "asar": false,
+    "files": [
+      "package.json",
+      "server.js", "game.js", "fight.js", "labo.js", "experience.json",
+      "electron/**", "labo/**", "client/**", "donnees/**", "cache/**",
+      "!labo/tests-jeu.js"
+    ],
+    "win": { "target": "nsis", "icon": "electron/icon.png" },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "runAfterFinish": true,
+      "createDesktopShortcut": "always",
+      "createStartMenuShortcut": true,
+      "shortcutName": "KrosLab",
+      "deleteAppDataOnUninstall": false,
+      "artifactName": "KrosLab-Setup-${version}.${ext}"
+    },
+    "compression": "normal"
+  }
 }

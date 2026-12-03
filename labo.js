@@ -7,7 +7,7 @@ const path = require('path')
 let X = null // { getGame, sessions, getClass, loadMapFile, log, ROOT, assetsVersion }
 exports.init = x => { X = x }
 
-const DIR = () => path.join(X.ROOT, 'save', 'labo')
+const DIR = () => path.join(X.DATA || X.ROOT, 'save', 'labo')
 const ACTIVE = () => path.join(DIR(), '_terrain_actif.json')
 
 const norm = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
@@ -743,7 +743,7 @@ exports.api = async function (method, route, q, body) {
   // journal du serveur (labo.log) pour les tests par script : lignes après « since », filtrées par « grep » (expression régulière)
   if (head === 'log') {
     let lines = []
-    try { lines = require('fs').readFileSync(require('path').join(__dirname, 'labo.log'), 'utf8').split(/\r?\n/).filter(Boolean) } catch (e) {}
+    try { lines = require('fs').readFileSync(require('path').join(X.DATA || __dirname, 'labo.log'), 'utf8').split(/\r?\n/).filter(Boolean) } catch (e) {}
     const since = Number(q.since) || 0, re = q.grep ? new RegExp(q.grep, 'i') : null
     return { total: lines.length, lines: lines.slice(since).filter(l => !re || re.test(l)).slice(-300) }
   }

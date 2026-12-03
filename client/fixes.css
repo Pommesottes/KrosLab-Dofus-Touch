@@ -68,3 +68,11 @@ body, html {
 #laboStates .laboStatePills.many:hover, #laboStates.all .laboStatePills { z-index: 2; }
 #laboStates .laboStatePills.many:hover i.x, #laboStates.all .laboStatePills i.x { display: block; }
 #laboStates .laboStatePills.many:hover i.more, #laboStates.all .laboStatePills i.more { display: none; }
+
+/* Écran de connexion : pas de liens vers l'extérieur (réseaux sociaux, forum, tutoriels, changelog, CGU/CGV)
+   ni le bouton invité (il échoue) ; le « ou » qui le précédait n'a plus lieu d'être */
+.loginScreen .socialBox,
+.loginScreen .leftColumn,
+.loginScreen .footer .divLinks,
+.loginScreen .footer .linkGuest,
+.loginScreen .LoginsForm .separator { display: none !important; }

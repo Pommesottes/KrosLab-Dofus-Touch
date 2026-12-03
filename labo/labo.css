@@ -27,7 +27,7 @@ button { cursor: pointer; }
 /* ---------- barre du haut */
 .top { display: flex; align-items: center; gap: 16px; padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--line); }
 .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 18px; color: var(--accent); white-space: nowrap; }
-.brand svg { width: 22px; height: 22px; }
+.brand img { width: 30px; height: 30px; margin: -4px 0; object-fit: contain; }
 .name { background: transparent; border: 1px solid transparent; border-radius: var(--radius); padding: 5px 8px; font-size: 17px; font-weight: 600; width: 260px; }
 .name:hover { border-color: var(--line); }
 .name:focus { border-color: var(--accent); outline: none; background: var(--page); }

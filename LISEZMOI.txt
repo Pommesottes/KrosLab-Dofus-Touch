@@ -1,9 +1,19 @@
-Labo de combat Dofus Touch
-==========================
+KrosLab - labo de combat Dofus Touch
+====================================
 
-Demarrer : double-clic sur lancer_labo.bat
-  - le labo s ouvre dans le navigateur : http://localhost:8090/labo
-  - tout se passe sur cette page : le jeu y est integre et se connecte tout seul avec ton personnage
+Installer : lancer KrosLab-Setup-....exe (raccourcis Bureau et menu Demarrer, sans droits
+  administrateur). Mettre a jour : lancer le nouvel installateur. Les scenarios, etats et
+  personnages sont dans %APPDATA%KrosLab et restent apres une mise a jour ou une desinstallation.
+  Windows peut afficher "Windows a protege votre ordinateur" : Informations complementaires,
+  puis Executer quand meme.
+
+Dans la fenetre : F5 recharge, F11 plein ecran. Le jeu s y connecte tout seul.
+
+Developpement (depuis les sources) :
+  - lancer_labo.bat ou "npm start" : serveur seul, page http://localhost:8090/labo dans le navigateur
+    (rechargement a chaud de game.js et fight.js) ; sauvegardes dans save du dossier
+  - "npm run app" : l application Electron depuis les sources
+  - "npm run installeur" : fabrique distKrosLab-Setup-<version>.exe (donnees et cache doivent etre presents)
 
 Utilisation :
   1. Onglet Carte : cherche une carte (coordonnees comme 5,-18 ou nom de zone)

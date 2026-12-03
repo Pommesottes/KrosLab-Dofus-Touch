@@ -11,15 +11,20 @@ const { URL } = require('url')
 const Primus = require('primus')
 
 const ROOT = __dirname
+// Dossier inscriptible des sauvegardes et du journal : %APPDATA%KrosLab dans l'application, sinon le dossier du labo
+const DATA = process.env.LABO_DATA || ROOT
+// Lancé par l'application (electron/main.js) : pas de navigateur, pas de rechargement à chaud ni de reprise de « DT Local »
+const APP = !!process.env.LABO_APP
 const PORT = Number(process.env.PORT || 8090)
 const ANKAMA = 'https://dt-proxy-production-login.ankama-games.com'
 const OFFLINE = process.argv.includes('--offline')
 const CACHE = path.join(ROOT, 'cache')
 const RAW = path.join(ROOT, 'donnees', 'raw')
-const LOG = path.join(ROOT, 'labo.log')
+const LOG = path.join(DATA, 'labo.log')
 
 // Premier lancement : on reprend le cache, les données et les personnages de l'ancien projet « DT Local » s'il est à côté
 ;(() => {
+  if (APP) return
   const OLD = path.join(ROOT, '..', 'DT Local')
   const copy = (from, to, what) => {
     if (fs.existsSync(to) || !fs.existsSync(from)) return
@@ -34,6 +39,7 @@ let game = require('./game') // après la reprise : la sauvegarde des personnage
 
 
 fs.mkdirSync(CACHE, { recursive: true })
+fs.mkdirSync(DATA, { recursive: true })
 fs.writeFileSync(LOG, '')
 function log(...a) {
   const line = `[${new Date().toISOString().slice(11, 19)}] ` + a.map(x => typeof x === 'string' ? x : JSON.stringify(x)).join(' ')
@@ -386,7 +392,7 @@ function labo() {
     delete require.cache[require.resolve('./labo')]
     laboMod = require('./labo')
     laboMtime = mt
-    laboMod.init({ getGame: () => game, sessions, getClass, loadMapFile, log, ROOT,
+    laboMod.init({ getGame: () => game, sessions, getClass, loadMapFile, log, ROOT, DATA,
       assetsVersion: async () => (await getUpstreamConfig()).assetsUrl.split('/assets/')[1] })
   }
   return laboMod
@@ -406,7 +412,7 @@ function reloadGame(file) {
     } catch (e) { log(`rechargement impossible (${file}) : ${e.stack || e.message}`) }
   }, 300)
 }
-for (const f of ['game.js', 'fight.js']) {
+for (const f of APP ? [] : ['game.js', 'fight.js']) {
   const p = path.join(ROOT, f)
   if (!fs.existsSync(p)) fs.writeFileSync(p, '')
   // Windows signale parfois un changement sans écriture (antivirus, indexation) : on compare la date de modification
@@ -416,9 +422,10 @@ for (const f of ['game.js', 'fight.js']) {
 
 const ORIGIN = `http://localhost:${PORT}`
 // Seulement cette machine : ni le réseau local ni Internet n'atteignent le port
-server.listen(PORT, '127.0.0.1', () => {
+exports.ready = new Promise((resolve, reject) => { server.once('error', reject); server.listen(PORT, '127.0.0.1', () => {
+  resolve(PORT)
   log(`Labo de combat : ${ORIGIN}/labo   —   jeu : ${ORIGIN}/   (${OFFLINE ? 'hors ligne' : 'graphismes et données mis en cache au premier accès'})`)
   // ouvre le labo dans le navigateur par défaut (Windows), sauf si --sans-navigateur
-  if (process.platform === 'win32' && !process.argv.includes('--sans-navigateur'))
+  if (process.platform === 'win32' && !APP && !process.argv.includes('--sans-navigateur'))
     require('child_process').spawn('cmd.exe', ['/c', `start "" "${ORIGIN}/labo"`], { detached: true, stdio: 'ignore', windowsVerbatimArguments: true }).unref()
-})
+}) })

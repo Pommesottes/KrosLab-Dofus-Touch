@@ -3,7 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Labo de combat</title>
+  <title>KrosLab</title>
+  <link rel="icon" href="/labo/icon.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@400;500;600;700&display=swap">
   <link rel="stylesheet" href="/labo/labo.css">
@@ -11,8 +12,8 @@
 <body>
   <header class="top">
     <div class="brand">
-      <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 3 29 16 16 29 3 16Z" fill="none" stroke="currentColor" stroke-width="2.5"/><path d="M16 9.5 22.5 16 16 22.5 9.5 16Z" fill="currentColor"/></svg>
-      <span>Labo de combat</span>
+      <img src="/labo/icon.png" alt="">
+      <span>KrosLab</span>
     </div>
     <div class="modes" role="tablist" aria-label="Mode">
       <button id="modePrep" role="tab" aria-selected="true">Préparer</button>
@@ -283,7 +284,7 @@
     <div class="help">
       <section id="aide-debut">
         <h3>Le labo en deux mots</h3>
-        <p>Le labo sert à <strong>préparer un combat de Dofus Touch puis à le rejouer autant de fois que tu veux</strong> : une carte, des monstres, ton personnage et jusqu'à 7 alliés, le stuff de chacun, des défis. Le vrai client du jeu tourne au milieu de la page. Tout se passe sur ton ordinateur : rien n'est envoyé sur les serveurs d'Ankama et ton compte n'est jamais utilisé.</p>
+        <p>KrosLab sert à <strong>préparer un combat de Dofus Touch puis à le rejouer autant de fois que tu veux</strong> : une carte, des monstres, ton personnage et jusqu'à 7 alliés, le stuff de chacun, des défis. Le vrai client du jeu tourne au milieu de la page. Tout se passe sur ton ordinateur : rien n'est envoyé sur les serveurs d'Ankama et ton compte n'est jamais utilisé.</p>
         <ol class="steps">
           <li><strong>Préparer</strong> (en haut à gauche) : choisis la carte, l'équipe, les adversaires et les règles.</li>
           <li><strong>Lancer le combat</strong> (en haut à droite) : la page passe en mode Combat et le jeu s'affiche.</li>
@@ -292,14 +293,13 @@
       </section>
 
       <section id="aide-installer">
-        <h3>Installer le labo (pour un ami)</h3>
+        <h3>Installer KrosLab</h3>
         <ol>
-          <li>Installe <strong>Node.js</strong> (version 20 ou plus récente) depuis nodejs.org, avec les options par défaut.</li>
-          <li>Récupère le dossier du labo et place-le où tu veux, par exemple sur le Bureau.</li>
-          <li>Double-clique sur <code>lancer_labo.bat</code>. Une fenêtre noire s'ouvre (le serveur du labo) : <strong>laisse-la ouverte</strong> tant que tu joues. La page du labo s'ouvre toute seule dans ton navigateur.</li>
-          <li>Dans le jeu, au centre de la page : <strong>Jouer → Compte Ankama</strong>, puis <strong>Valider</strong>. C'est un faux compte local, aucun mot de passe n'est demandé. Crée ensuite un personnage : sa classe et son sexe se changent à tout moment dans le labo.</li>
+          <li>Télécharge <code>KrosLab-Setup-….exe</code> et lance-le. Si Windows affiche « Windows a protégé votre ordinateur », clique sur « Informations complémentaires » puis « Exécuter quand même » (l'installateur n'est pas signé, une signature est payante).</li>
+          <li>L'installation se fait toute seule, sans droits d'administrateur, puis KrosLab s'ouvre. Un raccourci est créé sur le Bureau et dans le menu Démarrer.</li>
+          <li>Le jeu se connecte tout seul au centre de la fenêtre (faux compte local, aucun mot de passe). Un personnage « Aventurier » (Féca niveau 200) t'attend : sa classe et son sexe se changent à tout moment dans le labo.</li>
         </ol>
-        <p class="note">Windows uniquement. Le labo utilise l'adresse http://localhost:8090 : un autre programme sur le même port l'empêche de démarrer. Fermer la fenêtre noire arrête le labo.</p>
+        <p class="note">Windows uniquement. Rien d'autre à installer : les données et les graphismes du jeu sont fournis. Pour mettre à jour, lance le nouvel installateur : tes scénarios, états et personnages sont gardés (ils sont dans <code>%APPDATA%KrosLab</code>, même après une désinstallation). Raccourcis de la fenêtre : F5 recharge, F11 plein écran.</p>
       </section>
 
       <section id="aide-preparer">
@@ -361,7 +361,7 @@
         <ul>
           <li><strong>Le jeu reste sur « Connexion au jeu… »</strong> : recharge la page (F5). Si une fenêtre « Enregistrer le nom de compte » apparaît, clique sur Valider.</li>
           <li><strong>Un bouton ne fait rien ou le combat semble bloqué</strong> : recharge un état récent dans l'onglet États, ou clique sur Recommencer.</li>
-          <li><strong>La page ne s'ouvre pas</strong> : vérifie que la fenêtre noire de <code>lancer_labo.bat</code> est ouverte et sans message d'erreur, puis va sur http://localhost:8090/labo.</li>
+          <li><strong>Le jeu reste bloqué au chargement</strong> : appuie sur F5 pour recharger la fenêtre. Si KrosLab affiche une erreur au démarrage, ferme-le et relance-le.</li>
           <li>Le détail de ce qui s'est passé est dans le fichier <code>labo.log</code> du dossier du labo : joins-le si tu signales un problème.</li>
         </ul>
       </section>

@@ -5,13 +5,14 @@
 const fs = require('fs')
 const path = require('path')
 
-const DB_FILE = path.join(__dirname, 'save', 'personnages.json')
+const DATA = process.env.LABO_DATA || __dirname // sauvegardes (%APPDATA%KrosLab dans l'application)
+const DB_FILE = path.join(DATA, 'save', 'personnages.json')
 
 // Redémarrage à distance : si restart.flag est présent au chargement, le serveur se relance lui-même
 // (nouvelle fenêtre lancer_labo.bat après 3 s, puis arrêt de celui-ci).
 ;(() => {
   const flag = path.join(__dirname, 'restart.flag')
-  if (!fs.existsSync(flag)) return
+  if (process.env.LABO_APP || !fs.existsSync(flag)) return
   try { fs.unlinkSync(flag) } catch {}
   if (process.platform !== 'win32') return
   const { spawn } = require('child_process')
@@ -317,6 +318,21 @@ const CALLS = {
   disconnecting(s) { s.spark.end() },
 }
 
+// Premier lancement sans sauvegarde (release) : un Féca niveau 200, à renommer ou changer de classe dans le labo
+async function defaultCharacter() {
+  const breeds = await exports.getClass('Breeds'), b = breeds[1]
+  const look = parseLook(b.maleLook)
+  const heads = await exports.getClass('Heads').catch(() => ({}))
+  const head = Object.values(heads).find(h => h.breed === b.id && Number(h.gender) === 0)
+  if (head && head.skins) look.skins.push(Number(String(head.skins).split(',')[0]))
+  if (!look.indexedColors.length) look.indexedColors = (b.maleColors || []).map((col, k) => ((k + 1) << 24) | (col & 0xFFFFFF))
+  const c = { id: db.nextId++, name: 'Aventurier', breed: b.id, sex: false, level: 200, kamas: 0,
+    mapId: START.mapId, cellId: START.cellId, direction: 3, look, xp: XP[199], base: {}, scroll: {}, spellGrades: {} }
+  db.characters.push(c)
+  saveDb()
+  log(`personnage créé (premier lancement) : ${c.name}`)
+}
+
 function serverInfo() {
   return T('GameServerInformations', {
     id: SERVER.id, status: 3, completion: 0, isSelectable: true, isLocked: false, isNewPlayersAllowed: true,
@@ -382,7 +398,7 @@ const HANDLERS = {
     s.send('TrustStatusMessage', { trusted: true, certified: true })
   },
 
-  CharactersListRequestMessage(s) { sendCharacterList(s) },
+  async CharactersListRequestMessage(s) { if (!db.characters.length) await defaultCharacter(); sendCharacterList(s) },
 
   CharacterNameSuggestionRequestMessage(s) {
     const pick = a => a[Math.floor(Math.random() * a.length)]
@@ -1042,11 +1058,12 @@ function sendCharacterList(s) {
 }
 
 // Sauvegardes d'état du labo : gardées par personnage dans save/labo/_etats.json (survivent au redémarrage)
-const STATES_FILE = path.join(__dirname, 'save', 'labo', '_etats.json')
+const STATES_FILE = path.join(DATA, 'save', 'labo', '_etats.json')
 const LAB = global.__laboStates || (global.__laboStates = {
   byChar: (() => { try { return JSON.parse(fs.readFileSync(STATES_FILE, 'utf8')) } catch { return {} } })(), sig: '' })
 exports.labStatesFor = id => (LAB.byChar[id] = LAB.byChar[id] || [])
-if (!global.__laboStatesTimer) global.__laboStatesTimer = setInterval(() => {
+// écriture des états (toutes les 5 s, et à la fermeture de l'application : global.__laboStatesFlush)
+global.__laboStatesFlush = () => {
   const sig = Object.entries(LAB.byChar).map(([k, l]) => `${k}:${l.length}:${(l[l.length - 1] || {}).id}:${l.filter(x => x.pinned).length}:${l.reduce((n, x) => n + (x.replays || []).length, 0)}`).join(',')
   if (sig === LAB.sig) return
   LAB.sig = sig
@@ -1056,7 +1073,8 @@ if (!global.__laboStatesTimer) global.__laboStatesTimer = setInterval(() => {
     fs.writeFileSync(STATES_FILE + '.tmp', JSON.stringify(LAB.byChar))
     fs.renameSync(STATES_FILE + '.tmp', STATES_FILE)
   } catch (e) { log(`états : écriture impossible (${e.message})`) }
-}, 5000)
+}
+if (!global.__laboStatesTimer) global.__laboStatesTimer = setInterval(() => global.__laboStatesFlush(), 5000)
 
 async function selectCharacter(s, d) {
   const c = db.characters.find(x => x.id === d.id)
