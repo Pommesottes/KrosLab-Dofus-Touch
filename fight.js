@@ -1376,7 +1376,7 @@ const DIRECT_EFFECTS = new Set([...PUSH_EFFECTS, 4, 8, 78, 120, 141, 406, 1009, 
 // 2945, 2947 : sans description, inactifs dans Effects ; leur valeur est un identifiant de texte (Ataraxie, Fanfaronnade…)
 const COSMETIC_EFFECTS = new Set([149, 335, 666, 2905, 2945, 2947])
 // traités après la boucle des cibles, qui n'a donc rien à signaler
-const AFTER_TARGETS = new Set([4, 51, 780, 783, 1026, 1034, 1097, 1041, 1042, 1099, 1100])
+const AFTER_TARGETS = new Set([4, 51, 780, 783, 1026, 1034, 1097, 1041, 1042, 1099, 1100, 1104])
 const unhandled = new Set()
 const note = (id, why = 'pas encore géré') => { if (!unhandled.has(id)) { unhandled.add(id); G.log(`effet ${id} ${why}`) } }
 function applyEffect(fight, caster, cell, e, crit, spellId) {
@@ -1394,6 +1394,8 @@ function applyEffect(fight, caster, cell, e, crit, spellId) {
     return
   }
   if (AURA_EFFECTS.has(id) && trig === 'I') return auraEffect(fight, caster, cell, e, targets, spellId)
+  // 3023 : la cible lance le sort #1 (niveau #2) sur la case du lanceur (« La cible booste le lanceur », Éclosion de Zabelle…)
+  if (id === 3023 && trig === 'I') { for (const t of targets) if (t.alive && e.diceNum) castSub(fight, t, caster.cell, e.diceNum, e.diceSide || 1); return }
   if ((id === 950 || id === 951 || id === 952) && trig === 'I') {
     for (const t of targets) {
       if (!t.alive) continue
@@ -1469,10 +1471,10 @@ function applyEffect(fight, caster, cell, e, crit, spellId) {
       loseLife(fight, caster, t, dmg, 99)
     }
     else if (id === 1048 && !(e.duration > 0)) loseLife(fight, caster, t, Math.floor(t.life * roll(e) / 100), 100) // −% PV actuels
-    else if ([85, 86, 87, 88, 89, 672, 275, 276, 277, 278, 279, 1121, 1093, 1094].includes(id)) { // dégâts basés sur les PV du lanceur ou l'érosion
+    else if ([85, 86, 87, 88, 89, 672, 275, 276, 277, 278, 279, 1121, 1120, 1093, 1094].includes(id)) { // dégâts basés sur les PV du lanceur ou l'érosion
       const missing = id >= 275 && id <= 279
-      const base = missing ? caster.maxLife - caster.life : id === 1121 ? caster.eroded || 0 : id === 1093 || id === 1094 ? t.eroded || 0 : caster.life
-      const el = { 85: 'water', 86: 'earth', 87: 'air', 88: 'fire', 89: 'neutral', 672: 'neutral', 275: 'water', 276: 'earth', 277: 'air', 278: 'fire', 279: 'neutral', 1121: 'water', 1093: 'air', 1094: 'fire' }[id]
+      const base = missing ? caster.maxLife - caster.life : id === 1121 || id === 1120 ? caster.eroded || 0 : id === 1093 || id === 1094 ? t.eroded || 0 : caster.life
+      const el = { 85: 'water', 86: 'earth', 87: 'air', 88: 'fire', 89: 'neutral', 672: 'neutral', 275: 'water', 276: 'earth', 277: 'air', 278: 'fire', 279: 'neutral', 1121: 'water', 1120: 'fire', 1093: 'air', 1094: 'fire' }[id]
       const v = Math.floor(base * roll(e) / 100)
       loseLife(fight, caster, t, Math.max(0, Math.floor(v * (100 - Math.min(100, t.res[el] || 0)) / 100) - (t.fixedRes[el] || 0)), { neutral: 100, air: 98, water: 96 }[el])
     }
@@ -1567,6 +1569,8 @@ function applyEffect(fight, caster, cell, e, crit, spellId) {
   if (id === 780) revive(fight, caster, cell, roll(e) || 10) // ramène le dernier allié mort
   if (id === 1042 && !hasState(caster, 7) && !hasState(caster, 6)) advance(fight, caster, cell, roll(e) || 1) // avance vers la cible
   if (id === 1041 && !hasState(caster, 7) && !hasState(caster, 6)) { const a = P(caster.cell), b = P(cell); advance(fight, caster, cellAt(2 * a.x - b.x, 2 * a.y - b.y), roll(e) || 1) } // recule
+  // 1104 (TELESWAP_MIRROR, Charge Croquante, Ricochet…) : le lanceur passe de l'autre côté de la case visée ; case prise = échange (aperçu du client)
+  if (id === 1104 && !UNTELEPORTABLE.some(st => hasState(caster, st))) { const a = P(caster.cell), b = P(cell); const to = cellAt(2 * b.x - a.x, 2 * b.y - a.y); if (to >= 0 && fightWalkable(fight.map, to)) teleportOrSwap(fight, caster, caster, to, 'se téléporte (symétrie)') }
   if (id === 1106) { const a = P(caster.cell), b = P(cell); teleport(fight, caster, caster, cellAt(2 * b.x - a.x, 2 * b.y - a.y), 'se téléporte (symétrie)') } // symétrie par rapport à la cible
   if (id === 1026) { // déclenche les glyphes du lanceur sur les combattants qui s'y trouvent
     for (const m of [...(fight.marks || [])].filter(m => m.author === caster.id && !m.trap))
@@ -2890,7 +2894,8 @@ const passivesOf = f => { const k = bossKind(f); return k === 'glourseleste' ? [
 // passif de chaque cœur élémentaire, lancé quand il apparaît : attire l'âme s'il est frappé dans son élément,
 // échange sa place à des tours précis, lève l'invulnérabilité de l'âme à 2 cases à son tour
 const SUMMON_PASSIVES = { 4072: 6146, 4074: 6142, 4076: 6148, 4078: 6150,
-  3656: 4228, 3659: 4228, 3660: 4228 } // Shushbouls d'Ul'Khan (Démon Doline : Offrande dans leur élément, au début de leur tour)
+  3656: 4228, 3659: 4228, 3660: 4228, // Shushbouls d'Ul'Khan (Démon Doline : Offrande dans leur élément, au début de leur tour)
+  5379: 13535 } // Embryon d'Asalar (Zabelle) : Éclosion à la fin de son tour, remplacé par un rejeton d'Asalar tiré au sort
 function bossStart(fight) {
   for (const f of fight.fighters) f.startCell = f.cell // effet 784 : retour à la position de début de combat
   const kinds = new Set(fight.fighters.map(bossKind).filter(Boolean))

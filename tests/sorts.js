@@ -135,6 +135,15 @@ const t = (name, ok) => { console.log(ok ? 'OK ' : 'ÉCHEC', name); if (!ok) pro
     fight._applyEffect(f, r, at(4, 0), fx(1106, 0, { targetMask: 'A', _targets: [e] }), false, 0)
     t('1106 sur une case prise : téléfrag', rel(e.cell) === '5,0' && rel(e2.cell) === '3,0')
     t('Y : déclenché par le téléfrag', e2.life < 500) }
+  { const { f, r, e } = scene()
+    fight._applyEffect(f, r, e.cell, fx(1104, 0, { _targets: [e] }), false, 0)
+    t('1104 : le lanceur passe de l’autre côté de la cible', rel(r.cell) === '6,0' && rel(e.cell) === '3,0') }
+  { const { f, r, e, e2 } = scene(); e2.cell = at(6, 0)
+    fight._applyEffect(f, r, e.cell, fx(1104, 0, { _targets: [e] }), false, 0)
+    t('1104 sur une case prise : échange', rel(r.cell) === '6,0' && rel(e2.cell) === '0,0') }
+  { const { f, r, e } = scene(); r.eroded = 200
+    cast(f, r, e, fx(1120, 50, { targetMask: 'A' }))
+    t('1120 : Feu = 50 % des PV max perdus du lanceur', e.life === 400) }
   { const { f, r, e } = scene(); e.cell = at(1, 0)
     fight._applyEffect(f, r, at(4, 0), fx(783, 0, { targetMask: 'a,A' }), false, 0)
     t('783 : pousse jusqu\'à la case visée', rel(e.cell) === '4,0' && e.life === 500) }
@@ -367,6 +376,19 @@ const t = (name, ok) => { console.log(ok ? 'OK ' : 'ÉCHEC', name); if (!ok) pro
     t('Zabelle : une seule fois tant qu’on reste dedans', 500 - r.life === hit)
     r.cell = at(-3, 0); fight._updateAuras(f)
     t('Zabelle : la vitalité revient en sortant (moins l’érosion du coup)', r.maxLife > 490 && !r.buffs.length) }
+
+  // ---- Zabelle : Progéniture (Embryon d'Asalar) puis Éclosion à la fin du tour de l'embryon (effet 3023)
+  { const { f, e } = scene(); e.monster = { id: 5377, grade: 5, level: 70, name: 'Zabelle', spells: [] }
+    const c = at(3, 2)
+    fight._castSub(f, e, c, 13529, 1)
+    const emb = f.fighters.find(x => x.alive && x.monster && x.monster.id === 5379)
+    t('Zabelle : Embryon d’Asalar invoqué, Éclosion en attente d’un tour', !!emb && emb.buffs.some(b => b.kind === 'delayed'))
+    // tour 1 de l'embryon : l'Éclosion s'arme ; fin du tour 1 : elle part, avec un tour de retardement ; début du tour 2 : éclosion
+    if (emb) { fight._delayedEffects(f, emb); fight._fireTriggers(f, emb, /TE/) }
+    t('Zabelle : rien n’éclot avant le tour suivant de l’embryon', emb && emb.alive)
+    if (emb) fight._delayedEffects(f, emb)
+    const born = f.fighters.find(x => x.alive && x.monster && [5367, 5369, 5371, 5373, 5375].includes(x.monster.id))
+    t('Zabelle : l’embryon éclot en rejeton d’Asalar sur sa case', emb && !emb.alive && born && born.cell === c) }
 
   process.exit(process.exitCode || 0)
 })().catch(e => { console.error(e); process.exit(1) })
