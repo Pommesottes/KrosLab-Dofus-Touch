@@ -108,6 +108,7 @@
         <div class="add-ally member-breed" role="group" aria-label="Classe et sexe">
           <label class="field"><span>Classe</span><select id="memberBreed"></select></label>
           <label class="field sex"><span>Sexe</span><select id="memberSex"><option value="0">Mâle</option><option value="1">Femelle</option></select></label>
+          <label class="field lineage" id="memberLineageRow" hidden data-tip="Lignée du Bellaphone : son Aura (Souffle) et certains effets de ses sorts. La maturité suit le niveau : Juvénile, Mature au niveau 70, Vénérable au 140."><span>Lignée</span><select id="memberLineage"><option value="1">Émeraude</option><option value="2">Pourpre</option><option value="3">Turquoise</option><option value="4">Ocre</option><option value="5">Ivoire</option><option value="6">Ébène</option></select></label>
         </div>
         <label class="field lvl-row"><span>Niveau</span><input id="memberLevel" type="number" min="1" max="200"></label>
         <button id="importDofusbook" class="ghost wide">Importer un stuff DofusBook…</button>
@@ -299,7 +300,7 @@
           <li>L'installation se fait toute seule, sans droits d'administrateur, puis KrosLab s'ouvre. Un raccourci est créé sur le Bureau et dans le menu Démarrer.</li>
           <li>Le jeu se connecte tout seul au centre de la fenêtre (faux compte local, aucun mot de passe). Un personnage « Aventurier » (Féca niveau 200) t'attend : sa classe et son sexe se changent à tout moment dans le labo.</li>
         </ol>
-        <p class="note">Windows uniquement. Rien d'autre à installer : les données et les graphismes du jeu sont fournis. Pour mettre à jour, lance le nouvel installateur : tes scénarios, états et personnages sont gardés (ils sont dans <code>%APPDATA%KrosLab</code>, même après une désinstallation). Raccourcis de la fenêtre : F5 recharge, F11 plein écran.</p>
+        <p class="note">Windows uniquement. Rien d'autre à installer : les données et les graphismes du jeu sont fournis. Pour mettre à jour, lance le nouvel installateur : tes scénarios, états et personnages sont gardés (ils sont dans <code>%APPDATA%&#92;KrosLab</code>, même après une désinstallation). Raccourcis de la fenêtre : F5 recharge, F11 plein écran.</p>
       </section>
 
       <section id="aide-preparer">
@@ -311,6 +312,7 @@
         <ul>
           <li><strong>Ton personnage</strong> et les <strong>alliés</strong> (classe, niveau, sexe, 7 au plus). Tu joues chaque allié à son tour, comme en multi-compte.</li>
           <li>Clique sur un membre (ou « Stuff &amp; caracs ») pour changer sa <strong>classe et son sexe</strong> (ton personnage aussi : le jeu se reconnecte tout seul, hors combat) et régler son <strong>niveau, ses caractéristiques, ses parchemins et son équipement</strong> (16 emplacements, objets aux jets max). Clique sur un objet porté pour retoucher ses lignes, ajouter un exo ou changer les dégâts d'une arme. Le résumé montre PV, PA, PM et résistances avant le combat.</li>
+          <li><strong>Bellaphone</strong> : un menu <strong>Lignée</strong> apparaît dans sa fiche (Émeraude, Pourpre, Turquoise, Ocre, Ivoire, Ébène). La lignée choisit son Aura, posée toute seule au début du combat ; la maturité suit le niveau (Juvénile, Mature au niveau 70, Vénérable au 140). Les six lignées sont débloquées.</li>
           <li><strong>Importer un stuff DofusBook</strong> : colle le lien du stuff, ouvre ses données, copie toute la page et colle-la. Niveau, caractéristiques, objets et forgemagie sont repris.</li>
           <li><strong>Adversaires</strong> : cherche un monstre ou parcours le bestiaire par familles. Pour chacun : grade, niveau imposé, comportement (IA). Clique ensuite sur la carte pour le placer, ou utilise « Placer automatiquement ».</li>
           <li><strong>Règles</strong> : chrono des tours (ou sans chrono), jusqu'à 6 défis, et les succès du donjon quand son boss est présent.</li>
@@ -352,6 +354,7 @@
           <li>Les caractéristiques des monstres (force, intelligence…) ne sont pas dans les données de Touch : elles viennent d'autres sources. Le logo « ≈ stats » signale une estimation, leurs dégâts peuvent donc différer du jeu.</li>
           <li>Les sorts du Dédale (Novice, Expert, Maître) ne sont pas gérés : seuls les sorts classiques le sont.</li>
           <li>Coiffe, cape et bouclier s'affichent sur les personnages (la plupart, d'après DofusBook) ; un apparat (emplacements Apparat coiffe, cape, bouclier) remplace leur apparence sans rien changer aux caractéristiques. Les familiers et les montiliers ne s'affichent pas.</li>
+          <li>Le labo suit la <strong>mise à jour 1.75</strong> : classe Bellaphone et son Aura (elle se voit autour de son porteur et suit Don d'Aura), défi Acapella, emblèmes de Camaraderie et du Bellaphone, Temple de Bakara (Zabelle et son Aura). Les « dommages de poussée » s'appellent désormais <strong>dommages de collision</strong>, un désenvoûtement de monstre raccourcit les effets au lieu de les retirer, et un retrait de portée laisse toujours au moins 1 de portée.</li>
           <li>Les mécaniques des boss suivent les données du jeu et les guides de Touch : si un combat ne se passe pas comme en jeu, note le boss et le tour.</li>
         </ul>
       </section>

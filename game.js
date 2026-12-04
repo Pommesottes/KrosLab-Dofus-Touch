@@ -194,8 +194,26 @@ function groupActor(g) {
 const T = (type, o) => ({ _type: type, ...o })
 const look = c => T('EntityLook', c.look)
 const baseInfos = c => T('CharacterBaseInformations', {
-  id: c.id, level: c.level, name: c.name, entityLook: look(c), breed: c.breed, sex: c.sex
+  id: c.id, level: c.level, name: c.name, entityLook: look(c), breed: c.breed, sex: c.sex,
+  breedLineage: lineageOf(c), breedLineageMaturity: maturityOf(c), breedLineageUnlocked: lineageOf(c) ? ALL_LINEAGES : []
 })
+// ------------------------------------------------------------------ Bellaphone (1.75) : lignée et maturité
+// Lignée (BreedLineage 1 à 6 : Émeraude, Pourpre, Turquoise, Ocre, Ivoire, Ébène) choisie dans le labo, toutes débloquées.
+// Maturité (BreedMaturity) d'après le niveau : Juvénile 2, Mature 3 (niveau 70), Vénérable 4 (niveau 140).
+const BELLAPHONE = 21, ALL_LINEAGES = [1, 2, 3, 4, 5, 6]
+const lineageOf = c => c && c.breed === BELLAPHONE ? (ALL_LINEAGES.includes(Number(c.lineage)) ? Number(c.lineage) : 1) : 0
+const maturityOf = c => !c || c.breed !== BELLAPHONE ? 0 : c.level >= 140 ? 4 : c.level >= 70 ? 3 : 2
+exports.lineageOf = lineageOf
+// la lignée se voit sur le personnage : une peau (maleSkin / femaleSkin de BreedLineage), que le client lit aussi pour la retrouver
+async function lineageLook(lk, c) {
+  const lines = await exports.getClass('BreedLineage').catch(() => ({}))
+  const all = new Set(Object.values(lines).flatMap(l => [l.maleSkin, l.femaleSkin]).filter(Boolean))
+  lk.skins = (lk.skins || []).filter(k => k && !all.has(k))
+  const l = lineageOf(c) && lines[lineageOf(c)], skin = l && (c.sex ? l.femaleSkin : l.maleSkin)
+  if (skin) lk.skins.splice(1, 0, skin) // lignée 0 (« Aucune ») : peau 0, que le client cherchait (skins/timeline/0.json)
+  return lk
+}
+const lineageMsg = c => ({ breedLineageTypeId: lineageOf(c) ? ALL_LINEAGES : [], maturityId: maturityOf(c) })
 const charStat = (base = 0) => T('CharacterBaseCharacteristic', { base, additionnal: 0, objectsAndMountBonus: 0, alignGiftBonus: 0, contextModif: 0 })
 
 // ------------------------------------------------------------------ vie hors combat + régénération (1 PV/s)
@@ -354,6 +372,13 @@ const HANDLERS = {
   // retour au premier plan ou statut « absent » : rien à faire en local (le client les envoie souvent)
   PlayerFightActiveRequestMessage() {},
   // grimoire : niveau des sorts (monter ou baisser), gardé par personnage
+  // lignée choisie dans le grimoire du jeu (Bellaphone) : même effet que le menu Lignée du labo
+  async ChangeBreedLineageTypeRequestMessage(s, d) {
+    const c = s.character
+    const ok = !!c && !s.fight && lineageOf(c) > 0 && ALL_LINEAGES.includes(Number(d.breedLineageTypeId))
+    if (ok) { c.lineage = Number(d.breedLineageTypeId); c.look = await lineageLook(c.look, c); if (c.lookNaked) c.lookNaked = await lineageLook(c.lookNaked, c); saveDb(); await sendSpells(s) }
+    s.send('ChangeBreedLineageTypeResponseMessage', { success: ok, isHero: false, breedLineageTypeId: lineageOf(c) })
+  },
   async SpellChangeRequestMessage(s, d) {
     const c = s.character
     if (!c) return
@@ -383,6 +408,9 @@ const HANDLERS = {
   BasicLatencyStatsMessage() {},
 
   ServerSelectionMessage(s, d) {
+    // le pilote automatique (labo-auto.js) peut doubler le choix du client : arrivé sur la connexion de jeu,
+    // il faisait repartir le client vers un serveur de jeu (client 1.75), qui restait alors bloqué
+    if (s.mode === 'game') return
     s.send('SelectedServerDataMessage', {
       serverId: d.serverId, address: 'localhost', port: 0, canCreateNewCharacter: true,
       // derrière un tunnel (https), le jeu doit se reconnecter en https sur la même adresse que la page
@@ -393,8 +421,8 @@ const HANDLERS = {
   AuthenticationTicketMessage(s) {
     const a = exports.ACCOUNT
     s.send('AuthenticationTicketAcceptedMessage')
-    s.send('AccountCapabilitiesMessage', { accountId: a.id, tutorialAvailable: false, breedsVisible: 0x3FFFF,
-      breedsAvailable: 0x3FFFF, status: 0, accountRights: [], _accountRightsMap: {} })
+    s.send('AccountCapabilitiesMessage', { accountId: a.id, tutorialAvailable: false, breedsVisible: 0x3FFFFF,
+      breedsAvailable: 0x3FFFFF, status: 0, accountRights: [], _accountRightsMap: {} })
     s.send('TrustStatusMessage', { trusted: true, certified: true })
   },
 
@@ -466,6 +494,8 @@ const HANDLERS = {
     s.send('MapComplementaryInformationsDataMessage', {
       subAreaId: pos ? pos.subAreaId : 0, mapId: d.mapId, houses: [], obstacles: [], fights: [],
       ...inter, hasAggressiveMonsters: false, coloredCells: [],
+      // thème du mode tactique (TacticalThemes, 1.75) : sans lui, le client écrit une erreur IndexedDB à chaque nouvelle carte
+      tacticalModeId: 1,
       heroRestrictions: { heroAllowedOnMap: true, heroLootAllowedOnMap: true },
       actors: [T('GameRolePlayCharacterInformations', {
         contextualId: c.id, look: look(c), name: c.name, accountId: exports.ACCOUNT.id,
@@ -956,7 +986,7 @@ async function sendSpells(s) {
   s.send('SpellListMessage', { spellPrevisualization: true, spells: withWeapon(spells).map(x => T('SpellItem', x)) })
   // entityType 0 + entityId : barre de TON personnage, même si le client contrôle un allié à ce moment-là
   s.send('ShortcutBarContentMessage', { barType: 1, entityType: 0, entityId: c.id,
-    shortcuts: spellBar(spells.map(x => x.spellId)) })
+    shortcuts: spellBar(barIds(spells)) })
 }
 
 // ------------------------------------------------------------------ commandes de chat (« .aide »)
@@ -1049,8 +1079,11 @@ async function breedSpells(c) {
     if (want) grade = Math.max(1, Math.min(grade, want))
     if (grade) out.push({ spellId: id, spellLevel: grade, position: i, isDisabled: false })
   }
+  const initial = fight.initialSpellOf(c)
+  if (initial) out.push({ spellId: initial, spellLevel: 1, position: out.length, isDisabled: false, isInitialSpell: true })
   return out
 }
+const barIds = spells => spells.filter(x => !x.isInitialSpell).map(x => x.spellId)
 exports.breedSpells = breedSpells
 
 function sendCharacterList(s) {
@@ -1083,12 +1116,13 @@ async function selectCharacter(s, d) {
   s.labStates = exports.labStatesFor(c.id)
   s.send('NotificationListMessage', { flags: [] })
   s.send('CharacterSelectedSuccessMessage', { infos: baseInfos(c), isCollectingStats: false })
+  if (lineageOf(c)) s.send('BreedLineageUnlockedMessage', lineageMsg(c))
   // chat : seul le canal Général (il sert aussi aux commandes .tp, .niveau…) ; les autres disparaissent des destinataires
   s.send('EnabledChannelsMessage', { channels: [0], disallowed: [] })
   s.send('InventoryContentMessage', { objects: inv(c).map(objectItem), kamas: c.kamas })
   await sendWeight(s)
   s.send('ShortcutBarContentMessage', { barType: 0, shortcuts: [] })
-  s.send('ShortcutBarContentMessage', { barType: 1, shortcuts: spellBar((await breedSpells(c)).map(x => x.spellId)) })
+  s.send('ShortcutBarContentMessage', { barType: 1, shortcuts: spellBar(barIds(await breedSpells(c))) })
   const spells = await breedSpells(c)
   c.spells = Object.fromEntries(spells.map(x => [x.spellId, x.spellLevel]))
   s.send('SpellListMessage', { spellPrevisualization: true, spells: withWeapon(spells).map(x => T('SpellItem', x)) })
@@ -1147,12 +1181,12 @@ exports.makeAlly = async function (def, i) {
   if (head && head.skins) look.skins.push(Number(String(head.skins).split(',')[0]))
   const colors = (sex ? b.femaleColors : b.maleColors) || []
   if (!look.indexedColors.length) look.indexedColors = colors.map((col, k) => ((k + 1) << 24) | (col & 0xFFFFFF))
-  const c = { id: 900000000 + i, name: String(def.name || `${b.shortNameId || 'Allié'} ${i + 1}`).slice(0, 30), breed: b.id, sex,
+  const c = { id: 900000000 + i, name: String(def.name || `${b.shortNameId || 'Allié'} ${i + 1}`).slice(0, 30), breed: b.id, sex, lineage: Number(def.lineage) || 1,
     level: Math.max(1, Math.min(200, Number(def.level) || 1)), kamas: 0, look, base: def.base || {}, scroll: def.scroll || {}, inventory: [], life: null,
     labEquip: labEntries(def.items) }
   const v = await labValidate(c, c.labEquip); c.labEquip = v.entries; c.labProblems = v.problems
   c.labSpellMods = await labSpellMods(c.labEquip)
-  c.look = await labLook(c.look, c.labEquip)
+  c.look = await lineageLook(await labLook(c.look, c.labEquip), c)
   c.labWeapon = await labWeapon(c.labEquip)
   c.spells = Object.fromEntries((await breedSpells(c)).map(x => [x.spellId, x.spellLevel]))
   return c
@@ -1160,7 +1194,7 @@ exports.makeAlly = async function (def, i) {
 
 // Le labo change la classe ou le sexe de ton personnage (comme pour un allié) : apparence de base de la classe, niveaux de
 // sorts choisis remis à zéro. Le client garde la classe reçue à la connexion : la page recharge le jeu juste après.
-exports.labSetBreed = async function (s, breedId, sex) {
+exports.labSetBreed = async function (s, breedId, sex, lineage) {
   const c = s && s.character
   if (!c) return 'Le jeu n\'est pas ouvert.'
   if (s.fight) return 'Termine d\'abord le combat en cours.'
@@ -1168,14 +1202,21 @@ exports.labSetBreed = async function (s, breedId, sex) {
   const b = breeds[breedId]
   if (!b) return 'Classe inconnue.'
   sex = !!sex
-  if (b.id === c.breed && sex === !!c.sex) return null
+  lineage = ALL_LINEAGES.includes(Number(lineage)) ? Number(lineage) : c.lineage
+  if (b.id === c.breed && sex === !!c.sex) {
+    if (lineage === c.lineage || b.id !== BELLAPHONE) return null
+    c.lineage = lineage; c.look = await lineageLook(c.look, c); if (c.lookNaked) c.lookNaked = await lineageLook(c.lookNaked, c)
+    c.spells = Object.fromEntries((await breedSpells(c)).map(x => [x.spellId, x.spellLevel]))
+    saveDb(); log(`labo : ${c.name} passe en lignée ${lineage}`)
+    return null
+  }
   const look = parseLook(sex ? b.femaleLook : b.maleLook)
   const heads = await exports.getClass('Heads').catch(() => ({}))
   const head = Object.values(heads).find(h => h.breed === b.id && Number(h.gender) === (sex ? 1 : 0))
   if (head && head.skins) look.skins.push(Number(String(head.skins).split(',')[0]))
   const colors = (sex ? b.femaleColors : b.maleColors) || []
   if (!look.indexedColors.length) look.indexedColors = colors.map((col, k) => ((k + 1) << 24) | (col & 0xFFFFFF))
-  c.breed = b.id; c.sex = sex; c.look = look; delete c.lookNaked; c.spellGrades = {}
+  c.breed = b.id; c.sex = sex; c.lineage = lineage; c.look = await lineageLook(look, c); delete c.lookNaked; c.spellGrades = {}
   c.spells = Object.fromEntries((await breedSpells(c)).map(x => [x.spellId, x.spellLevel]))
   saveDb()
   log(`labo : ${c.name} passe ${b.shortNameId || 'classe ' + b.id} ${sex ? '♀' : '♂'}`)
@@ -1194,14 +1235,15 @@ async function applySelf(s, self) {
     await sendSpells(s)
   } else if ((await breedSpells(c)).some(x => !(c.spells || {})[x.spellId])) await sendSpells(s) // sorts ajoutés depuis la connexion (ex. sorts communs)
   // barre de sorts renvoyée à chaque lancement : le client garde sinon celle de la connexion (sorts ajoutés ou barre étendue depuis)
-  else s.send('ShortcutBarContentMessage', { barType: 1, shortcuts: spellBar((await breedSpells(c)).map(x => x.spellId)) })
+  else s.send('ShortcutBarContentMessage', { barType: 1, shortcuts: spellBar(barIds(await breedSpells(c))) })
   c.base = self.base || {}
   c.scroll = self.scroll || {}
   const v = await labValidate(c, labEntries(self.items)); c.labEquip = v.entries; c.labProblems = v.problems
   c.labSpellMods = await labSpellMods(c.labEquip)
   c.labWeapon = await labWeapon(c.labEquip)
   c.lookNaked = c.lookNaked || JSON.parse(JSON.stringify(c.look))
-  c.look = await labLook(c.lookNaked, c.labEquip)
+  c.lookNaked.skins = (c.lookNaked.skins || []).filter(Boolean) // peau 0 laissée par une version précédente
+  c.look = await lineageLook(await labLook(c.lookNaked, c.labEquip), c)
   await sendLabItems(s)
   saveDb()
 }

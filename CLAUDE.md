@@ -1,6 +1,6 @@
 # Labo de combat Dofus Touch
 
-Mise à jour : 5 novembre 2026, fin de la session Claude Desktop.
+Mise à jour : 4 décembre 2026 (passage au client 1.75 et au Bellaphone).
 
 ## Préférences de l'utilisateur
 - Réponses en français, directes et concises, sans remplissage ni liste d'options inutile.
@@ -41,6 +41,7 @@ Les fichiers sont à la racine de `dossier du projet`. Node.js, dépendances `pr
 | `save/` | Personnages, scénarios et états du labo. |
 | `outils/papycha/` | Scripts qui ont produit `donnees/presets_donjons.json` : 1 liste les fiches de papycha.fr, 2 lit leurs salles, 3 construit les préconfigurations. |
 | `tests/` | Tests hors jeu du moteur, sans serveur (voir « Lancer et tester »). |
+| `outils/maj_jeu.js` | Mise à jour du jeu (`node outils/maj_jeu.js`, serveur arrêté de préférence) : config du client, client officiel (ancien gardé en `.old`), toutes les classes de données (`donnees/raw/fr` et `cache/data/map`), assets déclarés changés par Ankama (le reste du cache est repris par liens physiques), images de la feuille de style. Sauvegarde de la 1.74 : `..\Labo DT sauvegarde 1.74\`. |
 | `experience.json` | Paliers d'XP. |
 | `lancer_labo.bat` | Développement : installe ou recopie `node_modules`, refuse de démarrer sans `donneesaw`, lance `node server.js` (qui ouvre le navigateur, sauf `--sans-navigateur`). |
 | `electron/` | Application **KrosLab** (`main.js`, `icon.png` = logo, aussi `labo/icon.png`). Voir Distribution. |
@@ -156,11 +157,27 @@ Les fichiers sont à la racine de `dossier du projet`. Node.js, dépendances `pr
   - Ctrl+Z / Ctrl+Y en Préparer (pas dans un champ de saisie) : `changed()` enregistre l'état précédent du scénario, regroupé par 400 ms, 100 pas au plus (`undoStack`, `restoreSnap`).
 - **Document de tests manuels** (Claude Docs) : https://claude.ai/artifact/9vTNX5yKc3x2BP5vDgCrmm. Préconfigurations, boss, monstres des salles de boss, sorts de classe, équipement, outils du labo, avec des colonnes à remplir.
 
+- **Mise à jour 1.75** (4 décembre 2026, client 3.4.6, interface 1.11.6) :
+  - assets : `assetFile` (server.js) remplace dans le nom local les caractères interdits par Windows (la version de l'interface contient « * ») ; l'adresse du CDN passe par `encodeURI` (« , » et « * » encodés : 403). Le correctif « (Infini) » du journal accepte n'importe quel nom de variable ;
+  - `ServerSelectionMessage` ignoré sur la connexion de jeu : le pilote automatique le doublait et le client 1.75 repartait vers un serveur de jeu, bloqué ;
+  - `breedsVisible`/`breedsAvailable` à `0x3FFFFF` (classe 21) ; `MapComplementaryInformationsDataMessage` porte `tacticalModeId: 1` (thème du mode tactique, `TacticalThemes`), sinon erreur IndexedDB du client à chaque nouvelle carte (le champ n'est pas lu dans `CurrentMapMessage`) ;
+  - règles : un désenvoûtement de monstre est devenu `1075` −10 (54 niveaux de sorts) : `modifyDurations` réduit les durées, comme `incrementDuration` du client (effets de 63 tours ou plus et états de boss épargnés) ; portée = `maxRangeOf` (formule `getRange` du client : jamais sous `max(portée min, min(portée, 1))`) ; « poussée » renommée « collision » (effets 414 à 417, 80, `STAT_NAMES`) ;
+  - emblèmes de Camaraderie (type 319, sur-type 51, 16 objets « mineur ») : effet 2822, sort au masque `a` (le porteur et ses alliés), déjà géré par les emplacements d'emblème. Leur cumul n'est pas précisé par Ankama.
+- **Bellaphone (classe 21)** :
+  - **lignée** (`BreedLineage` 1 Émeraude, 2 Pourpre, 3 Turquoise, 4 Ocre, 5 Ivoire, 6 Ébène) dans `c.lineage` (1 par défaut), toutes débloquées ; **maturité** (`BreedMaturity`) d'après le niveau : 2 Juvénile, 3 Mature (70), 4 Vénérable (140). Menu Lignée dans la fiche d'un membre (`#memberLineage`, visible en Bellaphone) : allié = `lineage` du scénario (`clean()` la garde), ton personnage = route `perso` `{breed, sex, lineage}` puis rechargement du jeu ; le grimoire du jeu passe par `ChangeBreedLineageTypeRequestMessage`. Le client lit `breedLineage`/`breedLineageMaturity` dans `CharacterBaseInformations` et `GameFightCharacterInformations`, et `BreedLineageUnlockedMessage` `{breedLineageTypeId: [1..6], maturityId}` (sans lui, il impose la fenêtre de choix). Peau de la lignée (`maleSkin`/`femaleSkin`) ajoutée par `lineageLook` (game.js) ; la lignée 0 « Aucune » a une peau 0, à ne jamais ajouter (le client cherchait `skins/timeline/0.json`) ;
+  - **Souffle** = « sort initial » de la lignée (table `LINEAGE_SPELLS`, [juvénile, mature, vénérable], copiée du client) : dans `SpellListMessage` avec `isInitialSpell: true`, jamais dans la barre (`barIds`), lancé au début du combat (`castInitialSpells`). Pour un allié, le client ignore `isInitialSpell` (`SlaveSwitchContextMessage` ne garde que niveau et position) : sans effet ;
+  - **Aura** (module « Aura des Bellaphones » de fight.js, `fight.auras` par propriétaire, sauvegardée dans les états et renvoyée à la reprise) : marque `markType 4` (LIVING_AURA) dont `effectId` est l'effet 3059 du sort (zone C4…), `zoneSize`, `cellColor`, `targetedCell` = case du porteur, que le client suit. Les Auras d'une même équipe se retirent les cases partagées (comme `_applyAuraRules` du client). Lecture du sort comme `getAuraEffectInstances` : 3057/3055 [élément, taille max, couleur], 3059 [tailles, taille min, groupes] + zone `C<n>` (taille de départ), groupes d'un effet par taille (taille 1 en premier), effets fixes, état d'élément. Déclenchement (3069) par les sous-sorts 14093/14089 des sorts de classe : une fois par cible et par tour du propriétaire (mode 0), 1 = sans limite ni compte, 2 = sans limite mais compté. 3061 taille, 3063 élément, 3065 Don d'Aura (2 tours sur la cible ; sur soi, rappel ; déclenchement après la pose), 3067 Vocalises, 3073/3075 hors de l'Aura / vers l'Aura, 3079 retrait. 3077 non géré. Masques `Au`/`au`, `Bl#`/`bl#` (lignée), `Bm#`/`bm#` (maturité), `*` = lanceur ; préfixe `#` = cibles calculées au moment de l'effet (`lateTargets`) ;
+  - effets ajoutés : 3029 attirance avec dommages de collision (`pullDamage`), soins élémentaires 3005 à 3013 (`HEAL_STAT`, effets directs) ;
+  - défi de classe **Acapella** (479) : Vocalises (13841, appris au niveau 73) lancé chaque fois qu'il est disponible au début du tour ;
+  - emblèmes : Don d'Aura 24195 (289, ligne de vue) ; Ire 24197 (2822 → sort 13851, état 1338) = variante `diceSide 1` de 3073 : la poussée fait des dommages de collision (InfoMessages 1732) ;
+  - Dopeul Bellaphone (5349) : monstre ordinaire, sorts lancés par l'IA sans erreur.
+- **Temple de Bakara** (donjon 146, 1.75) : préconfiguration ajoutée dans `EXTRA` (`4_corrections.js`), troisième salle 164102144, Zabelle + Boado, Mouflézard, Caïmin (Papycha). Zabelle (`BOSSES.zabelle`) : passif Présence dévorante 13537 → Aura de monstre **3055** : elle se déclenche sur un ennemi qui y **entre** (ou qu'elle englobe en bougeant), une fois par entrée (`auraEntries`, appelée par `updateAuras` en fin de séquence) ; ses effets durables (−25 % de vitalité, 1033) tombent à la sortie (`b.livingAura`). Ses sorts changent la taille (états 1328 à 1332). Succès Pusillanime, Duo, Statique lus par `achievementRule`.
+
 ## Lancer et tester
 - **Démarrer** : double-clic sur `lancer_labo.bat`, ou `node server.js` (`npm start`). Hors ligne : `node server.js --offline`. La page est http://localhost:8090/labo. Application : `npm run app` (sauvegardes dans `%APPDATA%\KrosLab`, pas dans `save/`) ; installateur : `npm run installeur`.
 - **Appliquer une modification** :
   - `fight.js` ou `game.js` : rechargé à chaud dès l'enregistrement (ligne « … modifié : logique de jeu rechargée » dans `labo.log`) ;
-  - `labo.js` : rechargé à la requête suivante ;
+  - `labo.js` : rechargé à la requête suivante (les préconfigurations sont lues une fois : après avoir changé `presets_donjons.json`, toucher `labo.js`) ;
   - `labo/*` : recharger la page ;
   - `server.js` : redémarrage nécessaire. Arrêter puis relancer le .bat, ou créer `restart.flag` puis modifier `game.js` : au rechargement, game.js relance `lancer_labo.bat --sans-navigateur` et le serveur courant s'arrête (Windows seulement).
 - **Logs** : `labo.log`.
@@ -168,8 +185,8 @@ Les fichiers sont à la racine de `dossier du projet`. Node.js, dépendances `pr
   - `node tests/hare.js` : Comte Harebourg ;
   - `node tests/boss.js` : Klime, Frizz, Nileza, Sylargh (signale ses `ÉCHEC` et renvoie 1) ;
   - `node tests/walls.js` : murs de bombes, poussées, masques ;
-  - `node tests/sorts.js` : déclencheurs, effets à retardement, effets directs, téléportations ;
-  - `node tests/defis.js` : défis ajoutés le 29 novembre 2026 et score de l'Ascension (signale ses `ÉCHEC`) ;
+  - `node tests/sorts.js` : déclencheurs, effets à retardement, effets directs, téléportations, règles 1.75, Camaraderie, Aura du Bellaphone (lignées, Don d'Aura, Ire), Aura de Zabelle ;
+  - `node tests/defis.js` : défis ajoutés le 29 novembre 2026, Acapella et score de l'Ascension (signale ses `ÉCHEC`) ;
   - `node tests/zones.js` : dessin des zones ;
   - `node tests/run.js "Nom du monstre" ["Monstre 2"]` : tour d'IA d'un monstre.
 
@@ -228,6 +245,8 @@ Les fichiers sont à la racine de `dossier du projet`. Node.js, dépendances `pr
   - sens de rotation du Comte (`rotateCell`, huitièmes positifs) : horaire à l'écran, vérifié par le calcul (droite → bas avec l'axe y de l'écran vers le bas) ;
   - batterie des sorts de classe (les 18 classes, sorts communs compris ; lancer, puis relances pour les limites par tour, par cible et la relance) : tous les écarts relevés viennent du test lui-même (sort qui pousse ou téléporte sa cible, portée minimale hors de portée du test, état requis ou interdit, Picole du Pandawa). Résumé dans le document de tests ;
   - effets à durée que la batterie a fait apparaître (« effet N à durée pas encore géré » dans `labo.log`), réglés et testés dans `tests/sorts.js` : 1171 « +% dommages finaux » (Picole et 40 sorts, `finalMalus` négatif) ; 2813 et 2814/2815 « % dommages aux sorts » et « % résistance aux sorts » (Contrat ; `carac.spellResist`, retirée des dommages de sort, pas de l'arme) ; 2851 = `ACTION_FIGHT_SPLASH_SHIELD` du client, bouclier de x % des derniers dégâts infligés (Picada, Coagulation) ; 1140 « PM utilisés font perdre des PV (Terre) », comme 1134/1136 ; 1099, 1100 et 84 rejoués par un déclencheur (Rembobinage, TE) gardaient leur durée et tombaient dans les effets à durée : ajoutés à `DIRECT_EFFECTS`. Restent notés sans traitement : 1060 (sans description, sorts de monstres) et 1120, 1104 (sorts de monstres).
+
+- **Lot 1.75, vérifié en jeu par script le 4 décembre 2026** : Bellaphone joueur et alliés (Auras dessinées et attachées, Turquoise niveau 60 en Juvénile, menu Lignée de la page, Ivoire par le menu), déclenchement une fois par tour sur tous ceux dans l'Aura, Don d'Aura (l'Aura suit la cible), Aura revenue après rechargement d'un état, Ire hors de l'Aura (l'emblème donne l'état), Acapella échoué, Zabelle (Aura, ~105 Feu et −25 % de vie en entrant, Déflagration l'agrandit, Lame de sanglot la ramène à 1, Estocade la déclenche). Aucune erreur serveur ni client. Hors jeu seulement : retour de l'Aura après 2 tours, collision d'Ire avec l'emblème, vitalité rendue en sortant de l'Aura de Zabelle.
 
 ## Reste à faire (par priorité)
 1. **Comte Harebourg** : faire valider par l'utilisateur en jeu. Points incertains :

@@ -72,7 +72,7 @@ function fighterInfos(f) {
   if (f.isPlayer || (f.illusion && f.character)) {
     const c = f.character
     return G.T('GameFightCharacterInformations', { ...base, name: c.name, status: G.T('PlayerStatus', { statusId: 1 }),
-      level: c.level, breed: c.breed, sex: c.sex,
+      level: c.level, breed: c.breed, sex: c.sex, breedLineage: lineageOfChar(c), breedLineageMaturity: maturityOfChar(c),
       alignmentInfos: G.T('ActorAlignmentInformations', { alignmentSide: 0, alignmentValue: 0, alignmentGrade: 0, characterPower: c.id }) })
   }
   const m = f.monster
@@ -229,18 +229,20 @@ async function spellOrder(f) {
 async function slaveSwitch(fight, f) {
   const s = fight.session
   const ids = await spellOrder(f)
-  const spells = ids.map((id, i) => G.T('SpellItem', { spellId: id, spellLevel: f.spells[id], position: i }))
+  // Souffle d'un Bellaphone : « sort initial » (lancé au début du combat), hors de la barre
+  const initial = f.character ? initialSpellOf(f.character) : 0
+  const spells = ids.map((id, i) => G.T('SpellItem', { spellId: id, spellLevel: f.spells[id], position: i, ...(id === initial ? { isInitialSpell: true } : {}) }))
   // arme ou coup de poing d'un allié (sort 0) : sans lui dans la liste, le client grise son bouton d'arme
   if (f.character && !ids.includes(0)) spells.push(G.T('SpellItem', { spellId: 0, spellLevel: 1, position: 63 }))
   s.send('SlaveSwitchContextMessage', { summonerId: playerOf(fight).id, slaveId: f.id, slaveSpells: spells, slaveStats: await allyStats(f, fight) })
   // barre de sorts de l'allié (le client la range sur le personnage contrôlé)
-  s.send('ShortcutBarContentMessage', { barType: 1, shortcuts: G.spellBar(ids) })
+  s.send('ShortcutBarContentMessage', { barType: 1, shortcuts: G.spellBar(ids.filter(id => id !== initial)) })
 }
 // barre de sorts du personnage principal (entityType 0 : même si le client contrôlait un allié juste avant)
 async function mainBar(fight) {
   const p = playerOf(fight)
   if (!p) return
-  const ids = await spellOrder(p)
+  const ids = (await spellOrder(p)).filter(id => id !== initialSpellOf(p.character))
   fight.session.send('ShortcutBarContentMessage', { barType: 1, entityType: 0, entityId: p.id,
     shortcuts: G.spellBar(ids) })
 }
@@ -285,6 +287,7 @@ function startFighting(fight) {
   // qu'ils posent (Cœur élémentaire : « Fighter … not found when refreshing timeline »)
   const boss = fight.fighters.find(f => f.monster) || fight.fighters[0]
   sequence(s, boss.id, 1, 0, () => bossStart(fight))
+  castInitialSpells(fight)
   for (const f of fight.fighters.filter(f => f.isPlayer && (f.itemMods || []).length)) {
     for (const m of f.itemMods.filter(m => m.e === 283 || m.e === 293))
       f.buffs.push({ uid: nextBuffUid++, sourceId: f.id, targetId: f.id, turns: 999, kind: 'spellBoost', spell: m.spell, value: m.value || 0, spellId: 0, effectId: m.e })
@@ -324,6 +327,7 @@ async function startTurn(fight, f) {
   // buffs : décompte (ceux lancés par ce combattant), puis poisons du combattant qui commence
   tickBuffs(fight, f)
   journal(fight, `— Tour ${fight.round} : ${nameOf(f)} (${f.life}/${f.maxLife} PV) —`)
+  auraTurnStart(fight, f)
   // dans une séquence : les invocations de début de tour (Ul'Khan) arrivent au client avant la frise qui les cite
   sequence(s, f.id, 1, 0, () => bossTurnStart(fight, f))
   chTurnStart(fight, f)
@@ -562,6 +566,9 @@ function zoneCells(fight, caster, target, raw) {
   return [...out]
 }
 
+// cibles calculées au moment de l'effet : ressuscité (U), téléporté (T), et masques à # (comme le client, qui y ajoute
+// les états posés pendant le lancer : c'est ce qui enchaîne le marquage puis le déclenchement de l'Aura du Bellaphone)
+const lateTargets = e => maskHas(e, 'U') || maskHas(e, 'T') || String(e.targetMask || '').includes('#')
 const maskHas = (e, k) => String(e.targetMask || '').split(',').map(x => x.trim()).includes(k)
 function targetsFor(fight, caster, cells, mask) {
   // masque de cible, mêmes règles que le client (verifySpellEffectMask) :
@@ -582,6 +589,15 @@ function targetsFor(fight, caster, cells, mask) {
   const cMid = caster.monster ? caster.monster.id : -1, cBreed = caster.character ? caster.character.breed : 0, cPct = caster.life / Math.max(1, caster.maxLife) * 100
   if ((cOnly.length && !cOnly.includes(cMid)) || cNot.includes(cMid) || (cBreeds.length && !cBreeds.includes(cBreed)) || cNotBreeds.includes(cBreed) ||
     cAbove.some(v => cPct < v) || cBelow.some(v => cPct >= v)) return []
+  // Aura (1.75) : Au / au = dans / hors de l'Aura du lanceur (*Au : le lanceur dans la sienne) ;
+  // Bl / bl = lignée du Bellaphone (Bl : l'une de celles citées), Bm / bm = maturité (2 Juvénile, 3 Mature, 4 Vénérable)
+  const inAura = parts.includes('Au'), outAura = parts.includes('au')
+  if (parts.includes('*Au') && !inAuraOf(fight, caster, caster.id)) return []
+  if (parts.includes('*au') && inAuraOf(fight, caster, caster.id)) return []
+  const lin = st(/^Bl\d+$/), notLin = st(/^bl\d+$/), mat = st(/^Bm\d+$/), notMat = st(/^bm\d+$/)
+  const cLin = st(/^\*Bl\d+$/), cNotLin = st(/^\*bl\d+$/), cMat = st(/^\*Bm\d+$/), cNotMat = st(/^\*bm\d+$/)
+  if ((cLin.length && !cLin.includes(lineageOf(caster))) || cNotLin.includes(lineageOf(caster)) ||
+    (cMat.length && !cMat.includes(maturityOf(caster))) || cNotMat.includes(maturityOf(caster))) return []
   const kinds = new Set(parts.filter(x => /^[a-zA-Z]$/.test(x) && !'PpKOoUT'.includes(x)))
   // lanceur et cible liés : l'un a invoqué l'autre, ou même invocateur
   const linked = f => f === caster || (!!(f.summoner || caster.summoner) && (f.summoner === caster.summoner || f.summoner === caster.id || caster.summoner === f.id))
@@ -611,8 +627,254 @@ function targetsFor(fight, caster, cells, mask) {
     if (unrelated && linked(f)) return false
     if (carried && !f.carriedBy) return false
     if (teleported && !(fight._tp && fight._tp.has(f.id))) return false
+    if ((inAura || outAura) && inAuraOf(fight, f, caster.id) !== inAura) return false
+    if ((lin.length && !lin.includes(lineageOf(f))) || notLin.includes(lineageOf(f))) return false
+    if ((mat.length && !mat.includes(maturityOf(f))) || notMat.includes(maturityOf(f))) return false
     return true
   })
+}
+
+// ------------------------------------------------------------------ Aura des Bellaphones (mise à jour 1.75)
+// Une Aura est un cercle de 1 à 5 cases (taille) autour de son porteur, qui le suit. Elle appartient au Bellaphone qui
+// l'a créée (son « propriétaire ») ; Don d'Aura la pose 2 tours sur une autre entité. Le client la dessine comme une
+// marque de type 4 (LIVING_AURA) attachée au combattant de la case visée, et retire des Auras d'une même équipe les
+// cases qu'elles partagent (auraManager._applyAuraRules) : on fait pareil ici. Les Auras ennemies ne s'annulent pas.
+// Sort d'Aura (Souffle de la lignée) : 3057 [élément, taille max, couleur], 3059 [tailles, taille min, groupes] et sa
+// zone C<n> (taille de départ), puis des groupes d'un effet par taille (le premier pour la taille 1, le plus fort),
+// puis des effets fixes (poussée, attirance), puis l'état d'élément du lanceur (1334 Air, 1335 Eau, 1336 Terre).
+// C'est la lecture du client (getAuraEffectInstances : effet 1 + taille + tailles × groupe).
+// Déclenchement (3069) : quand les dégâts d'un sort de classe touchent une cible dans l'Aura (sous-sorts 14093 et
+// 14089 des sorts du Bellaphone). Une cible n'est touchée qu'une fois par tour du propriétaire ; changer d'élément
+// remet ce compte à zéro. 3069 : 0 = règle normale, 1 = ignore la limite sans compter, 2 = ignore la limite et compte.
+const BELLAPHONE = 21
+// sort initial (Souffle) par lignée et maturité, comme le client (BreedLineageData : Juvénile 1, Mature 70, Vénérable 140)
+const LINEAGE_SPELLS = { 1: [13579, 13773, 13797], 2: [13581, 13777, 13801], 3: [13583, 13781, 13805], 4: [13587, 13785, 13809], 5: [13589, 13789, 13813], 6: [13585, 13793, 13817] }
+const LINEAGE_NAMES = { 1: 'Émeraude', 2: 'Pourpre', 3: 'Turquoise', 4: 'Ocre', 5: 'Ivoire', 6: 'Ébène' }
+const lineageOfChar = c => c && c.breed === BELLAPHONE ? (LINEAGE_SPELLS[c.lineage] ? Number(c.lineage) : 1) : 0
+const maturityOfChar = c => !c || c.breed !== BELLAPHONE ? 0 : c.level >= 140 ? 4 : c.level >= 70 ? 3 : 2
+const lineageOf = f => f && f.character && !f.illusion ? lineageOfChar(f.character) : 0
+const maturityOf = f => f && f.character && !f.illusion ? maturityOfChar(f.character) : 0
+const initialSpellOf = c => { const l = lineageOfChar(c); return l ? LINEAGE_SPELLS[l][maturityOfChar(c) - 2] : 0 }
+exports.initialSpellOf = initialSpellOf
+exports.LINEAGE_NAMES = LINEAGE_NAMES
+const AURA_EFFECTS = new Set([3055, 3057, 3059, 3061, 3063, 3065, 3067, 3069, 3073, 3075, 3077, 3079])
+const ELEMENT_NAMES = { 0: 'Neutre', 1: 'Terre', 2: 'Feu', 3: 'Eau', 4: 'Air', 5: 'meilleur élément' }
+
+function levelOfSpell(spellId, grade) {
+  const sp = DATA && DATA.spells[spellId]
+  return sp && DATA.levels[sp.spellLevels[Math.max(0, Math.min(sp.spellLevels.length, grade || 1) - 1)]]
+}
+// effets d'un niveau que le lancer ne doit pas appliquer lui-même : ils décrivent l'Aura (créée ou changée d'élément)
+function auraLayoutSkip(effects) {
+  const skip = new Set()
+  const first = effects[0] && effects[0].effectId
+  if (first === 3055 || first === 3057 || first === 3063) effects.forEach((e, i) => { if (i > 0 && e.effectId !== 950 && e.effectId !== 951) skip.add(i) })
+  return skip
+}
+const auraOf = (fight, ownerId) => fight.auras && fight.auras[ownerId]
+function auraZone(fight, a) {
+  const bearer = byId(fight, a.bearer)
+  if (!bearer || !bearer.alive) return []
+  return zoneCells(fight, bearer, bearer.cell, 'C' + a.size)
+}
+// cases de l'Aura, moins celles partagées avec une autre Aura de la même équipe
+function auraCells(fight, a) {
+  const own = auraZone(fight, a)
+  const others = Object.values(fight.auras || {}).filter(b => b !== a && b.team === a.team)
+  if (!others.length) return own
+  const taken = new Set(others.flatMap(b => auraZone(fight, b)))
+  return own.filter(c => !taken.has(c))
+}
+const inAuraOf = (fight, f, ownerId) => { const a = auraOf(fight, ownerId); return !!a && auraCells(fight, a).includes(f.cell) }
+
+function auraMsg(fight, a) {
+  const bearer = byId(fight, a.bearer)
+  const cell = bearer ? bearer.cell : -1
+  return G.T('GameActionMark', { markAuthorId: a.owner, markTeamId: a.team, markSpellId: a.spellId, markSpellLevel: 1, markId: a.markId,
+    markType: 4, markimpactCell: cell, targetedCell: cell, active: true, effectId: a.effectUid,
+    cells: [G.T('GameActionMarkedCell', { cellId: cell, zoneSize: a.size, cellColor: a.color, cellsType: 0 })] })
+}
+// redessine l'Aura (taille, élément, porteur) : le client n'a pas de message pour la modifier, on la repose
+function drawAura(fight, a) {
+  if (a.markId) fight.session.send('GameActionFightUnmarkCellsMessage', { actionId: 310, sourceId: a.owner, markId: a.markId })
+  a.markId = nextMarkId++
+  fight.session.send('GameActionFightMarkCellsMessage', { actionId: 3057, sourceId: a.owner, mark: auraMsg(fight, a) })
+}
+function removeAura(fight, a, why) {
+  if (a.markId) fight.session.send('GameActionFightUnmarkCellsMessage', { actionId: 310, sourceId: a.owner, markId: a.markId })
+  delete fight.auras[a.owner]
+  if (why) journal(fight, `  Aura de ${nameOf(byId(fight, a.owner) || { name: '?' })} ${why}`)
+}
+
+// 3055 / 3057 : crée l'Aura d'après tout le niveau du sort
+function createAura(fight, caster, spellId, grade) {
+  const lvl = levelOfSpell(spellId, grade)
+  if (!lvl) return
+  const fx = lvl.effects, e0 = fx[0], e1 = fx[1]
+  if (!e1 || e1.effectId !== 3059) return note(e0.effectId, `Aura du sort ${spellId} sans zone (3059)`)
+  const sizes = Math.max(1, e1.diceNum || 5), groups = Math.max(1, e1.value || 0)
+  const body = fx.slice(2).filter(e => e.effectId !== 950 && e.effectId !== 951)
+  const strip = e => { const o = { ...e }; delete o._targets; return o }
+  const group = b => body.slice(sizes * b, sizes * (b + 1)).map(strip)
+  const old = auraOf(fight, caster.id)
+  if (old) removeAura(fight, old)
+  const uids = effectUids(lvl.id, false)
+  const size = Math.max(1, Math.min(sizes, parseInt(String(e1.rawZone).slice(1), 10) || 1))
+  const a = { owner: caster.id, bearer: caster.id, team: caster.team, spellId, grade: grade || 1, sizes, minSize: Math.max(1, e1.diceSide || 1),
+    size, initSize: size, groups: Array.from({ length: groups }, (x, b) => group(b)), extra: body.slice(sizes * groups).map(strip),
+    element: e0.diceNum, color: e0.value, triggered: [], detach: 0, markId: 0, effectUid: uids[1] || 0,
+    // 3055 (Aura de monstre : Présence dévorante de Zabelle…) : se déclenche quand un ennemi y entre ; ses effets durables tombent à la sortie
+    onEnter: e0.effectId === 3055, inside: [] }
+  a.init = { element: a.element, color: a.color, group: a.groups[0] }
+  ;(fight.auras = fight.auras || {})[caster.id] = a
+  drawAura(fight, a)
+  journal(fight, `  ${nameOf(caster)} : Aura ${ELEMENT_NAMES[a.element] || ''} de taille ${a.size} (${spellName(spellId)})`)
+}
+
+// 3069 : l'Aura agit sur ceux qui s'y trouvent
+function triggerAura(fight, owner, mode, only) {
+  const a = auraOf(fight, owner.id)
+  if (!a) return
+  const bearer = byId(fight, a.bearer)
+  if (!bearer || !bearer.alive) return
+  const cells = auraCells(fight, a)
+  const inside = only || fight.fighters.filter(f => f.alive && f !== owner && !f.carriedBy && cells.includes(f.cell) && (mode === 1 || mode === 2 || !a.triggered.includes(f.id)))
+  if (!inside.length) return
+  fight.session.send('GameActionFightTriggerLivingAuraMessage', { actionId: 3069, sourceId: owner.id })
+  journal(fight, `  Aura de ${nameOf(owner)} déclenchée (taille ${a.size})`)
+  if (mode !== 1) for (const f of inside) if (!a.triggered.includes(f.id)) a.triggered.push(f.id)
+  const k = a.size - 1
+  const effects = [...a.groups.map(g => g[k]).filter(Boolean), ...a.extra]
+  const center = bearer.cell
+  for (const e of effects) {
+    const targets = targetsFor(fight, owner, inside.map(f => f.cell), e.targetMask).filter(t => inside.includes(t))
+    if (!targets.length) continue
+    if (PUSH_EFFECTS.has(e.effectId)) { // poussée et attirance de l'Aura : depuis son centre (le porteur)
+      const pull = e.effectId === 6 || e.effectId === 1022 || e.effectId === 3029
+      const order = [...targets].sort((x, y) => (G.dist(y.cell, center) - G.dist(x.cell, center)) * (pull ? -1 : 1))
+      for (const t of order) {
+        if (!t.alive || t.cell === center) continue
+        const dir = pull ? dirBetween(P(t.cell), P(center)) : dirBetween(P(center), P(t.cell))
+        if (dir) pushTarget(fight, owner, t, e.diceNum || 1, pull, { dir, pullDamage: e.effectId === 3029 })
+      }
+      continue
+    }
+    applyEffect(fight, owner, center, { ...e, rawZone: 'P', triggers: 'I', _targets: targets }, false, a.spellId)
+  }
+}
+
+// 3073 : repousse hors de l'Aura (sans dommages de collision) ; 3075 : attire jusqu'à l'Aura
+// collide : Emblème Bellaphone : Ire (état 1338, variante diceSide 1 de 3073) : « la poussée provoque des dommages de collision »
+function pushOutOfAura(fight, owner, t, pull, collide) {
+  const a = auraOf(fight, owner.id)
+  const bearer = a && byId(fight, a.bearer)
+  if (!bearer || t === bearer) return
+  const d = G.dist(bearer.cell, t.cell)
+  if (pull) {
+    if (d <= a.size) return
+    const dir = dirBetween(P(t.cell), P(bearer.cell))
+    if (dir) pushTarget(fight, owner, t, (d - a.size) * dir.step, true, { dir, noDamage: true })
+  } else {
+    if (d > a.size) return
+    const dir = dirBetween(P(bearer.cell), P(t.cell))
+    if (dir) pushTarget(fight, owner, t, (a.size - d + 1) * dir.step, false, { dir, noDamage: !collide })
+  }
+}
+
+function auraEffect(fight, caster, cell, e, targets, spellId) {
+  const id = e.effectId
+  if (id === 3055 || id === 3057) return createAura(fight, caster, spellId, e._grade || 1)
+  if (id === 3059) return // lu avec 3057
+  const a = auraOf(fight, caster.id)
+  if (id === 3073 || id === 3075) { for (const t of targets) if (t.alive) pushOutOfAura(fight, caster, t, id === 3075, id === 3073 && e.diceSide === 1); return }
+  if (!a) return
+  if (id === 3061) { // taille de l'Aura
+    const size = Math.max(a.minSize, Math.min(a.sizes, a.size + (e.diceNum || 0)))
+    if (size === a.size) return
+    a.size = size; drawAura(fight, a)
+    return journal(fight, `  Aura de ${nameOf(caster)} : taille ${size}`)
+  }
+  if (id === 3063) { // élément : nouveau groupe de dommages (les effets suivants du sort), compte des déclenchements remis à zéro
+    const lvl = levelOfSpell(spellId, e._grade || 1)
+    const fx = (lvl && lvl.effects) || []
+    const group = fx.slice(1, 1 + a.sizes).map(x => { const o = { ...x }; delete o._targets; return o })
+    if (group.length === a.sizes) a.groups[0] = group
+    if (a.element !== e.diceNum) a.triggered = []
+    a.element = e.diceNum; a.color = e.value || a.color
+    drawAura(fight, a)
+    return journal(fight, `  Aura de ${nameOf(caster)} : élément ${ELEMENT_NAMES[a.element] || a.element}`)
+  }
+  if (id === 3067) { // Vocalises : taille et élément de départ ; le compte n'est remis à zéro que si l'élément change
+    if (a.element !== a.init.element) a.triggered = []
+    a.size = a.initSize; a.element = a.init.element; a.color = a.init.color; a.groups[0] = a.init.group
+    drawAura(fight, a)
+    return journal(fight, `  Aura de ${nameOf(caster)} réinitialisée`)
+  }
+  if (id === 3069) {
+    // Don d'Aura : « déclenche l'Aura une fois posée » alors que 3069 vient avant 3065 dans le sort
+    const lvl = levelOfSpell(spellId, e._grade || 1)
+    if (lvl && lvl.effects.some(x => x.effectId === 3065)) { fight._auraAfterDetach = e.diceNum || 0; return }
+    return triggerAura(fight, caster, e.diceNum || 0)
+  }
+  if (id === 3065) { // Don d'Aura : sur la cible pour 2 tours, ou retour sur le lanceur
+    const t = targets.find(x => x.alive) || caster
+    a.bearer = t.id
+    a.detach = t === caster ? 0 : (e.duration > 0 ? e.duration : 2)
+    drawAura(fight, a)
+    journal(fight, t === caster ? `  ${nameOf(caster)} rappelle son Aura` : `  Aura de ${nameOf(caster)} posée sur ${nameOf(t)} (${a.detach} tours)`)
+    const mode = fight._auraAfterDetach
+    delete fight._auraAfterDetach
+    if (mode !== undefined) triggerAura(fight, caster, mode)
+    return
+  }
+  if (id === 3079) return removeAura(fight, a, 'dissipée')
+  note(id, 'effet d\'Aura pas encore géré')
+}
+
+// début du tour du propriétaire : compte des déclenchements remis à zéro, Aura posée ailleurs qui revient au bout de 2 tours
+function auraTurnStart(fight, f) {
+  const a = auraOf(fight, f.id)
+  if (!a) return
+  a.triggered = []
+  if (a.detach > 0 && --a.detach <= 0) { a.bearer = a.owner; drawAura(fight, a); journal(fight, `  L'Aura revient sur ${nameOf(f)}`) }
+}
+// Auras de monstre (3055) : un ennemi qui entre la déclenche sur lui ; en sortant, il perd ce qu'elle lui a donné
+// (Présence dévorante : −25 % de vitalité tant qu'on est dedans). Appelé en fin de séquence, comme les glyphes-auras.
+function auraEntries(fight) {
+  for (const a of Object.values(fight.auras || {}).filter(a => a.onEnter)) {
+    const owner = byId(fight, a.owner), bearer = byId(fight, a.bearer)
+    if (!owner || !owner.alive || !bearer || !bearer.alive) continue
+    const cells = auraCells(fight, a)
+    const now = fight.fighters.filter(f => f.alive && f.team !== owner.team && !f.carriedBy && cells.includes(f.cell))
+    for (const f of fight.fighters) {
+      if (now.includes(f) || !a.inside.includes(f.id)) continue
+      for (const b of [...(f.buffs || [])].filter(b => b.livingAura === a.owner)) {
+        removeBuff(f, b, fight)
+        fight.session.send('GameActionFightDispelBoostMessage', { actionId: 951, sourceId: b.sourceId, targetId: f.id, boostUID: b.uid })
+      }
+    }
+    const fresh = now.filter(f => !a.inside.includes(f.id))
+    a.inside = now.map(f => f.id)
+    for (const f of fresh) {
+      const before = new Set(f.buffs || [])
+      triggerAura(fight, owner, 1, [f])
+      for (const b of (f.buffs || []).filter(b => !before.has(b))) { b.livingAura = a.owner; if (b.turns >= 999) b.turns = 999 }
+    }
+  }
+}
+// mort : l'Aura du mort disparaît ; celle qu'il portait revient à son propriétaire
+function auraOnDeath(fight, f) {
+  for (const a of Object.values(fight.auras || {})) {
+    if (a.owner === f.id) removeAura(fight, a, 'disparaît')
+    else if (a.bearer === f.id) { a.bearer = a.owner; a.detach = 0; drawAura(fight, a) }
+  }
+}
+// début du combat : chaque Bellaphone lance le Souffle de sa lignée (son « sort initial »)
+function castInitialSpells(fight) {
+  for (const f of fight.fighters.filter(f => f.alive && lineageOf(f))) {
+    const spellId = initialSpellOf(f.character)
+    if (spellId) sequence(fight.session, f.id, 1, 0, () => castSub(fight, f, f.cell, spellId, 1))
+  }
 }
 
 // ------------------------------------------------------------------ effets
@@ -797,6 +1059,7 @@ function kill(fight, source, target) {
   journal(fight, `  ✝ ${nameOf(target)} meurt`)
   fight.session.send('GameActionFightDeathMessage', { actionId: 103, sourceId: source.id, targetId: target.id })
   for (const m of [...(fight.marks || [])].filter(m => m.author === target.id)) removeMark(fight, m)
+  auraOnDeath(fight, target)
   for (const f of fight.fighters.filter(x => x.alive && x.summoner === target.id)) kill(fight, source, f)
   if (source !== target) fireTriggers(fight, source, { kind: 'kill', ally: source.team === target.team })
 }
@@ -916,15 +1179,24 @@ function teleportOrSwap(fight, source, f, cell, why) {
   swapPositions(fight, f, other)
   for (const x of fight.fighters.filter(x => x.alive)) fireTriggers(fight, x, { kind: 'telefrag' })
 }
-// Durée des effets d'une cible : +/− n tours (les effets qui tombent à 0 disparaissent)
+// Durée des effets d'une cible : +/− n tours (les effets qui tombent à 0 disparaissent).
+// Depuis la 1.75, les « désenvoûtements » de monstres (Rave, Amende, Jouvence…) sont un 1075 à −10 au lieu d'un 132.
+// Comme le client (incrementDuration) : effets permanents intouchés ; comme 132 : mécaniques de boss intouchées.
 function modifyDurations(fight, caster, t, n) {
   for (const b of [...(t.buffs || [])]) {
-    if (b.turns >= 999) continue
+    if (b.turns >= 999 || b.boss) continue
     b.turns += n
     if (b.turns <= 0) removeBuff(t, b, fight)
   }
   fight.session.send('GameActionFightModifyEffectsDurationMessage', { actionId: 1075, sourceId: caster.id, targetId: t.id, delta: n })
   journal(fight, `  ${nameOf(t)} : durée de ses effets ${n > 0 ? '+' : '−'}${Math.abs(n)} tour${Math.abs(n) > 1 ? 's' : ''}`)
+}
+// Portée maximale, comme le client 1.75 (getRange) : un retrait de PO ne descend pas sous la PO minimale,
+// ni sous 1 pour un sort lançable de 0 à au moins 1 PO (avant la 1.75, il pouvait tomber à 0)
+function maxRangeOf(level, caster) {
+  if (!level.rangeCanBeBoosted) return level.range
+  const floor = Math.max(level.minRange || 0, Math.min(level.range, 1))
+  return Math.max(level.range + ((caster.carac && caster.carac.range) || 0), floor)
 }
 // Sort modifié par un effet (PO, coût en PA, ligne de vue) ou par l'équipement (emblèmes, panoplies de classe)
 function effLevel(caster, level, spellId) {
@@ -1077,7 +1349,7 @@ function pushTarget(fight, source, target, cells, towardSource, o = {}) {
   if (source !== target && source.alive && (cur !== start || left > 0)) fireTriggers(fight, source, { kind: 'moveDone', how: towardSource ? 'pull' : 'push' }, target)
   if (!towardSource) bossOnPush(fight, source, target, hit, left, sx, sy)
   // poussée bloquée (obstacle ou combattant) : dommages de poussée, seulement quand on repousse (pas quand on attire)
-  if (!towardSource && left > 0 && !o.noDamage) {
+  if ((!towardSource || o.pullDamage) && left > 0 && !o.noDamage) {
     const base = (levelOf(source) / 2 + (source.carac.pushDamage || 0) + 32) * left / 4
     const dmg = Math.max(0, Math.floor(base) - (target.carac.pushResist || 0))
     if (dmg > 0) { journal(fight, `  ${nameOf(target)} est bloqué (${left} case${left > 1 ? 's' : ''} restante${left > 1 ? 's' : ''})`); loseLife(fight, source, target, dmg, 80); fireTriggers(fight, target, { kind: 'pushDamage' }, source); if (source.alive) fireTriggers(fight, source, { kind: 'pushDamageDone' }, target) }
@@ -1090,9 +1362,16 @@ function pushTarget(fight, source, target, cells, towardSource, o = {}) {
 }
 
 const spellName = id => (DATA && DATA.spells[id] && DATA.spells[id].nameId) || 'sort'
-const PUSH_EFFECTS = new Set([5, 6, 1021, 1022, 1103])
+// 3029 (1.75) : attirance avec dommages de collision
+const PUSH_EFFECTS = new Set([5, 6, 1021, 1022, 1103, 3029])
+// soins dans un élément (1.75 : « PV rendus (Eau) »…) : caractéristique de l'élément et soins, comme le soin Feu (108)
+const HEAL_STAT = { 3005: ['agility'], 3007: ['chance'], 3009: ['strength'], 3011: ['strength'], 3013: ['strength', 'intelligence', 'chance', 'agility'] }
+function elementHeal(caster, id, v) {
+  const stat = Math.max(...HEAL_STAT[id].map(k => caster.carac[k] || 0))
+  return Math.floor(v * (100 + stat) / 100) + (caster.carac.heal || 0)
+}
 // effets qui s'appliquent tout de suite même si les données leur donnent une durée
-const DIRECT_EFFECTS = new Set([...PUSH_EFFECTS, 4, 8, 78, 120, 141, 406, 1009, 1094, 1123, 1125, 1200, 2027, 2909, 2911, 2913, 2915, 1190, 1099, 1100, 84])
+const DIRECT_EFFECTS = new Set([...PUSH_EFFECTS, 4, 8, 78, 120, 141, 406, 1009, 1094, 1123, 1125, 1200, 2027, 2909, 2911, 2913, 2915, 1190, 1099, 1100, 84, 3005, 3007, 3009, 3011, 3013])
 // pur affichage ou sans effet
 // 2945, 2947 : sans description, inactifs dans Effects ; leur valeur est un identifiant de texte (Ataraxie, Fanfaronnade…)
 const COSMETIC_EFFECTS = new Set([149, 335, 666, 2905, 2945, 2947])
@@ -1114,6 +1393,7 @@ function applyEffect(fight, caster, cell, e, crit, spellId) {
     for (const t of targets) if (t.alive) (t.buffs = t.buffs || []).push({ uid: nextBuffUid++, sourceId: caster.id, targetId: t.id, turns: 999, spellId, effectId: id, kind: 'delayed', left: e.delay, e: { ...e, delay: 0, rawZone: 'P' }, crit })
     return
   }
+  if (AURA_EFFECTS.has(id) && trig === 'I') return auraEffect(fight, caster, cell, e, targets, spellId)
   if ((id === 950 || id === 951 || id === 952) && trig === 'I') {
     for (const t of targets) {
       if (!t.alive) continue
@@ -1202,7 +1482,7 @@ function applyEffect(fight, caster, cell, e, crit, spellId) {
       gainLife(fight, caster, caster, Math.floor(l / 2), 108)
     }
     else if (id === 90) { const v = Math.floor(caster.life * roll(e) / 100); loseLife(fight, caster, caster, v, 90); gainLife(fight, caster, t, v, 108) } // donne x % de sa vie
-    else if (id === 3007 || id === 3009) gainLife(fight, caster, t, roll(e), 108)
+    else if (HEAL_STAT[id]) gainLife(fight, caster, t, elementHeal(caster, id, roll(e)), 108)
     else if (id === 1075) modifyDurations(fight, caster, t, e.diceNum || -1)
     else if (id === 1045 || id === 1035) { // fixe / allonge le temps de relance d'un sort
       t.cd = t.cd || {}
@@ -1254,10 +1534,10 @@ function applyEffect(fight, caster, cell, e, crit, spellId) {
     else if (id === 101 || id === 168) removePoints(fight, caster, t, 'ap', roll(e), id === 101, e)
     else if (id === 127 || id === 169 || id === 77) removePoints(fight, caster, t, 'mp', roll(e), id !== 169, e)
     else if (PUSH_EFFECTS.has(id)) { // diceSide n'est pas un dé ici : c'est le mode de la poussée
-      const pull = id === 6 || id === 1022
+      const pull = id === 6 || id === 1022 || id === 3029
       if (e._pushRef !== undefined && t.cell === e._pushRef) continue // glyphe : celui qui est au centre ne bouge pas
       const dir = spellPushDir(caster, t, e._pushRef !== undefined ? e._pushRef : cell, e, pull)
-      if (dir) pushTarget(fight, caster, t, e.diceNum || 1, pull, { dir, noDamage: id === 1103, force: id === 1021 || id === 1022, stopAt: pull && e.diceSide === 4 ? cell : undefined })
+      if (dir) pushTarget(fight, caster, t, e.diceNum || 1, pull, { dir, noDamage: id === 1103, pullDamage: id === 3029, force: id === 1021 || id === 1022, stopAt: pull && e.diceSide === 4 ? cell : undefined })
     }
     else if (id === 78) { const v = roll(e); t.mp += v; fight.session.send('GameActionFightPointsVariationMessage', { actionId: 78, sourceId: caster.id, targetId: t.id, delta: v }) } // PM pour le tour
     else if (id === 2913) t.carac.moveResist = (t.carac.moveResist || 0) + (e.value || 1) // déplacements subis réduits
@@ -1365,8 +1645,8 @@ async function castSpell(fight, caster, spellId, cell) {
     const uids = effectUids(level.id, crit && effects === level.criticalEffect)
     fight._tp = new Set() // téléportés pendant ce lancer (masque T)
     // masque T : cibles calculées au moment de l'effet, après les téléportations des effets précédents
-    const pre = effects.map(e => maskHas(e, 'U') || maskHas(e, 'T') ? null : targetsFor(fight, caster, zoneCells(fight, caster, cell, e.rawZone), e.targetMask))
-    const skip = randomSkip(effects)
+    const pre = effects.map(e => lateTargets(e) ? null : targetsFor(fight, caster, zoneCells(fight, caster, cell, e.rawZone), e.targetMask))
+    const skip = new Set([...randomSkip(effects), ...auraLayoutSkip(effects)])
     effects.forEach((e, i) => skip.has(i) || applyEffect(fight, caster, cell, { ...e, _uid: uids[i], _grade: grade, ...(pre[i] ? { _targets: pre[i] } : {}) }, crit, spellId))
     if (crit) fireTriggers(fight, caster, { kind: 'crit' })
     const cost = effLevel(caster, level, spellId).apCost
@@ -1388,8 +1668,7 @@ function canCast(fight, caster, level, from, cell, spellId) {
   if ((level.statesForbidden || []).some(st => hasState(caster, st))) return 'Un état t\'empêche de lancer ce sort.'
   if ((caster.buffs || []).some(b => b.kind === 'state' && DATA && DATA.states[b.state] && DATA.states[b.state].preventsSpellCast)) return 'Ton état t\'empêche de lancer des sorts.'
   const a = P(from), b = P(cell), d = Math.abs(a.x - b.x) + Math.abs(a.y - b.y)
-  const maxRange = level.range + (level.rangeCanBeBoosted ? caster.carac.range : 0)
-  if (d < level.minRange || d > Math.max(level.minRange, maxRange)) return 'Hors de portée.'
+  if (d < level.minRange || d > maxRangeOf(level, caster)) return 'Hors de portée.'
   if (level.castInLine && !level.castInDiagonal && a.x !== b.x && a.y !== b.y) return 'Le sort se lance en ligne.'
   if (level.castInDiagonal && !level.castInLine && Math.abs(a.x - b.x) !== Math.abs(a.y - b.y)) return 'Le sort se lance en diagonale.'
   if (level.castTestLos && d > 1 && !lineOfSight(fight, from, cell, caster)) return 'Pas de ligne de vue.'
@@ -1766,10 +2045,10 @@ function bestCast(fight, f, spells, from, kind, ctx) {
     const isSummon = sp.lvl.effects.some(e => SUMMON_EFFECTS.has(e.effectId))
     if ((kind === 'invoke') !== isSummon) continue
     if (kind === 'revive' && !sp.lvl.effects.some(e => e.effectId === 780)) continue
-    const maxR = sp.lvl.range + (sp.lvl.rangeCanBeBoosted ? f.carac.range || 0 : 0)
+    const maxR = maxRangeOf(sp.lvl, f)
     for (let cell = 0; cell < 560; cell++) {
       const d = G.dist(from, cell)
-      if (d < sp.lvl.minRange || d > Math.max(sp.lvl.minRange, maxR)) continue
+      if (d < sp.lvl.minRange || d > maxR) continue
       if (!isSummon && !alive.some(x => G.dist(x.cell, cell) <= 3)) continue
       if (canCast(fight, f, sp.lvl, from, cell, sp.id)) continue
       const sim = simulate(fight, f, sp, from, cell, ctx.main)
@@ -2149,7 +2428,7 @@ function addBuff(fight, caster, target, e, spellId) {
 
 // effets de stats propres au labo : effectId -> [stat, signe, libellé]
 const EXTRA_STAT = { 2802: ['meleeResist', -1, '% dommages de mêlée subis'], 2807: ['rangeResist', 1, '% résistance à distance'],
-  418: ['critDamage', 1, 'dommages critiques'], 1027: ['spellPct', 1, '% dommages combo'], 776: ['erosion', 1, '% érosion'], 417: ['pushResist', -1, 'résistance aux poussées'], 414: ['pushDamage', 1, 'dommages de poussée'],
+  418: ['critDamage', 1, 'dommages critiques'], 1027: ['spellPct', 1, '% dommages combo'], 776: ['erosion', 1, '% érosion'], 417: ['pushResist', -1, 'résistance aux collisions'], 416: ['pushResist', 1, 'résistance aux collisions'], 414: ['pushDamage', 1, 'dommages de collision'], 415: ['pushDamage', -1, 'dommages de collision'],
   2800: ['meleePct', 1, '% dommages en mêlée'], 2804: ['rangePct', 1, '% dommages à distance'], 2808: ['weaponPct', 1, '% dommages d\'armes'],
   2803: ['meleeResist', 1, '% résistance mêlée'], 1172: ['finalMalus', 1, '% dommages finaux réduits'], 1171: ['finalMalus', -1, '% dommages finaux'],
   2813: ['spellPct', -1, '% dommages aux sorts'], 2814: ['spellResist', -1, '% résistance aux sorts'], 2815: ['spellResist', 1, '% résistance aux sorts'],
@@ -2200,9 +2479,8 @@ function castSub(fight, caster, cell, spellId, grade) {
   fight._depth = (fight._depth || 0) + 1
   try {
     const uids = effectUids(lvl.id, false)
-    const late = e => maskHas(e, 'U') || maskHas(e, 'T') // vise le ressuscité ou un téléporté : se calcule au moment de l'effet
-    const pre = lvl.effects.map(e => late(e) ? null : targetsFor(fight, caster, zoneCells(fight, caster, cell, e.rawZone), e.targetMask))
-    const skip = randomSkip(lvl.effects)
+    const pre = lvl.effects.map(e => lateTargets(e) ? null : targetsFor(fight, caster, zoneCells(fight, caster, cell, e.rawZone), e.targetMask))
+    const skip = new Set([...randomSkip(lvl.effects), ...auraLayoutSkip(lvl.effects)])
     lvl.effects.forEach((e, i) => skip.has(i) || applyEffect(fight, caster, cell, { ...e, _uid: uids[i], _grade: grade, ...(pre[i] ? { _targets: pre[i] } : {}) }, false, spellId))
   } finally { fight._depth-- }
 }
@@ -2542,6 +2820,7 @@ function forceGlyphs(fight, caster, cell) {
 
 // glyphe-aura (1091, Glyphe d'Escapade…) : ses effets valent tant qu'on est dedans, retirés dès qu'on en sort
 function updateAuras(fight) {
+  auraEntries(fight)
   const marks = (fight.marks || []).filter(m => m.aura)
   for (const f of fight.fighters) {
     for (const b of [...(f.buffs || [])].filter(b => b.aura)) {
@@ -2580,6 +2859,7 @@ const BOSSES = {
   glourseleste: [2864, 4347, 4745], coeur: [4062, 4090, 4106, 4116], dojo: [3924, 3932],
   damadrya: [3972], belladone: [4247], mucane: [3652, 3685, 3699], vlad: [4631], ulkhan: [3647],
   cratere: [3142, 3143], // Grozilla et Grasmera, version normale seulement (les autres versions n'ont pas la mécanique)
+  zabelle: [5377], // Temple de Bakara (1.75)
 }
 const bossKind = f => f && f.monster && Object.keys(BOSSES).find(k => BOSSES[k].includes(f.monster.id))
 const controllerOf = (fight, f) => (f.summoner && byId(fight, f.summoner)) || f
@@ -2601,7 +2881,8 @@ function makeVulnerable(fight, f, by, why, turns = 1) {
 // sorts passifs des boss : ils sont dans les données mais n'appartiennent à aucun monstre (comme ceux de Harebourg)
 const BOSS_PASSIVES = { klime: [3485], frizz: [3517], nileza: [3545], sylargh: [3606],
   coeur: [6140], damadrya: [6112], dojo: [4721], belladone: [10833], mucane: [4208], vlad: [9219], ulkhan: [4254],
-  cratere: [2982] } // Lien Fusionnel : à la mort de l'un, Division (état 104) débloque Fission chez l'autre
+  cratere: [2982],
+  zabelle: [13537] } // Présence dévorante : Aura de feu (3055) de taille 2, que ses sorts agrandissent ou réduisent (états 1328 à 1332) // Lien Fusionnel : à la mort de l'un, Division (état 104) débloque Fission chez l'autre
 const BOSS_OPENERS = { ulkhan: [4253] }
 // Glourséleste : un passif par version du boss, chacun visant son propre identifiant
 const GLOURS_PASSIVES = { 2864: 2511, 4347: 8285, 4745: 9617 }
@@ -2969,6 +3250,8 @@ const CHALLENGES = {
   368: 'Prévoyant', 369: 'Sans se presser', 370: 'Statique', 373: 'Insaisissable', 422: 'Chrono 5 tours', 423: 'Planté dans le sol',
   // défis de l'Ascension sans équivalent classique (catégorie 9)
   348: 'Chrono (10 tours)', 389: 'Instable', 393: 'Frontal', 346: 'Fossoyeur',
+  // défi de classe (1.75) : Bellaphone
+  479: 'Acapella',
 }
 // tours maximum des défis Chrono (terminer en moins de N tours) ; icônes des défis de l'Ascension sans icône propre
 const CH_CHRONO = { 422: 5, 348: 10 }
@@ -3104,6 +3387,12 @@ function chTurnStart(fight, f) {
     const last = (f.lastCast || {})[373]
     f._fossAvail = last === undefined || fight.round - last >= 11 - f.spells[373]
   } else f._fossAvail = false
+  // Acapella (1.75) : Vocalises (13841) lancé chaque fois qu'il est disponible (relance du sort, f.cd compris)
+  f._acapAvail = false
+  if (chOn(fight, 479) && (f.isPlayer || f.ally) && f.spells && f.spells[13841]) {
+    const spell = DATA.spells[13841], lvl = spell && DATA.levels[spell.spellLevels[Math.max(0, Math.min(spell.spellLevels.length, f.spells[13841]) - 1)]]
+    f._acapAvail = !!lvl && !cooldownLeft(fight, f, 13841, lvl) && !((f.cd || {})[13841] > fight.round)
+  }
 }
 // Imprévisible : une nouvelle cible à chaque tour d'un personnage (et quand la cible meurt)
 function chPickTarget(fight) {
@@ -3129,6 +3418,7 @@ function chTurnEnd(fight, f) {
   if (chOn(fight, 368) && f.ap <= 0) chFail(fight, 368, `${nameOf(f)} a utilisé tous ses PA`)
   if (chOn(fight, 369) && f.mp < 1) chFail(fight, 369, `${nameOf(f)} a fini son tour sans PM`)
   if (chOn(fight, 42) && fight.chs.turnKills[f.id] === 1) chFail(fight, 42, `${nameOf(f)} n'a achevé qu'un adversaire ce tour`)
+  if (chOn(fight, 479) && f._acapAvail && !fight.chs.usedTurn[`${f.id}:13841`]) chFail(fight, 479, `${nameOf(f)} n'a pas lancé Vocalises alors que le sort était disponible`)
   if (chOn(fight, 346) && f._fossAvail && !fight.chs.usedTurn[`${f.id}:373`]) chFail(fight, 346, `${nameOf(f)} n'a pas invoqué de Chaferfu alors que le sort était disponible`)
 }
 // effet lancé : tentative de téléportation (Planté dans le sol) ou de poussée (Statique), invocations comprises
@@ -3164,7 +3454,7 @@ function chDamage(fight, source, target, loss, effectId) {
   const ctx = fight._ctx || {}
   if (chOn(fight, 393)) {
     const why = source.summoner ? `attaque de ${nameOf(source)}` : ctx.trap ? 'piège' : ctx.glyph ? 'glyphe' : ctx.phase ? 'dommages de début ou de fin de tour' :
-      effectId === 80 ? 'dommages de poussée' : fight._reflecting ? 'renvoi de dommages' : null
+      effectId === 80 ? 'dommages de collision' : fight._reflecting ? 'renvoi de dommages' : null
     if (why) chFail(fight, 393, `${nameOf(target)} a subi des dégâts indirects (${why})`)
   }
   if (chOn(fight, 389) && ELEMENT[effectId]) {
@@ -3254,7 +3544,7 @@ function snapshot(fight, label, kind = 'manuel') {
     mapId: fight.mapId, terrain: fight.labTerrain || {}, turnTime: fight.turnTime, group: fight.group, cells: fight.cells,
     round: fight.round, turn: fight.turn, elapsed: Date.now() - fight.started, summonCount: fight.summonCount || 0, log: (fight.log || []).slice(-150),
     ch: fight.ch || [], chs: fight.chs || null, deaths: fight.deaths || [], teamDeaths: fight.teamDeaths || 0, ascension: fight.ascension || null,
-    marks: fight.marks || [], timeline: fight.timeline.map(f => f.id),
+    marks: fight.marks || [], auras: fight.auras || {}, timeline: fight.timeline.map(f => f.id),
     fighters: fight.fighters.map(f => ({ ...f, _spells: undefined, character: f.ally ? f.character : undefined, charId: f.isPlayer && !f.ally ? f.character.id : undefined })),
   }
   const cur = fight.timeline[fight.turn]
@@ -3292,6 +3582,7 @@ exports.restore = async function (s, snap) {
   fight.log = (st.log || []).slice()
   fight.ch = st.ch || []; fight.chs = st.chs ? { hitRound: {}, lastEl: {}, turnKills: {}, contam: {}, ...st.chs } : null; fight.deaths = st.deaths || []
   fight.teamDeaths = st.teamDeaths || 0; fight.ascension = st.ascension || null
+  fight.auras = st.auras || {}
   s.labLog = fight.log
   journal(fight, `— Rechargement : ${snap.label} —`)
   // état ancien : les sorts ajoutés depuis (sorts communs…) rejoignent la barre du personnage
@@ -3315,7 +3606,7 @@ exports.restore = async function (s, snap) {
     const left = lvl && lvl.minCastInterval ? lvl.minCastInterval - (fight.round - last) : 0
     if (left > 0) cooldowns.push(G.T('GameFightSpellCooldown', { spellId: Number(spellId), cooldown: left }))
   }
-  s.send('GameFightResumeMessage', { effects, marks: fight.marks.filter(m => m.msg).map(m => m.msg), gameTurn: fight.round,
+  s.send('GameFightResumeMessage', { effects, marks: [...fight.marks.filter(m => m.msg).map(m => m.msg), ...Object.values(fight.auras || {}).map(a => auraMsg(fight, a))], gameTurn: fight.round,
     fightStart: Math.floor(fight.started / 1000), idols: [], spellCooldowns: cooldowns, spellCasts: [], slavesInfo: [],
     summonCount: fight.fighters.filter(f => f.alive && f.summoner === p.id && !(f.monster && DATA.bombs[f.monster.id])).length,
     bombCount: fight.fighters.filter(f => f.alive && f.summoner === p.id && f.monster && DATA.bombs[f.monster.id]).length })
@@ -3373,3 +3664,5 @@ exports._spellPushDir = spellPushDir
 exports._updateAuras = (...a) => updateAuras(...a)
 exports._boss = { bossStart, bossTurnStart, pushTarget, kill, loseLife, hasState, removeState, rotateCell, hareRapprochement }
 exports._ch = { chStart, chTurnStart, chTurnEnd, chWin, chKill, chRemoval, tackle, ascScore, walkPath }
+exports._auraTurnStart = (fight, f) => auraTurnStart(fight, f)
+exports._castInitialSpells = fight => castInitialSpells(fight)

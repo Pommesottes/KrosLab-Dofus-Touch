@@ -180,7 +180,7 @@ async function status() {
   if (!s) return { connected: false }
   const c = s.character
   const breeds = await X.getClass('Breeds')
-  return { connected: true, character: { name: c.name, level: c.level, breed: (breeds[c.breed] || {}).shortNameId || '', breedId: c.breed, sex: !!c.sex },
+  return { connected: true, character: { name: c.name, level: c.level, breed: (breeds[c.breed] || {}).shortNameId || '', breedId: c.breed, sex: !!c.sex, lineage: X.getGame().lineageOf(c) },
     inFight: !!s.fight, last: s.labLast || null }
 }
 
@@ -257,7 +257,7 @@ const STAT_NAMES = { vitality: 'Vitalité', wisdom: 'Sagesse', strength: 'Force'
   airDamageBonus: 'Dommages Air', neutralDamageBonus: 'Dommages Neutre', criticalDamageBonus: 'Dommages Critiques',
   dealtDamageMultiplierIndirect: '% Dommages indirects', receivedDamageMultiplierIndirect: '% Dommages indirects subis',
   dodgePALostProbability: 'Esquive PA', dodgePMLostProbability: 'Esquive PM', PAAttack: 'Retrait PA', PMAttack: 'Retrait PM',
-  pushDamageBonus: 'Dommages Poussée', pushDamageReduction: 'Rés. Poussée', criticalDamageReduction: 'Rés. Critiques',
+  pushDamageBonus: 'Dommages Collision', pushDamageReduction: 'Rés. Collision', criticalDamageReduction: 'Rés. Critiques',
   reflect: 'Renvoi de dommages', trapBonus: 'Dommages Pièges', trapBonusPercent: 'Puissance (pièges)' }
 
 const DMG_NAMES = { 91: 'vol Eau', 92: 'vol Terre', 93: 'vol Air', 94: 'vol Feu', 95: 'vol Neutre', 96: 'dommages Eau', 97: 'dommages Terre',
@@ -415,7 +415,7 @@ async function preview(body) {
   const s = currentSession()
   const self = body.who === 'self'
   if (self && !s) return fail("Le jeu n'est pas ouvert.", 409)
-  const def = { ...build(body), breed: Number(body.breed) || 1, sex: !!body.sex }
+  const def = { ...build(body), breed: Number(body.breed) || 1, sex: !!body.sex, lineage: Number(body.lineage) || 1 }
   if (!def.level) def.level = self ? s.character.level : Number(body.level) || 1
   const { stats, breed: breedId, level, problems } = await X.getGame().labPreview(s, def, self)
   const breed = (await X.getClass('Breeds'))[breedId]
@@ -448,6 +448,7 @@ function clean(sc) {
       ...(Number(sc.ascension.decor) > 0 ? { decor: Number(sc.ascension.decor) } : {}),
       challenges: (sc.ascension.challenges || []).slice(0, 5).map(c => ({ name: String(c.name || '').slice(0, 40), id: Number(c.id) || 0, points: Number(c.points) || 0 })) } } : {}),
     allies: (sc.allies || []).slice(0, 7).map(a => ({ name: String(a.name || '').slice(0, 30), breed: Number(a.breed) || 1, sex: !!a.sex,
+      ...(Number(a.breed) === 21 ? { lineage: Math.max(1, Math.min(6, Number(a.lineage) || 1)) } : {}),
       level: Math.max(1, Math.min(200, Number(a.level) || 1)), cell: a.cell == null ? null : Number(a.cell), ...build(a) })),
     monsters: sc.monsters.map(m => ({ id: Number(m.id), grade: Number(m.grade) || 1, cell: Number(m.cell),
       ...(Number(m.level) > 0 ? { level: Math.min(325, Math.round(Number(m.level))) } : {}),
@@ -779,7 +780,7 @@ exports.api = async function (method, route, q, body) {
   }
   if (head === 'partage' && method === 'POST') return shareImport(body || {})
   if (head === 'perso' && method === 'POST') {
-    const err = await X.getGame().labSetBreed(currentSession(), Number(body.breed), !!body.sex)
+    const err = await X.getGame().labSetBreed(currentSession(), Number(body.breed), !!body.sex, Number(body.lineage) || 0)
     return err ? fail(err, 409) : status()
   }
   if (head === 'states') return states(method, arg, route.split('/')[2], body)

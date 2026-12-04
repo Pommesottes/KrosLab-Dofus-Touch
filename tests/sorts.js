@@ -295,5 +295,78 @@ const t = (name, ok) => { console.log(ok ? 'OK ' : 'ÉCHEC', name); if (!ok) pro
     cast(f, r, r, fx(1171, 15, { duration: 1, targetMask: 'C' }))
     t('1171 : +15 % dommages finaux', r.carac.finalMalus === -15) }
 
+  // ---- mise à jour 1.75
+  { const { f, r, e } = scene()
+    cast(f, r, e, fx(116, 3, { duration: 3, targetMask: 'A' }))       // −3 PO, 3 tours
+    e.buffs.push({ uid: 9999, kind: 'state', state: 56, turns: 999, boss: true })
+    cast(f, r, e, fx(1075, -10, { targetMask: 'A' }))
+    t('1075 −10 : effets ordinaires retirés', !e.buffs.some(b => b.effectId === 116))
+    t('1075 : invulnérabilité de boss gardée', e.buffs.some(b => b.boss)) }
+  { const { f, r, e } = scene(); r.carac.range = -6
+    const lvl = (range, minRange) => ({ apCost: 1, range, minRange, rangeCanBeBoosted: true, castTestLos: false, effects: [] })
+    t('PO : sort 0-4 sous −6 PO garde 1 PO', !fight._canCast(f, r, lvl(4, 0), r.cell, at(1, 0)))
+    t('PO : sort 0-4 sous −6 PO, 2 cases refusé', !!fight._canCast(f, r, lvl(4, 0), r.cell, at(2, 0)))
+    t('PO : sort 0-0 reste à 0', !!fight._canCast(f, r, lvl(0, 0), r.cell, at(1, 0)))
+    t('PO : sort 2-6 garde sa PO minimale', !fight._canCast(f, r, lvl(6, 2), r.cell, at(2, 0))) }
+  { const { f, r, e } = scene()
+    cast(f, r, e, fx(416, 20, { duration: 2, targetMask: 'A' })); cast(f, r, e, fx(415, 5, { duration: 2, targetMask: 'A' }))
+    t('416 / 415 : résistance et dommages de collision', e.carac.pushResist === 20 && e.carac.pushDamage === -5) }
+
+  { const { f, r, a, e } = scene()
+    fight._castSub(f, r, r.cell, 13655, 1) // Providence mineur (emblème de Camaraderie)
+    t('Camaraderie : +20 Chance au lanceur et à un allié', r.carac.chance === 20 && a.carac.chance === 20)
+    t('Camaraderie : rien chez un ennemi', e.carac.chance === 0) }
+
+  // ---- Bellaphone (1.75) : Aura
+  const bella = lin => { const o = scene(); o.r.character = { name: 'B', level: 200, breed: 21, lineage: lin }; fight._castInitialSpells(o.f); return o }
+  { const { f, r, e } = bella(1)
+    const au = f.auras[1]
+    t('Aura : Souffle Vénérable lancé au début du combat (taille 4, Air)', au && au.size === 4 && au.element === 4 && au.spellId === 13797)
+    let l = e.life; fight._castSub(f, r, e.cell, 13871, 6); const h1 = l - e.life
+    l = e.life; fight._castSub(f, r, e.cell, 13871, 6); const h2 = l - e.life
+    t('Aura : déclenchée par Hydrolyse sur une cible dedans, une fois par tour', h1 > h2 && h2 > 0)
+    fight._auraTurnStart(f, r)
+    l = e.life; fight._castSub(f, r, e.cell, 13871, 6)
+    t('Aura : de nouveau au tour suivant du Bellaphone', l - e.life === h1) }
+  { const { f, r, e } = bella(2)
+    let l = e.life; fight._castSub(f, r, e.cell, 13871, 6); const h1 = l - e.life
+    t('Aura : taille 2, cible à 3 cases hors de l’Aura', f.auras[1].size === 2 && h1 === 16)
+    fight._castSub(f, r, r.cell, 13877, 6)
+    t('Aura : Expansion d’Aura +2', f.auras[1].size === 4) }
+  { const { f, r, e } = bella(4); const c = e.cell
+    fight._castSub(f, r, e.cell, 13871, 6)
+    t('Aura Ocre : la cible est repoussée', e.cell !== c) }
+  { const { f, r, e } = bella(1)
+    fight._castSub(f, r, e.cell, 13573, 6)
+    t('Don d’Aura : l’Aura passe sur la cible', f.auras[1].bearer === e.id)
+    fight._auraTurnStart(f, r)
+    t('Don d’Aura : toujours sur la cible au tour suivant', f.auras[1].bearer === e.id)
+    fight._auraTurnStart(f, r)
+    t('Don d’Aura : revient au bout de 2 tours', f.auras[1].bearer === r.id)
+    fight._castSub(f, r, e.cell, 13573, 6); fight._castSub(f, r, r.cell, 13573, 6)
+    t('Don d’Aura sur soi : rappel', f.auras[1].bearer === r.id) }
+  for (const emb of [false, true]) { const { f, r, e } = bella(1)
+    e.cell = at(1, 0); f.map = { cells: map.cells.map((c, i) => i === at(4, 0) ? { l: 0 } : c) } // mur à 3 cases de la cible
+    if (emb) fight._castSub(f, r, r.cell, 13851, 1) // Emblème Bellaphone : Ire (état 1338)
+    fight._castSub(f, r, r.cell, 13767, 6)
+    t(emb ? 'Ire + emblème : poussée bloquée avec dommages de collision' : 'Ire : poussée hors de l’Aura sans dommages de collision', emb ? e.life < 500 : e.life === 500 && e.cell === at(3, 0)) }
+  { const { f, r, e } = bella(1); fight._boss.kill(f, e, r)
+    t('Aura : retirée à la mort du Bellaphone', !f.auras[1]) }
+  { const o = scene(); o.r.character = { name: 'B', level: 60, breed: 21, lineage: 3 }; fight._castInitialSpells(o.f)
+    t('Maturité : Juvénile sous le niveau 70 (Souffle 13583)', o.f.auras[1] && o.f.auras[1].spellId === 13583) }
+
+  // ---- Zabelle (Temple de Bakara) : Aura de monstre (3055) déclenchée en y entrant
+  { const { f, r, e } = scene(); r.cell = at(-3, 0)
+    fight._castSub(f, e, e.cell, 13689, 1) // Présence dévorante (Aura Feu de taille 2)
+    fight._updateAuras(f)
+    t('Zabelle : rien tant qu’on est dehors', r.life === 500)
+    r.cell = at(2, 0); fight._updateAuras(f)
+    const hit = 500 - r.life, max = r.maxLife
+    t('Zabelle : entrer déclenche l’Aura (dommages et −25 % de vitalité)', hit > 0 && max < 500)
+    fight._updateAuras(f)
+    t('Zabelle : une seule fois tant qu’on reste dedans', 500 - r.life === hit)
+    r.cell = at(-3, 0); fight._updateAuras(f)
+    t('Zabelle : la vitalité revient en sortant (moins l’érosion du coup)', r.maxLife > 490 && !r.buffs.length) }
+
   process.exit(process.exitCode || 0)
 })().catch(e => { console.error(e); process.exit(1) })

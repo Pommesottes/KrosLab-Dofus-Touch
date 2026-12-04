@@ -82,6 +82,8 @@ const P = 'https://papycha.fr/'
 const EXTRA = [
   { id: 'ascension-mucane', name: "Palier de Mucane (île de l'Ascension)", level: 150, mapId: 126091272, boss: 3652, monsters: [3652, 3618, 3614, 3616], kind: 'ascension', source: P + 'boss-mucane/' },
   { id: 'ascension-ulkhan', name: "Palier d'Ul'Khan (île de l'Ascension)", level: 200, mapId: 126092296, boss: 3647, monsters: [3647, 3655, 3653, 3654], kind: 'ascension', source: P + 'boss-ulkhan/' },
+  // Temple de Bakara (mise à jour 1.75, Papycha lu le 4 décembre 2026) : troisième salle, Zabelle et trois rejetons d'Asalar
+  { id: '146', dungeon: 146, name: 'Temple de Bakara', level: 70, mapId: 164102144, boss: 5377, monsters: [5377, 5367, 5369, 5371], source: P + 'donjons/temple-de-bakara/' },
   { id: 'chouque', name: 'Le Chouque (bateau pirate)', level: 94, mapId: 47188992, boss: 230, monsters: [230, 231, 228, 231], source: P + 'le-chouque/' },
   { id: 'taniere-arakne-sombre', name: "Tanière de l'Arakne Sombre", level: 70, mapId: 117183488, boss: 3533, monsters: [3533], kind: 'taniere', source: P + 'taniere-arakne-2/' },
   { id: 'taniere-arakne-celeste', name: "Tanière de l'Arakne Céleste", level: 70, mapId: 117183746, boss: 3534, monsters: [3534], kind: 'taniere', source: 'données' },

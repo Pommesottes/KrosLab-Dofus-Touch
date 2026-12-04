@@ -41,6 +41,15 @@ const t = (name, ok) => { console.log(ok ? 'OK ' : 'ÉCHEC', name); if (!ok) pro
     x.f.round = 11; C.chTurnStart(x.f, x.r); C.chTurnEnd(x.f, x.r)
     t('Fossoyeur : disponible au tour 11 et pas lancé, échec', x.st(346) === false) }
 
+  // Acapella (Bellaphone, 1.75) : Vocalises (13841, relance 2) lancé chaque fois qu'il est disponible
+  { const x = scene([479]); x.r.spells = { 13841: 6 }; x.r.lastCast = {}
+    C.chTurnStart(x.f, x.r); x.f.chs.usedTurn['1:13841'] = true; x.r.lastCast[13841] = 1; C.chTurnEnd(x.f, x.r)
+    t('Acapella : Vocalises lancé au tour 1', x.st(479) === null)
+    x.f.round = 2; C.chTurnStart(x.f, x.r); C.chTurnEnd(x.f, x.r)
+    t('Acapella : en relance au tour 2, rien à faire', x.st(479) === null)
+    x.f.round = 3; C.chTurnStart(x.f, x.r); C.chTurnEnd(x.f, x.r)
+    t('Acapella : disponible au tour 3 et pas lancé, échec', x.st(479) === false) }
+
   // Kabahal (A bras le corps) : un Bras démoniaque touche un personnage
   { const x = scene([]); x.f.ch.push({ id: 450, ok: null, ach: true, name: 'Kabahal (A bras le corps)', rule: fight.achievementRule({ nameId: 'Kabahal (A bras le corps)' }) })
     t('A bras le corps : règle reconnue', x.f.ch[0].rule && x.f.ch[0].rule.type === 'bras')

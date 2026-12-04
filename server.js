@@ -80,6 +80,8 @@ const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascri
   '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.mp3': 'audio/mpeg', '.ogg': 'audio/ogg', '.m4a': 'audio/mp4',
   '.woff': 'font/woff', '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.svg': 'image/svg+xml', '.atlas': 'text/plain' }
 const mime = p => MIME[path.extname(p).toLowerCase()] || 'application/octet-stream'
+// chemin d'un asset dans le cache : les caractères interdits dans un nom de fichier Windows deviennent « _ »
+const assetFile = rel => String(rel).replace(/[*<>:"|?]/g, '_')
 
 async function fetchUpstream(url, opts = {}) {
   if (OFFLINE) throw new Error('hors ligne')
@@ -145,7 +147,8 @@ async function patchedScript() {
     // en cours, l'exception bloquait sa file de messages de combat (fin de combat comprise)
     [/e\.targetId,e\.cellId,(\w)\.rollback\]/g, 'e.targetId,e.cellId,$1&&$1.rollback]'],
     // état permanent dans le journal : pas de « (Infini) »
-    [/var S=u\[2\]\?"<\/b> \("\+u\[2\]\+"\)<b>":""/g, 'var S=u[2]&&!/^infini/i.test(u[2])?"</b> ("+u[2]+")<b>":""'],
+    // (le nom de la variable change selon la version du client : S en 1.74, E en 1.75)
+    [/var (\w)=u\[2\]\?"<\/b> \("\+u\[2\]\+"\)<b>":""/g, 'var $1=u[2]&&!/^infini/i.test(u[2])?"</b> ("+u[2]+")<b>":""'],
     // grimoire : baisser le niveau d'un sort ne demande plus le pack élite
     [/var (\w)=window\.gui\.playerData\.isSubscriberAtMinLevel\((\w)\.ELITE\);return!\1&&t\.levelWanted<=t\.spell\.level\?void (\w)\.open\("BonusPackElitePopup"\):\(/g, 'return('],
     // pas de signal de suivi vers openfpcdn.io (FingerprintJS, 1 chargement sur 1000)
@@ -312,10 +315,12 @@ async function route(req, res, u, p, ORIGIN) {
     // Assets (graphismes, cartes, sons, UI) : cache local, sinon CDN Ankama
     if (p.startsWith('/assets/')) {
       const rel = p.slice('/assets/'.length)
-      const file = inside(path.join(CACHE, 'assets'), rel)
+      // nom local sans les caractères interdits par Windows (la version de l'interface 1.11.6 contient « * »)
+      const file = inside(path.join(CACHE, 'assets'), assetFile(rel))
       if (!file) return send(res, 404, '')
       try {
-        const buf = await cached(file, `https://dofustouch.cdn.ankama.com/assets/${rel.split('/').map(encodeURIComponent).join('/')}`)
+        // l'adresse du CDN garde « , » et « * » tels quels (encodés, le CDN répond 403)
+        const buf = await cached(file, `https://dofustouch.cdn.ankama.com/assets/${encodeURI(rel)}`)
         // carte retouchée par le labo (murs/trous) : le client doit recevoir la version modifiée
         const m = /\/maps\/(\d+)\.json$/.exec(rel)
         if (m) {

@@ -526,7 +526,7 @@ async function openMember(w) {
 $('#memberBack').addEventListener('click', () => { member = null; setTab('teams') })
 // ------------------------------------------------------------------ couleur de chaque classe (bandeau de la fiche d'un membre)
 function breedColor(id) { return ({ 1: '#D4A62A', 2: '#3FAF8F', 3: '#B8862F', 4: '#8E7BC8', 5: '#4C7FD1', 6: '#D9822B', 7: '#E06BA0', 8: '#D94B3A', 9: '#6BAE3D',
-  10: '#4E9A3A', 11: '#C23B44', 12: '#6BB6C9', 13: '#C9603A', 14: '#A585D0', 15: '#3E9AA8', 16: '#4FB3A0', 17: '#7C7FE0', 18: '#B07D45' })[id] }
+  10: '#4E9A3A', 11: '#C23B44', 12: '#6BB6C9', 13: '#C9603A', 14: '#A585D0', 15: '#3E9AA8', 16: '#4FB3A0', 17: '#7C7FE0', 18: '#B07D45', 21: '#C07BD8' })[id] }
 function renderMember() {
   const m = memberDef(member)
   const self = member === 'self'
@@ -538,8 +538,11 @@ function renderMember() {
   const on = status && status.connected
   $('#memberBreed').value = String(self ? (on ? status.character.breedId : '') : m.breed)
   $('#memberSex').value = (self ? on && status.character.sex : m.sex) ? '1' : '0'
-  $('#memberBreed').disabled = $('#memberSex').disabled = self && (!on || status.inFight)
-  $('#memberBreed').title = $('#memberSex').title = self && on && status.inFight ? 'Termine d\'abord le combat en cours.' : ''
+  const bella = Number(self ? (on ? status.character.breedId : 0) : m.breed) === 21
+  $('#memberLineageRow').hidden = !bella
+  $('#memberLineage').value = String((self ? on && status.character.lineage : m.lineage) || 1)
+  $('#memberBreed').disabled = $('#memberSex').disabled = $('#memberLineage').disabled = self && (!on || status.inFight)
+  $('#memberBreed').title = $('#memberSex').title = $('#memberLineage').title = self && on && status.inFight ? 'Termine d\'abord le combat en cours.' : ''
   $('#caracRows').innerHTML = CARACS.map(([k, n]) => `<tr><td>${n}</td>
     <td><input type="number" min="0" max="5000" data-k="${k}" data-f="base" value="${m.base[k] || 0}" aria-label="${n} : points"></td>
     <td><input type="number" min="0" max="150" data-k="${k}" data-f="scroll" value="${m.scroll[k] || 0}" aria-label="${n} : parchemins"></td>
@@ -677,23 +680,27 @@ async function searchItems(q, offset = 0) {
 }
 // classe et sexe : un allié change tout de suite ; ton personnage change côté serveur, puis le jeu se reconnecte
 // (le client garde la classe reçue à la connexion)
-async function setSelfBreed(breed, sex) {
-  const r = await api('perso', { method: 'POST', body: { breed, sex } })
+async function setSelfBreed(breed, sex, lineage) {
+  const r = await api('perso', { method: 'POST', body: { breed, sex, lineage } })
   status = r
   gameFrame.src = '/?labo=1&t=' + Date.now()
-  toast(`Ton personnage est maintenant ${r.character.breed} ${r.character.sex ? '♀' : '♂'}. Le jeu se reconnecte…`)
+  const lin = r.character.lineage ? ` (lignée ${$('#memberLineage').options[r.character.lineage - 1].text})` : ''
+  toast(`Ton personnage est maintenant ${r.character.breed} ${r.character.sex ? '♀' : '♂'}${lin}. Le jeu se reconnecte…`)
 }
 async function onBreedChange() {
-  const breed = Number($('#memberBreed').value) || 1, sex = $('#memberSex').value === '1'
+  const breed = Number($('#memberBreed').value) || 1, sex = $('#memberSex').value === '1', lineage = Number($('#memberLineage').value) || 1
   if (member === 'self') {
-    try { await setSelfBreed(breed, sex) } catch (e) { toast(e.message, true) }
+    try { await setSelfBreed(breed, sex, lineage) } catch (e) { toast(e.message, true) }
   } else {
-    const m = memberDef(member); m.breed = breed; m.sex = sex; changed()
+    const m = memberDef(member); m.breed = breed; m.sex = sex
+    if (breed === 21) m.lineage = lineage; else delete m.lineage
+    changed()
   }
   renderTeams(); renderMember(); refreshPreview()
 }
 $('#memberBreed').addEventListener('change', onBreedChange)
 $('#memberSex').addEventListener('change', onBreedChange)
+$('#memberLineage').addEventListener('change', onBreedChange)
 $('#memberLevel').addEventListener('change', () => {
   const m = memberDef(member)
   m.level = Math.max(1, Math.min(200, Number($('#memberLevel').value) || 1))

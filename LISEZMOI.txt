@@ -27,6 +27,8 @@ Utilisation :
      panoplies comprises) ; le resume montre PV, PA, PM, puissance, resistances... avant le combat
      Clic sur un objet porte : editer ses lignes (valeurs, malus negatifs, exos ajoutes) et,
      pour une arme, ses degats min-max ; "Jets max" revient a l objet d origine
+     Bellaphone (mise a jour 1.75) : menu "Lignee" dans sa fiche ; son Aura est posee au debut
+     du combat, la maturite suit le niveau (Mature au niveau 70, Venerable au 140)
   Combat : coup d arme avec l arme portee (degats, portee, PA, critique de l arme),
      tacle/fuite (agilite/10 + bonus) a chaque case quittee au contact, esquive des retraits PA/PM
   IA des monstres (inspiree d Araknemu) : chaque lancer est simule (degats, soins, bonus, morts probables)
