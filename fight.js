@@ -252,7 +252,7 @@ function sequence(s, author, type, actionId, fn) {
   s._seqDepth = (s._seqDepth || 0) + 1
   try { fn() } finally { s._seqDepth-- }
   // murs de bombes recalculés après chaque action complète (pose, explosion, déplacement, poussée…)
-  if (!s._seqDepth && s.fight && s.fight.phase === 'fighting') { hareRapprochement(s.fight); updateWalls(s.fight); updateAuras(s.fight) }
+  if (!s._seqDepth && s.fight && s.fight.phase === 'fighting') { updateWalls(s.fight); updateAuras(s.fight) }
   s.send('SequenceEndMessage', { actionId, authorId: author, sequenceType: type })
 }
 
@@ -333,8 +333,10 @@ async function startTurn(fight, f) {
   chTurnStart(fight, f)
   const skip = (f.buffs || []).find(b => b.kind === 'skipTurn')
   if (skip) { removeBuff(f, skip, fight); journal(fight, `  ${nameOf(f)} passe son tour`); s.send('GameFightTurnStartMessage', { id: f.id, ...turnClock(fight) }); return endTurn(fight, f) }
+  const god = godRefill(fight, f)
   if (f.ally || f.controllable) await slaveSwitch(fight, f)
   s.send('GameFightTurnStartMessage', { id: f.id, ...turnClock(fight) }) // endTime : ajouté par le proxy d'Ankama
+  if (god) await godShow(fight, f)
   sequence(s, f.id, 1, 0, () => tickMarks(fight, f))
   triggerTurnStart(fight, f)
   glyphsAtTurnStart(fight, f)
@@ -1020,7 +1022,6 @@ function loseLife(fight, source, target, amount, effectId) {
   const erosionPct = Math.min(50, 10 + (target.carac.erosion || 0))
   const eroded = target.life > 0 ? Math.min(Math.floor(loss * erosionPct / 100), target.maxLife - target.life) : 0
   if (eroded > 0) { target.maxLife -= eroded; target.eroded = (target.eroded || 0) + eroded }
-  if (loss > 0) fight._pullAfter = bossKind(target) === 'harebourg' && source.team !== target.team ? target : fight._pullAfter
   if (shieldLoss) s.send('GameActionFightLifeAndShieldPointsLostMessage', { actionId: effectId, effectId, sourceId: source.id, targetId: target.id, loss, permanentDamages: eroded, elementId: 0, shieldLoss })
   else s.send('GameActionFightLifePointsLostMessage', { actionId: effectId, effectId, sourceId: source.id, targetId: target.id, loss, permanentDamages: eroded, elementId: 0 })
   journal(fight, `  ${nameOf(target)} : −${loss} PV${shieldLoss ? ` (−${shieldLoss} bouclier)` : ''}${eroded ? ` (−${eroded} PV max)` : ''} → ${target.life}/${target.maxLife}`)
@@ -1892,6 +1893,8 @@ function moveFighter(fight, f, path) {
 // trouver d'utile. Profils : agressif, tactique (garde ses distances), soutien (soigne/boost ses alliés),
 // fuyard (frappe puis s'éloigne), bloqueur (colle l'ennemi le plus proche), immobile.
 const AI_PROFILES = ['aggressive', 'tactical', 'support', 'runaway', 'blocking', 'fixed']
+// frappe, puis va au corps à corps s'il a assez de PM, sinon s'éloigne (Granduk, retour de l'utilisateur)
+const MELEE_OR_FLEE = new Set([3410])
 const BOOST_W = { actionPoints: 200, movementPoints: 120, range: 15, damagesBonusPercent: 2, allDamagesBonus: 8, criticalHit: 8,
   healBonus: 4, strength: 2, intelligence: 2, chance: 2, agility: 2, wisdom: 1, vitality: 1, lifePoints: 1, shieldPoints: 1,
   tackleBlock: 3, tackleEvade: 3, dodgePALostProbability: 3, dodgePMLostProbability: 3, initiative: 0.1, prospecting: 0 }
@@ -1926,6 +1929,8 @@ async function monsterSpells(f) {
 function aiProfile(fight, f, spells) {
   if (AI_PROFILES.includes(f.ai)) return f.ai
   if (bossKind(f) === 'ulkhan') return 'aggressive' // ses sorts portent loin : en « tactique », il fuyait
+  if (bossKind(f) === 'harebourg') return 'aggressive' // il frappe puis vient au corps à corps (retour de l'utilisateur)
+  if (f.monster && MELEE_OR_FLEE.has(f.monster.id)) return 'meleeOrFlee'
   const dmg = spells.filter(sp => sp.lvl.effects.some(e => ELEMENT[e.effectId] && !(e.duration > 0)))
   const helps = spells.some(sp => sp.lvl.range > 0 && sp.lvl.effects.some(e => e.effectId === 108 ||
     (e.duration > 0 && STAT[e.effectId] && STAT[e.effectId][1] && /a/.test(String(e.targetMask || '')))))
@@ -2138,6 +2143,16 @@ function aiGenerators(fight, f, spells, ctx) {
       ctx.moved.tp = true
       return { type: 'cast', sp: best.sp, cell: best.cell }
     },
+    // après avoir frappé : corps à corps si une case au contact d'un ennemi est accessible, sinon fuite
+    meleeOrFlee: () => {
+      const es = enemies()
+      if (!es.length || f.mp <= 0) return null
+      if (es.some(e => G.dist(e.cell, f.cell) === 1)) return null
+      // pas encore frappé ce tour : il s'approche ; après avoir frappé : contact s'il l'atteint, sinon fuite
+      const contact = !ctx.casts || [...reachable(fight, f).keys()].some(c => es.some(e => G.dist(e.cell, c) === 1))
+      return contact ? moveTo(cell => { const e = nearest(es, cell); return -G.dist(e.cell, cell) }, 'near')()
+        : moveTo(cell => Math.min(...es.map(e => G.dist(e.cell, cell))) * 10 + es.reduce((t, e) => t + G.dist(e.cell, cell), 0), 'far')()
+    },
     moveFarEnemies: moveTo(cell => { const es = enemies(); return es.length ? Math.min(...es.map(e => G.dist(e.cell, cell))) * 10 + es.reduce((t, e) => t + G.dist(e.cell, cell), 0) : null }, 'far'),
     moveNearAllies: moveTo(cell => { const a = nearest(allies(), cell); return a ? -Math.abs(G.dist(a.cell, cell) - 1) : null }, 'allies'),
     blockNearestEnemy: moveTo(cell => { const e = nearest(enemies(), cell); return e ? -G.dist(e.cell, cell) : null }, 'near'),
@@ -2163,6 +2178,7 @@ function aiPlanOf(profile, g) {
       : aiPlanOf('tactical', g)
     case 'runaway': return ['boostSelf', 'attack', 'invoke', 'moveToAttack', 'boostAllies', g.castThisTurn() ? 'moveFarEnemies' : 'moveNearEnemy']
     case 'blocking': return ['teleportNearEnemy', 'blockNearestEnemy', 'debuff', 'boostSelf', 'attack']
+    case 'meleeOrFlee': return ['boostSelf', 'moveToAttack', 'attack', 'invoke', 'boostAllies', 'meleeOrFlee']
     case 'fixed': return ['boostSelf', 'attack', 'invoke', 'boostAllies', 'heal', 'debuff']
     default: return ['boostSelf', g.hasDistanceSpell() && 'moveToAttack', 'attack', 'attractEnemy', 'teleportNearEnemy', 'moveNearEnemy', 'invoke', 'boostAllies', 'heal']
   }
@@ -2903,7 +2919,6 @@ function bossStart(fight) {
     const k = bossKind(f)
     if (k && !passivesOf(f)) setInvulnerable(fight, f)
     if (k === 'harebourg') {
-      addState(fight, f, f, { value: 97, duration: -1 }, 0)
       // Carillon : à chaque début de tour, Bon vieux temps pose une croix de 3 sans son centre, qui tue au début du tour
       addBuff(fight, f, f, { effectId: 793, diceNum: 3644, diceSide: 1, value: 0, duration: -1, triggers: 'TB', targetMask: 'c', rawZone: 'P' }, 3642)
     }
@@ -3018,15 +3033,8 @@ function bossOnHit(fight, source, target) {
     }
   } finally { fight._hare = false }
 }
-// Rapprochement : le Comte vraiment blessé attire tout ce qui est aligné avec lui
-function hareRapprochement(fight) {
-  const c = fight._pullAfter
-  fight._pullAfter = null
-  if (!c || !c.alive) return
-  const p = P(c.cell)
-  for (const f of fight.fighters.filter(f => f.alive && f !== c && (P(f.cell).x === p.x || P(f.cell).y === p.y)).sort((a, b) => G.dist(a.cell, c.cell) - G.dist(b.cell, c.cell)))
-    pushTarget(fight, c, f, 63, true)
-}
+// Pas d'Indéplaçable ni de Rapprochement (attirance des alignés) : ils viennent du sort Confusion 4338, rattaché à aucun monstre,
+// absent de Papycha et démenti en jeu par l'utilisateur (5 décembre 2026). Le passif du Comte classique est Carillon 3642.
 function hareTurnStart(fight, f) {
   const count = fight.fighters.find(x => x.alive && bossKind(x) === 'harebourg')
   if (!count) return
@@ -3230,6 +3238,55 @@ exports.labEdit = async function (s, b) {
   checkEnd(fight)
   if (fight.phase === 'fighting') snapshot(fight, `Tour ${fight.round} : ${nameOf(f)} modifié (${changes.join(', ')})`, 'manuel')
   return null
+}
+// ------------------------------------------------------------------ mode test (bouton « Mode test » du panneau de combat)
+// L'équipe (personnage et alliés, pas les invocations) a 50 000 PV, 50 PA et 50 PM, remis au début de chacun de ses tours.
+// Réglage de la session (s.labGod) : il reste actif d'un combat à l'autre jusqu'à ce qu'on le coupe.
+const GOD = { life: 50000, ap: 50, mp: 50 }
+const godTeam = (fight, f) => fight.session.labGod && f.alive && f.team === TEAM_CHALLENGER && !f.summoner && (f.isPlayer || f.ally)
+function godRefill(fight, f) {
+  if (!godTeam(fight, f)) return false
+  if (!f._godSave) f._godSave = { maxLife: f.maxLife }
+  f.maxLife = GOD.life; f.life = GOD.life; f.ap = GOD.ap; f.mp = GOD.mp
+  return true
+}
+async function godShow(fight, f) {
+  const s = fight.session
+  s.send('GameFightSynchronizeMessage', { fighters: fight.fighters.map(fighterInfos) })
+  const p = playerOf(fight)
+  if (f === p) {
+    const stats = (await G.statsMessage(s.character)).stats
+    s.send('CharacterStatsListMessage', { stats: { ...stats, lifePoints: p.life, maxLifePoints: p.maxLife, effectiveMaxLifePoints: p.maxLife,
+      actionPointsCurrent: p.ap, movementPointsCurrent: p.mp } })
+  } else await refreshAlly(fight, f)
+}
+exports.labGod = async function (s, on) {
+  s.labGod = !!on
+  const fight = s.fight
+  if (!fight || fight.phase !== 'fighting') return null
+  for (const f of fight.fighters.filter(f => f.alive && f.team === TEAM_CHALLENGER && !f.summoner && (f.isPlayer || f.ally))) {
+    if (on) { godRefill(fight, f); if (f === fight.timeline[fight.turn] || f === playerOf(fight)) await godShow(fight, f) }
+    else if (f._godSave) { f.maxLife = f._godSave.maxLife; f.life = Math.min(f.life, f.maxLife); f.ap = Math.min(f.ap, f.maxAp); f.mp = Math.min(f.mp, f.maxMp); delete f._godSave; await godShow(fight, f) }
+  }
+  journal(fight, on ? '✎ Mode test : 50 000 PV, 50 PA et 50 PM pour l’équipe à chacun de ses tours' : '✎ Mode test coupé')
+  return null
+}
+// Aide π du Comte (bouton π du jeu) : pour le combattant joué, la case réellement touchée par chaque case visée
+// (confusion de Comtoise et Pendultimatum, même calcul que exports.cast). -1 : hors d'atteinte, échec critique.
+exports.piMap = s => {
+  const fight = s.fight
+  if (!fight || fight.phase !== 'fighting' || !fight.fighters.some(f => f.alive && bossKind(f) === 'harebourg')) return { comte: false }
+  const p = controlled(fight), conf = p && (p.buffs || []).find(b => b.kind === 'confusion')
+  if (!p || !conf || fight.timeline[fight.turn] !== p) return { comte: true, active: false }
+  const map = []
+  for (let c = 0; c < 560; c++) {
+    if (c === p.cell) { map.push(c); continue }
+    const to = rotateCell(p.cell, c, conf.eighths)
+    map.push(to >= 0 && fightWalkable(fight.map, to) ? to : -1)
+  }
+  const n = ((conf.eighths % 8) + 8) % 8
+  const txt = { 0: 'aucune rotation', 2: 'π/2 horaire', 4: 'π', 6: 'π/2 contre horaire', 1: 'π/4 horaire', 3: '3π/4 horaire', 5: '3π/4 contre horaire', 7: 'π/4 contre horaire' }[n]
+  return { comte: true, active: true, fighter: p.id, cell: p.cell, eighths: conf.eighths, label: txt, map }
 }
 exports.fighters = s => {
   const fight = s.fight
@@ -3667,7 +3724,7 @@ exports._teleport = teleport
 exports._targetsFor = targetsFor
 exports._spellPushDir = spellPushDir
 exports._updateAuras = (...a) => updateAuras(...a)
-exports._boss = { bossStart, bossTurnStart, pushTarget, kill, loseLife, hasState, removeState, rotateCell, hareRapprochement }
+exports._boss = { bossStart, bossTurnStart, pushTarget, kill, loseLife, hasState, removeState, rotateCell }
 exports._ch = { chStart, chTurnStart, chTurnEnd, chWin, chKill, chRemoval, tackle, ascScore, walkPath }
 exports._auraTurnStart = (fight, f) => auraTurnStart(fight, f)
 exports._castInitialSpells = fight => castInitialSpells(fight)

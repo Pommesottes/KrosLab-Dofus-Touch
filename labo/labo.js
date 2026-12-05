@@ -1612,7 +1612,7 @@ let states = { list: [] }, stateFilter = 'all', loadedState = null, statesSig = 
 async function pollStates() {
   try {
     states = await api('states')
-    renderStates(); renderLog(); renderFighters()
+    renderStates(); renderLog(); renderFighters(); renderGod()
   } catch { /* on réessaiera */ }
 }
 setInterval(() => { if (mode === 'fight') pollStates() }, 1500)
@@ -1807,6 +1807,20 @@ $('#keepPath').addEventListener('click', async () => {
   const name = prompt('Nom du déroulé (par exemple « Comte en 5 tours ») :')
   if (!name) return
   try { const r = await api('states/keep', { method: 'POST', body: { name } }); toast(`Déroulé « ${name} » gardé (${r.steps} étapes).`); statesSig = ''; pollStates() } catch (e) { toast(e.message, true) }
+})
+// Mode test : 50 000 PV, 50 PA, 50 PM pour l'équipe à chacun de ses tours (réglage de la session, gardé d'un combat à l'autre)
+function renderGod() {
+  const on = !!states.god, b = $('#godMode')
+  b.setAttribute('aria-pressed', on)
+  b.classList.toggle('accent', on)
+  b.textContent = on ? 'Mode test : activé (50 000 PV, 50 PA, 50 PM)' : 'Mode test : désactivé'
+}
+$('#godMode').addEventListener('click', async () => {
+  try {
+    const r = await api('states/god', { method: 'POST', body: { on: !states.god } })
+    states.god = r.god; renderGod()
+    toast(r.god ? 'Mode test activé : ton équipe a 50 000 PV, 50 PA et 50 PM à chacun de ses tours.' : 'Mode test coupé.')
+  } catch (e) { toast(e.message, true) }
 })
 $('#replayPick').addEventListener('change', () => { statesSig = ''; renderStates() })
 $('#restartBtn').addEventListener('click', async () => {

@@ -1257,11 +1257,13 @@ async function sendLabItems(s) {
   c.labUids = []
   for (const x of c.labEquip || []) {
     const it = items[x.gid]
-    if (!it || x.pos >= 30) continue // arme légendaire, emblèmes : pas d'emplacement dans ce client
+    if (!it) continue
+    // arme légendaire, emblèmes, apparats : pas d'emplacement dans ce client, ils sont rangés dans l'inventaire (non portés)
+    const position = x.pos >= 30 ? NOT_EQUIPPED : x.pos
     const uid = 800000 + x.pos
     const effects = []
     for (const d of (x.dmg || await weaponLines(x.gid) || [])) effects.push(T('ObjectEffectDice', { actionId: d.e, diceNum: d.min, diceSide: d.max, diceConst: 0 }))
-    s.send('ObjectAddedMessage', { object: T('ObjectItem', { position: x.pos, objectGID: x.gid, effects, objectUID: uid, quantity: 1 }), origin: 0 })
+    s.send('ObjectAddedMessage', { object: T('ObjectItem', { position, objectGID: x.gid, effects, objectUID: uid, quantity: 1 }), origin: 0 })
     c.labUids.push(uid)
   }
 }

@@ -225,6 +225,7 @@
       </div>
       <div class="fpanel" data-fpanel="fighters" hidden>
         <p class="note pad">Modifie un combattant en plein combat (un état est sauvegardé juste après).</p>
+        <button id="godMode" class="ghost wide" aria-pressed="false" data-tip="Ton équipe (personnage et alliés) a 50 000 PV, 50 PA et 50 PM, remis au début de chacun de ses tours. Reste actif d'un combat à l'autre jusqu'à ce que tu le coupes.">Mode test : désactivé</button>
         <ul id="fighters" class="fighters"></ul>
       </div>
       <div class="fpanel" data-fpanel="states">
@@ -332,7 +333,8 @@
           <li><strong>Déroulé retenu</strong> ne montre que le chemin qui mène au combat actuel, sans les essais abandonnés. « Garder ce déroulé » lui donne un nom pour le retrouver.</li>
           <li><strong>Sauvegarde rapide</strong> : F2 ; <strong>chargement rapide</strong> : F4.</li>
           <li><strong>Journal</strong> : tout ce qui s'est passé (sorts, dégâts, soins, retraits, états, morts, défis). Une recherche et des filtres (Actions, Dégâts, Soins, Effets) aident à retrouver une ligne.</li>
-          <li><strong>Combattants</strong> : PV, PA et PM de chaque combattant, ses états ; sous <em>Modifier</em>, change en plein combat les PV, PA, PM ou la case d'un combattant, retire ses effets, remets ses relances à zéro ou tue-le.</li>
+          <li><strong>Combattants</strong> : PV, PA et PM de chaque combattant, ses états ; sous <em>Modifier</em>, change en plein combat les PV, PA, PM ou la case d'un combattant, retire ses effets, remets ses relances à zéro ou tue-le. <strong>Mode test</strong> (en haut de l'onglet) donne à ton équipe 50 000 PV, 50 PA et 50 PM à chacun de ses tours, pour essayer vite un sort ou une mécanique ; il reste actif d'un combat à l'autre jusqu'à ce que tu le coupes (ou que le jeu se reconnecte).</li>
+          <li><strong>Contre le Comte Harebourg</strong>, un bouton <strong>π</strong> apparaît à côté des boutons du jeu (en bas à droite) : allumé, il montre au survol d'une case celle que ton sort touchera vraiment avec la confusion (losange orange), ou une croix rouge si elle est hors d'atteinte (échec critique).</li>
           <li><strong>Raccourcis</strong> : 1 à 0 puis les lettres sélectionnent les sorts de la barre, ² l'arme, Espace finit le tour, Échap annule. Tout est réglable dans cet onglet.</li>
           <li><strong>Recommencer</strong> relance le scénario depuis le placement. <strong>Préparer / Combat</strong> passe d'un mode à l'autre sans couper le jeu.</li>
         </ul>
@@ -353,8 +355,8 @@
         <ul>
           <li>Les caractéristiques des monstres (force, intelligence…) ne sont pas dans les données de Touch : elles viennent d'autres sources. Le logo « ≈ stats » signale une estimation, leurs dégâts peuvent donc différer du jeu.</li>
           <li>Les sorts du Dédale (Novice, Expert, Maître) ne sont pas gérés : seuls les sorts classiques le sont.</li>
-          <li>Coiffe, cape et bouclier s'affichent sur les personnages (la plupart, d'après DofusBook) ; un apparat (emplacements Apparat coiffe, cape, bouclier) remplace leur apparence sans rien changer aux caractéristiques. Les familiers et les montiliers ne s'affichent pas.</li>
-          <li>Le labo suit la <strong>mise à jour 1.75</strong> : classe Bellaphone et son Aura (elle se voit autour de son porteur et suit Don d'Aura), défi Acapella, emblèmes de Camaraderie et du Bellaphone, Temple de Bakara (Zabelle et son Aura). Les « dommages de poussée » s'appellent désormais <strong>dommages de collision</strong>, un désenvoûtement de monstre raccourcit les effets au lieu de les retirer, et un retrait de portée laisse toujours au moins 1 de portée.</li>
+          <li>Coiffe, cape et bouclier s'affichent sur les personnages (la plupart, d'après DofusBook) ; un apparat (emplacements Apparat coiffe, cape, bouclier) remplace leur apparence sans rien changer aux caractéristiques. Emblèmes, apparats et arme légendaire n'ont pas d'emplacement dans le jeu : ils sont rangés dans l'inventaire (non portés), leurs effets s'appliquent quand même. Les familiers et les montiliers ne s'affichent pas.</li>
+          <li>Le labo suit la <strong>mise à jour 1.75</strong> : classe Bellaphone et son Aura (elle se voit autour de son porteur et suit Don d'Aura), défi Acapella, emblèmes de Camaraderie et du Bellaphone (leur effet est écrit dans la liste des objets : « Début du combat : +20 Force (porteur et alliés) »), Temple de Bakara (Zabelle et son Aura). Les « dommages de poussée » s'appellent désormais <strong>dommages de collision</strong>, un désenvoûtement de monstre raccourcit les effets au lieu de les retirer, et un retrait de portée laisse toujours au moins 1 de portée.</li>
           <li>Les mécaniques des boss suivent les données du jeu et les guides de Touch : si un combat ne se passe pas comme en jeu, note le boss et le tour.</li>
         </ul>
       </section>

@@ -262,13 +262,38 @@ const STAT_NAMES = { vitality: 'Vitalité', wisdom: 'Sagesse', strength: 'Force'
 
 const DMG_NAMES = { 91: 'vol Eau', 92: 'vol Terre', 93: 'vol Air', 94: 'vol Feu', 95: 'vol Neutre', 96: 'dommages Eau', 97: 'dommages Terre',
   98: 'dommages Air', 99: 'dommages Feu', 100: 'dommages Neutre', 101: 'PA retirés' }
+// Objet qui lance un sort au début du combat (effet 2822 : emblèmes de Camaraderie, Ire, Dofus Cacao…) : ce que fait le sort,
+// lu dans ses effets avec les textes du jeu (Effects), pour savoir quelle caractéristique il donne
+const strip = t => String(t || '').replace(/<[^>]*>/g, '')
+async function castLines(it) {
+  const out = []
+  const fx = (it.possibleEffects || []).filter(e => e.effectId === 2822 && e.diceNum)
+  if (!fx.length) return out
+  const [spells, levels, effects, states] = await Promise.all([X.getClass('Spells'), X.getClass('SpellLevels'), X.getClass('Effects'), X.getClass('SpellStates').catch(() => ({}))])
+  for (const e of fx) {
+    const sp = spells[e.diceNum], lvl = sp && levels[sp.spellLevels[Math.min(sp.spellLevels.length, e.diceSide || 1) - 1]]
+    if (!lvl) continue
+    for (const x of lvl.effects.filter(x => !x.isPreview && x.effectId !== 666)) {
+      const def = effects[x.effectId]
+      if (!def || !def.descriptionId) continue
+      let t = String(def.descriptionId)
+      t = x.diceSide ? t.replace(/{~1~2([^}]*)}/g, '$1') : t.replace(/{~1~2[^}]*}/g, '')
+      t = t.replace(/{[^}]*}/g, '').replace('#1', x.diceNum).replace('#2', x.diceSide || '')
+        .replace('#3', x.effectId === 950 || x.effectId === 951 ? strip((states[x.value] || {}).nameId) : x.value)
+      const who = /^C$/.test(x.targetMask || '') ? ' (porteur)' : /a/.test(x.targetMask || '') ? ' (porteur et alliés)' : ''
+      t = strip(t).trim()
+      out.push(`Début du combat : ${/^\d/.test(t) ? '+' : ''}${t}${who}`)
+    }
+  }
+  return out
+}
 async function itemInfo(it, types, sets, v) {
   const bonus = await X.getGame().labEquipBonus([it.id])
   return { id: it.id, name: it.nameId, level: it.level, type: (types[it.typeId] || {}).nameId || '',
     set: sets[X.getGame().setOf(it)] ? sets[X.getGame().setOf(it)].nameId : '',
     image: `/assets/${v}/gfx/items/${it.iconId}.png`,
     bonus: [...((await X.getGame().weaponLines(it.id)) || []).map(d => `${d.min}${d.max > d.min ? ' à ' + d.max : ''} ${DMG_NAMES[d.e] || ''}`),
-      ...bonus.map(b => `${b.value > 0 ? '+' : ''}${b.value} ${STAT_NAMES[b.key] || b.key}`)] }
+      ...bonus.map(b => `${b.value > 0 ? '+' : ''}${b.value} ${STAT_NAMES[b.key] || b.key}`), ...await castLines(it)] }
 }
 async function searchItems(q, pos, ids, offset) {
   const [items, types] = await Promise.all([X.getClass('Items'), X.getClass('ItemTypes')])
@@ -465,7 +490,7 @@ async function states(method, id, action, body) {
   if (method === 'GET') return {
     inFight: !!fight, phase: s.fight ? s.fight.phase : null, round: fight ? fight.round : 0, turnTime: fight ? fight.turnTime : null,
     log: (s.labLog || []).slice(-120), fighters: F0.fighters(s),
-    head: s.labHead || null,
+    head: s.labHead || null, god: !!s.labGod,
     list: list.map(x => ({ id: x.id, label: x.label, kind: x.kind, round: x.round, at: x.at, current: x.current, life: x.life, scenario: x.scenario, pinned: !!x.pinned, parent: x.parent || null, replays: x.replays || [] })).reverse(),
   }
   const F = require('./fight')
@@ -487,6 +512,7 @@ async function states(method, id, action, body) {
   }
   if (id === 'clear') { const keep = list.filter(x => x.pinned); list.splice(0, list.length, ...keep); return { ok: true } }
   if (id === 'edit') { const err = await F.labEdit(s, body || {}); return err ? fail(err) : { ok: true } }
+  if (id === 'god') { await F.labGod(s, !!(body && body.on)); return { ok: true, god: !!s.labGod } }
   const snap = list.find(x => x.id === Number(id))
   if (!snap) return fail('État introuvable.', 404)
   if (action === 'load') {
@@ -784,6 +810,7 @@ exports.api = async function (method, route, q, body) {
     return err ? fail(err, 409) : status()
   }
   if (head === 'states') return states(method, arg, route.split('/')[2], body)
+  if (head === 'pi') { const s = currentSession(); return s ? require('./fight').piMap(s) : { comte: false } }
   if (head === 'launch' && method === 'POST') {
     const err = validate(body)
     if (err) return fail(err)

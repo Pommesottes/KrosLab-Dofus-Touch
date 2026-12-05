@@ -76,3 +76,15 @@ body, html {
 .loginScreen .footer .divLinks,
 .loginScreen .footer .linkGuest,
 .loginScreen .LoginsForm .separator { display: none !important; }
+
+/* Labo : aide π du Comte (case réellement touchée au survol) */
+#laboPi { position: absolute; left: 0; top: 0; width: 0; height: 0; pointer-events: none; z-index: 5; }
+#laboPi .laboPiCell { position: absolute; pointer-events: none; clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
+  background: rgba(255, 170, 0, .45); box-shadow: inset 0 0 0 3px #ffb400; }
+#laboPi .laboPiCell.fail { background: rgba(220, 40, 40, .45); }
+#laboPi .laboPiTag { position: absolute; transform: translateX(-50%); pointer-events: none; white-space: nowrap; font: bold 12px sans-serif;
+  color: #fff; text-shadow: 0 0 3px #000, 0 0 3px #000; }
+
+/* Labo : écran d'actualités du client (1.75 : « MÀJ 1.75 : l'Aura des Bellaphones », lien « En savoir plus » vers le site
+   d'Ankama) : il recouvrait le jeu à chaque connexion */
+.splashscreen-manager .SplashScreenNews { display: none !important; }

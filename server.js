@@ -149,6 +149,8 @@ async function patchedScript() {
     // état permanent dans le journal : pas de « (Infini) »
     // (le nom de la variable change selon la version du client : S en 1.74, E en 1.75)
     [/var (\w)=u\[2\]\?"<\/b> \("\+u\[2\]\+"\)<b>":""/g, 'var $1=u[2]&&!/^infini/i.test(u[2])?"</b> ("+u[2]+")<b>":""'],
+    // vignette d'un effet permanent (durée −1) : ∞ au lieu de « + »
+    [/(\w)===-1\?\(this\.cooldownLabel\.setText\("\+"\)/g, '$1===-1?(this.cooldownLabel.setText("∞")'],
     // grimoire : baisser le niveau d'un sort ne demande plus le pack élite
     [/var (\w)=window\.gui\.playerData\.isSubscriberAtMinLevel\((\w)\.ELITE\);return!\1&&t\.levelWanted<=t\.spell\.level\?void (\w)\.open\("BonusPackElitePopup"\):\(/g, 'return('],
     // pas de signal de suivi vers openfpcdn.io (FingerprintJS, 1 chargement sur 1000)

@@ -100,8 +100,12 @@ for (var id in events) {
   var TOGGLES = [
     { key: 'labo:finDeCombat', cls: 'laboEndFightButton', tag: 'Fin', what: 'Fenêtre de fin de combat', on: 'affichée', off: 'masquée' },
     { key: 'labo:etats', cls: 'laboStatesButton', tag: 'États', what: 'États des combattants', on: 'affichés', off: 'masqués' },
+    // aide π : seulement contre le Comte Harebourg (window.laboPiComte, tenu par l'aide π plus bas), éteinte par défaut
+    { key: 'labo:pi', cls: 'laboPiButton', tag: 'π', what: 'Aide π du Comte (case réellement touchée au survol)', on: 'activée', off: 'désactivée', def: '0', only: function () { return window.laboPiComte } },
   ]
-  function shown(key) { try { return localStorage.getItem(key) !== '0' } catch (e) { return true } }
+  var DEFAULTS = {}
+  TOGGLES.forEach(function (t) { if (t.def) DEFAULTS[t.key] = t.def })
+  function shown(key) { try { var v = localStorage.getItem(key); return (v === null ? DEFAULTS[key] : v) !== '0' } catch (e) { return true } }
   window.laboToggleOn = shown
   function tap(el) {
     var r = el.getBoundingClientRect(), o = { bubbles: true, cancelable: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, view: window }
@@ -142,6 +146,7 @@ for (var id in events) {
       if (box && !box.querySelector('.' + t.cls)) make(box, t)
       var b = document.querySelector('.' + t.cls)
       if (b && !b.style.backgroundImage) paint(b, t)
+      if (b && t.only) b.style.setProperty('display', t.only() ? 'block' : 'none', 'important')
     })
     // fenêtre de fin de combat refermée si son bouton est éteint
     var w = document.querySelector('.FightEndWindow')
@@ -269,4 +274,61 @@ for (var id in events) {
       if (layer.innerHTML !== html) layer.innerHTML = html
     } catch (e) {}
   }, 250)
+})()
+
+// Labo : aide π du Comte Harebourg (bouton π, visible seulement contre le Comte). Au survol d'une case, un repère montre
+// la case que le sort touchera vraiment (confusion de Comtoise et Pendultimatum) ; une croix rouge si elle est hors
+// d'atteinte (échec critique). Le serveur calcule la case pour chaque case visée (route /labo/api/pi).
+;(function () {
+  var data = null, layer = null, mouse = null, busy = false
+  function poll() {
+    var g = window.gui
+    if (!(g && g.playerData && g.playerData.isFighting)) { window.laboPiComte = false; data = null; return }
+    if (busy) return
+    busy = true
+    fetch('/labo/api/pi', { cache: 'no-store' }).then(function (r) { return r.json() }).then(function (d) {
+      window.laboPiComte = !!d.comte; data = d.active ? d : null
+    }).catch(function () {}).then(function () { busy = false })
+  }
+  setInterval(poll, 700)
+  function cellAt(ev) {
+    var ms = window.isoEngine && window.isoEngine.mapScene, cv = ms && ms.canvas, mr = window.isoEngine.mapRenderer
+    if (!cv || !mr || !mr.isReady) return -1
+    var r = cv.getBoundingClientRect()
+    if (ev.clientX < r.left || ev.clientX > r.right || ev.clientY < r.top || ev.clientY > r.bottom) return -1
+    var sc = ms.convertCanvasToSceneCoordinate((ev.clientX - r.left) * cv.width / r.width, (ev.clientY - r.top) * cv.height / r.height)
+    var hit = mr.getCellId(sc.x, sc.y) // comme le client au toucher
+    return hit && hit.cell >= 0 && hit.dist < 40 ? hit.cell : -1
+  }
+  window.addEventListener('mousemove', function (ev) { mouse = ev }, true)
+  function place(cell, cls, text) {
+    var ie = window.isoEngine, ms = ie.mapScene, cv = ms.canvas, mr = ie.mapRenderer
+    var r = cv.getBoundingClientRect(), pr = cv.parentElement.getBoundingClientRect(), kx = r.width / cv.width, ky = r.height / cv.height
+    var sc = mr.getCellSceneCoordinate(cell), p = ms.convertSceneToCanvasCoordinate(sc.x, sc.y)
+    var w = 86 * ms.camera.zoom * kx, h = 43 * ms.camera.zoom * ky
+    var x = Math.round(r.left - pr.left + p.x * kx - w / 2), y = Math.round(r.top - pr.top + p.y * ky - h / 2)
+    // le losange est découpé (clip-path) : l'étiquette est à part, au-dessus
+    return '<div class="laboPiCell ' + cls + '" style="left:' + x + 'px;top:' + y + 'px;width:' + Math.round(w) + 'px;height:' + Math.round(h) + 'px"></div>' +
+      '<div class="laboPiTag" style="left:' + Math.round(x + w / 2) + 'px;top:' + (y - 18) + 'px">' + text + '</div>'
+  }
+  setInterval(function () {
+    try {
+      var ms = window.isoEngine && window.isoEngine.mapScene, cv = ms && ms.canvas
+      if (!cv || !cv.parentElement) return
+      if (!layer || layer.parentElement !== cv.parentElement) {
+        if (layer) layer.remove()
+        layer = document.createElement('div'); layer.id = 'laboPi'
+        cv.parentElement.insertBefore(layer, cv.nextSibling)
+      }
+      var html = ''
+      if (data && mouse && window.laboToggleOn('labo:pi')) {
+        var c = cellAt(mouse)
+        if (c >= 0 && c !== data.cell) {
+          var to = data.map[c]
+          html = to < 0 ? place(c, 'fail', '✕ hors d’atteinte') : place(to, 'hit', 'π ' + data.label)
+        }
+      }
+      if (layer.innerHTML !== html) layer.innerHTML = html
+    } catch (e) {}
+  }, 60)
 })()
