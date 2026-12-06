@@ -99,6 +99,20 @@ async function cached(file, url, opts) {
   return buf
 }
 
+// Assets refusés par le CDN (403/404) : retenus pour ne plus les redemander (cache/manquants.json)
+const MISSING_FILE = path.join(CACHE, 'manquants.json')
+let missingSet = null
+function missingAssets() {
+  if (!missingSet) {
+    try { missingSet = new Set(JSON.parse(fs.readFileSync(MISSING_FILE, 'utf8'))) } catch (e) { missingSet = new Set() }
+  }
+  return missingSet
+}
+function rememberMissing(rel) {
+  missingAssets().add(rel)
+  try { fs.writeFileSync(MISSING_FILE, JSON.stringify([...missingSet].sort(), null, 1)) } catch (e) {}
+}
+
 // ------------------------------------------------------------------ client
 let upstreamConfig = null
 async function getUpstreamConfig() {
@@ -320,6 +334,8 @@ async function route(req, res, u, p, ORIGIN) {
       // nom local sans les caractères interdits par Windows (la version de l'interface 1.11.6 contient « * »)
       const file = inside(path.join(CACHE, 'assets'), assetFile(rel))
       if (!file) return send(res, 404, '')
+      // fichier qu'Ankama ne sert pas (ex. os 3073 du décor du Domaine du Dark Vlad) : 404 direct, sans redemander au CDN
+      if (missingAssets().has(rel)) return send(res, 404, '')
       try {
         // l'adresse du CDN garde « , » et « * » tels quels (encodés, le CDN répond 403)
         const buf = await cached(file, `https://dofustouch.cdn.ankama.com/assets/${encodeURI(rel)}`)
@@ -332,6 +348,7 @@ async function route(req, res, u, p, ORIGIN) {
         return send(res, 200, buf, mime(file))
       } catch (e) {
         log(`asset manquant : ${rel} (${e.message})`)
+        if (/^(403|404)\b/.test(e.message)) rememberMissing(rel)
         return send(res, 404, '')
       }
     }
