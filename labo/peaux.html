@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>KrosLab — apparences à revoir</title>
+<!-- Outil de développement (hors installateur) : pour chaque coiffe, cape ou bouclier sans peau connue, choisir la bonne
+     parmi les peaux libres de la même catégorie, classées par ressemblance de couleurs avec l'icône. Enregistré dans
+     donnees/apparences.json (items + revue) par la route /labo/api/peaux. -->
+<style>
+  :root { --bg: #16181c; --card: #22262c; --line: #343a42; --text: #e8e6e1; --muted: #9aa1a9; --accent: #7fc36b; --warn: #e0a84a; }
+  * { box-sizing: border-box }
+  body { margin: 0; font: 14px/1.4 system-ui, sans-serif; background: var(--bg); color: var(--text) }
+  header { display: flex; gap: 12px; align-items: center; padding: 10px 16px; border-bottom: 1px solid var(--line); flex-wrap: wrap }
+  header h1 { font-size: 16px; margin: 0 8px 0 0 }
+  header .grow { flex: 1 }
+  select, input, button { font: inherit; color: var(--text); background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 5px 9px }
+  button { cursor: pointer } button:hover { border-color: var(--muted) }
+  main { display: grid; grid-template-columns: 260px 1fr; gap: 20px; padding: 18px 16px }
+  .item { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px; text-align: center; align-self: start; position: sticky; top: 12px }
+  .item img { width: 200px; height: 200px; object-fit: contain; image-rendering: auto; background: #0e1013; border-radius: 8px }
+  .item .name { font-weight: 600; font-size: 16px; margin-top: 10px }
+  .item .meta { color: var(--muted); font-size: 13px }
+  .actions { display: flex; flex-direction: column; gap: 6px; margin-top: 12px }
+  .cands { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 12px; align-content: start }
+  .cand { background: var(--card); border: 2px solid var(--line); border-radius: 10px; padding: 8px; cursor: pointer; text-align: center; position: relative }
+  .cand:hover { border-color: var(--accent) }
+  .cand canvas, .cand img { width: 150px; height: 150px; object-fit: contain; background: #0e1013; border-radius: 6px }
+  .cand .k { position: absolute; top: 6px; left: 8px; background: var(--accent); color: #111; font-weight: 700; border-radius: 4px; padding: 0 6px }
+  .cand .d { color: var(--muted); font-size: 12px }
+  .hint { color: var(--muted); font-size: 12px; margin-top: 10px; text-align: left }
+  .status { color: var(--muted) }
+  .ok { color: var(--accent) } .warn { color: var(--warn) }
+  kbd { background: #0e1013; border: 1px solid var(--line); border-radius: 3px; padding: 0 4px; font-size: 12px }
+</style>
+</head>
+<body>
+<header>
+  <h1>Apparences à revoir</h1>
+  <label>Catégorie <select id="cat"><option value="">toutes</option><option value="coiffe">coiffes</option><option value="cape">capes</option><option value="bouclier">boucliers</option></select></label>
+  <input id="q" type="search" placeholder="Nom d'objet…">
+  <span class="grow"></span>
+  <span id="progress" class="status"></span>
+</header>
+<main>
+  <section class="item" id="item"></section>
+  <section>
+    <div class="cands" id="cands"></div>
+    <div class="hint">
+      Clique la peau qui correspond à l'objet (ou <kbd>1</kbd> à <kbd>9</kbd>). <kbd>0</kbd> : aucune ne correspond.
+      <kbd>Espace</kbd> : passer (il reviendra plus tard). <kbd>L</kbd> : chercher dans toutes les peaux de la catégorie.
+      <kbd>Z</kbd> : annuler le dernier choix. Les vignettes montrent la plus grande pièce de chaque peau.
+    </div>
+  </section>
+</main>
+<script>
+const $ = s => document.querySelector(s)
+let D = null, list = [], pos = 0, wide = false, history = []
+const taken = new Set(), feats = {}, thumbs = {}
+
+async function api(path, body) {
+  const r = await fetch('/labo/api/' + path, body ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {})
+  return r.json()
+}
+// histogramme teinte × saturation (+ gris) d'une image, comme outils/peaux_auto_navigateur.js
+async function feat(url) {
+  if (url in feats) return feats[url]
+  const im = new Image(); im.src = url
+  try { await im.decode() } catch { return feats[url] = null }
+  const c = document.createElement('canvas'); c.width = im.width; c.height = im.height
+  const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(im, 0, 0)
+  const d = x.getImageData(0, 0, c.width, c.height).data, h = new Float32Array(76); let t = 0
+  for (let i = 0; i < d.length; i += 4) {
+    if (d[i + 3] < 200) continue
+    const r = d[i] / 255, g = d[i + 1] / 255, b = d[i + 2] / 255, mx = Math.max(r, g, b), mn = Math.min(r, g, b)
+    if (mx < 0.15) continue
+    const s = (mx - mn) / mx; let hu = 0
+    if (mx !== mn) { hu = mx === r ? ((g - b) / (mx - mn)) % 6 : mx === g ? (b - r) / (mx - mn) + 2 : (r - g) / (mx - mn) + 4; hu = (hu * 60 + 360) % 360 }
+    if (s < 0.15) h[72 + Math.min(3, Math.floor(mx * 4))]++
+    else { const f = hu / 15, b0 = Math.floor(f) % 24, w = f - Math.floor(f), sb = s < 0.45 ? 0 : s < 0.75 ? 1 : 2; h[b0 + 24 * sb] += 1 - w; h[(b0 + 1) % 24 + 24 * sb] += w }
+    t++
+  }
+  if (!t) return feats[url] = null
+  for (let i = 0; i < 76; i++) h[i] = Math.sqrt(h[i] / t)
+  return feats[url] = h
+}
+const dist = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * b[i]; return 1 - s }
+const skinUrl = (n, ext) => `/assets/${D.version}/skins/characters/${n}.${ext}`
+const iconUrl = n => `/assets/${D.version}/gfx/items/${n}.png`
+async function pool(arr, fn, k = 12) { let i = 0; await Promise.all(Array.from({ length: k }, async () => { while (i < arr.length) await fn(arr[i++]) })) }
+
+// plus grande pièce d'une peau (comme THUMB)
+async function thumb(n) {
+  if (thumbs[n]) return thumbs[n]
+  try {
+    const j = await (await fetch(skinUrl(n, 'json'))).json()
+    const g = Object.values(j.symbols).filter(s => s.isGraphic && s.sw).sort((a, b) => b.sw * b.sh - a.sw * a.sh)[0]
+    const im = new Image(); im.src = skinUrl(n, 'png'); await im.decode()
+    const c = document.createElement('canvas'); c.width = g.sw; c.height = g.sh
+    c.getContext('2d').drawImage(im, g.sx, g.sy, g.sw, g.sh, 0, 0, g.sw, g.sh)
+    return thumbs[n] = c.toDataURL()
+  } catch { return thumbs[n] = '' }
+}
+
+function filtered() {
+  const cat = $('#cat').value, q = $('#q').value.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+  return D.todo.filter(it => !it.done && (!cat || it.cat === cat) && (!q || it.name.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().includes(q)))
+}
+function progress() {
+  const left = D.todo.filter(it => !it.done).length
+  $('#progress').innerHTML = `<span class="ok">${D.done + history.filter(h => h.skin).length} choisies</span> · ${D.none + history.filter(h => !h.skin).length} sans correspondance · <b>${left}</b> à revoir`
+}
+
+let token = 0
+async function show() {
+  list = filtered(); progress()
+  const it = list[pos % Math.max(1, list.length)]
+  if (!it) { $('#item').innerHTML = '<p class="ok">Plus rien à revoir ici.</p>'; $('#cands').innerHTML = ''; return }
+  const my = ++token
+  $('#item').innerHTML = `<img src="${iconUrl(it.icon)}" alt=""><div class="name">${it.name}</div>
+    <div class="meta">${it.cat} · niveau ${it.level} · objet ${it.gid}</div>
+    <div class="actions"><button id="none">Aucune ne correspond (0)</button><button id="skip">Passer (Espace)</button>
+    <button id="wide">${wide ? 'Revenir aux numéros proches' : 'Chercher dans toute la catégorie (L)'}</button>
+    <button id="undo" ${history.length ? '' : 'disabled'}>Annuler le dernier choix (Z)</button></div>`
+  $('#none').onclick = () => choose(it, null); $('#skip').onclick = skip; $('#undo').onclick = undo
+  $('#wide').onclick = () => { wide = !wide; show() }
+  $('#cands').innerHTML = '<p class="status">Classement des peaux…</p>'
+  const icon = await feat(iconUrl(it.icon))
+  let pool0 = D.free[it.cat].filter(n => !taken.has(n))
+  if (!wide && it.near) pool0 = pool0.filter(n => n >= it.near[0] && n <= it.near[1])
+  await pool(pool0, n => feat(skinUrl(n, 'png')))
+  if (my !== token) return
+  const ranked = icon ? pool0.filter(n => feats[skinUrl(n, 'png')]).map(n => [n, dist(icon, feats[skinUrl(n, 'png')])]).sort((a, b) => a[1] - b[1]).slice(0, 9) : pool0.slice(0, 9).map(n => [n, 1])
+  const urls = await Promise.all(ranked.map(([n]) => thumb(n)))
+  if (my !== token) return
+  $('#cands').innerHTML = ranked.length ? ranked.map(([n, d], i) => `<div class="cand" data-n="${n}"><span class="k">${i + 1}</span>
+    ${urls[i] ? `<img src="${urls[i]}" alt="">` : '<div style="height:150px"></div>'}<div class="d">peau ${n} · écart ${d.toFixed(2)}</div></div>`).join('')
+    : `<p class="warn">Aucune peau libre ${wide ? 'dans la catégorie' : 'proche'} : essaie « Chercher dans toute la catégorie ».</p>`
+  document.querySelectorAll('.cand').forEach(el => el.onclick = () => choose(it, Number(el.dataset.n)))
+}
+async function choose(it, skin) {
+  const r = await api('peaux', { gid: it.gid, skin })
+  if (r.error) return alert(r.error)
+  it.done = true; if (skin) taken.add(skin)
+  history.push({ it, skin }); wide = false; show()
+}
+async function undo() {
+  const h = history.pop(); if (!h) return
+  await api('peaux', { gid: h.it.gid, undo: true })
+  h.it.done = false; if (h.skin) taken.delete(h.skin)
+  pos = Math.max(0, filtered().indexOf(h.it)); show()
+}
+function skip() { pos++; wide = false; show() }
+
+document.addEventListener('keydown', e => {
+  if (e.target.matches('input, select')) return
+  const it = list[pos % Math.max(1, list.length)]
+  if (/^[1-9]$/.test(e.key)) { const el = document.querySelectorAll('.cand')[Number(e.key) - 1]; if (el && it) choose(it, Number(el.dataset.n)) }
+  else if (e.key === '0' && it) choose(it, null)
+  else if (e.key === ' ') { e.preventDefault(); skip() }
+  else if (e.key.toLowerCase() === 'l') { wide = !wide; show() }
+  else if (e.key.toLowerCase() === 'z') undo()
+})
+$('#cat').onchange = $('#q').oninput = () => { pos = 0; show() }
+
+;(async () => {
+  D = await api('peaux')
+  if (D.error) { document.body.innerHTML = '<p style="padding:20px">' + D.error + '</p>'; return }
+  show()
+})()
+</script>
+</body>
+</html>

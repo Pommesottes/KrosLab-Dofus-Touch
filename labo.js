@@ -773,6 +773,43 @@ async function ascension(method, arg, sub, body) {
     challenges: await ascChallenges() }
 }
 
+// ------------------------------------------------------------------ apparences à revoir (outil de développement, labo/peaux.html)
+// Objets (coiffe, cape, bouclier et leurs apparats) sans peau connue dans donnees/apparences.json, avec les peaux libres de la
+// même catégorie (donnees/peaux_index.json, outils/peaux_scan.js) et la plage de numéros des objets voisins. La page classe les
+// candidates par couleur contre l'icône ; le choix (ou « aucune ») est enregistré par POST.
+const PEAU_CAT = { 7: 'bouclier', 24: 'bouclier', 10: 'coiffe', 26: 'coiffe', 11: 'cape', 27: 'cape' }
+async function peauxReview(method, body) {
+  const file = path.join(__dirname, 'donnees', 'apparences.json'), idx = path.join(__dirname, 'donnees', 'peaux_index.json')
+  if (!fs.existsSync(idx)) return fail('donnees/peaux_index.json absent : lancer node outils/peaux_scan.js (serveur lancé).')
+  const data = JSON.parse(fs.readFileSync(file, 'utf8'))
+  data.revue = data.revue || { choisies: {}, aucune: {} }
+  if (method === 'POST') {
+    const gid = Number(body.gid), skin = body.skin == null ? null : Number(body.skin)
+    if (!(gid > 0)) return fail('Objet manquant.')
+    // annuler un choix fait dans la page : l'objet redevient à revoir
+    if (data.revue.choisies[gid]) delete data.items[gid]
+    delete data.revue.aucune[gid]; delete data.revue.choisies[gid]
+    if (!body.undo) { if (skin > 0) { data.items[gid] = skin; data.revue.choisies[gid] = skin } else data.revue.aucune[gid] = true }
+    fs.writeFileSync(file, JSON.stringify(data))
+    return { ok: true }
+  }
+  const items = await X.getClass('Items'), types = await X.getClass('ItemTypes'), index = JSON.parse(fs.readFileSync(idx, 'utf8'))
+  const used = new Set(Object.values(data.items).map(Number))
+  const free = { bouclier: [], cape: [], coiffe: [] }
+  for (const [n, v] of Object.entries(index)) if (v && free[v.cat] && !used.has(Number(n))) free[v.cat].push(Number(n))
+  const known = Object.entries(data.items).map(([g, k]) => [Number(g), Number(k)])
+  const todo = []
+  for (const it of Object.values(items)) {
+    const t = types[it.typeId], cat = t && PEAU_CAT[t.superTypeId]
+    if (!cat || !it.nameId || data.items[it.id] || data.revue.aucune[it.id]) continue
+    if (it.appearanceId > 0) continue
+    const near = known.map(x => [Math.abs(x[0] - it.id), x[1]]).sort((a, b) => a[0] - b[0]).slice(0, 8).map(x => x[1])
+    todo.push({ gid: it.id, name: it.nameId, level: it.level, icon: it.iconId, cat, near: near.length ? [Math.min(...near) - 80, Math.max(...near) + 80] : null })
+  }
+  todo.sort((a, b) => a.gid - b.gid)
+  return { version: await X.assetsVersion(), free, todo, done: Object.keys(data.revue.choisies).length, none: Object.keys(data.revue.aucune).length }
+}
+
 // ------------------------------------------------------------------ routeur
 exports.api = async function (method, route, q, body) {
   const [head, arg] = route.split('/')
@@ -798,6 +835,7 @@ exports.api = async function (method, route, q, body) {
   if (head === 'items') return searchItems(q.q, q.pos, q.ids, q.offset)
   if (head === 'item') return itemDetail(Number(arg))
   if (head === 'dofusbook' && method === 'POST') return dofusbook(body || {})
+  if (head === 'peaux') return peauxReview(method, body || {})
   if (head === 'statkeys') return Object.entries(STAT_NAMES).map(([k, name]) => ({ k, name }))
   if (head === 'preview' && method === 'POST') return preview(body)
   if (head === 'scenarios') {

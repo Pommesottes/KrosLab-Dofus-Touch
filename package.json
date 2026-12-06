@@ -33,6 +33,7 @@
       "!labo/tests-jeu.js",
       "!labo/tests-sorts.js",
       "!labo/tests-sorts.json",
+      "!labo/peaux.html",
       "!labo/_*.json"
     ],
     "win": { "target": "nsis", "icon": "electron/icon.png" },

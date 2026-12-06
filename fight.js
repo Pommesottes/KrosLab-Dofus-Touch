@@ -1387,7 +1387,8 @@ function elementHeal(caster, id, v) {
 const DIRECT_EFFECTS = new Set([...PUSH_EFFECTS, 4, 8, 78, 120, 141, 406, 1009, 1094, 1123, 1125, 1200, 2027, 2909, 2911, 2913, 2915, 1190, 1099, 1100, 84, 3005, 3007, 3009, 3011, 3013])
 // pur affichage ou sans effet
 // 2945, 2947 : sans description, inactifs dans Effects ; leur valeur est un identifiant de texte (Ataraxie, Fanfaronnade…)
-const COSMETIC_EFFECTS = new Set([149, 333, 335, 666, 2905, 2945, 2947])
+// 1060 = « Taille : #1 » (DofusDB, caractéristique 99) : la créature grossit (combo des bombes, Gros Noeul)
+const COSMETIC_EFFECTS = new Set([149, 333, 335, 1060, 666, 2905, 2945, 2947])
 // traités après la boucle des cibles, qui n'a donc rien à signaler
 const AFTER_TARGETS = new Set([4, 51, 780, 783, 1026, 1034, 1097, 1041, 1042, 1099, 1100, 1104])
 const unhandled = new Set()
