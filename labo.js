@@ -243,8 +243,8 @@ const SLOTS = [
   // emblèmes de maîtrise (sur-type 51) : deux emplacements dédiés (31, 32), propres au labo comme l'arme légendaire
   { pos: 31, key: 'emblem', name: 'Emblème 1', st: [51] }, { pos: 32, key: 'emblem', name: 'Emblème 2', st: [51] },
   // apparats (sur-types 26, 27, 24) : seulement l'apparence, à la place de la coiffe, de la cape ou du bouclier ; aucune caractéristique
-  { pos: 33, key: 'apparat', name: 'Apparat coiffe', st: [26] }, { pos: 34, key: 'apparat', name: 'Apparat cape', st: [27] },
-  { pos: 35, key: 'apparat', name: 'Apparat bouclier', st: [24] },
+  { pos: 33, key: 'apparat', name: 'Apparat coiffe', st: [26, 10] }, { pos: 34, key: 'apparat', name: 'Apparat cape', st: [27, 11] },
+  { pos: 35, key: 'apparat', name: 'Apparat bouclier', st: [24, 7] },
 ]
 const NO_TOOLS = new Set([8, 20, 21, 99]) // pelle, outil, pioche, filet : pas des armes de combat
 const STAT_NAMES = { vitality: 'Vitalité', wisdom: 'Sagesse', strength: 'Force', intelligence: 'Intelligence', chance: 'Chance', agility: 'Agilité',
@@ -307,10 +307,20 @@ async function searchItems(q, pos, ids, offset) {
     const t = types[it.typeId]
     return t && slot.st.includes(t.superTypeId) && !NO_TOOLS.has(it.typeId) && it.nameId && (!n || norm(it.nameId).includes(n))
   })
-  list.sort((a, b) => (n ? (norm(b.nameId).startsWith(n) - norm(a.nameId).startsWith(n)) : 0) || b.level - a.level)
+  // apparat : apparence seule, celles dont la peau est connue d'abord
+  let skins = null
+  if (slot.key === 'apparat') {
+    try { skins = JSON.parse(fs.readFileSync(path.join(__dirname, 'donnees', 'apparences.json'), 'utf8')).items || {} } catch { skins = {} }
+  }
+  const known = it => skins ? (Number(skins[it.id]) > 0 || it.appearanceId > 0 ? 1 : 0) : 0
+  list.sort((a, b) => (n ? (norm(b.nameId).startsWith(n) - norm(a.nameId).startsWith(n)) : 0) || known(b) - known(a) || b.level - a.level)
   // par pages de 40 : la page suivante est demandée quand on fait défiler la liste jusqu'en bas
   const off = Math.max(0, Number(offset) || 0)
-  return Promise.all(list.slice(off, off + 40).map(it => itemInfo(it, types, sets, v)))
+  return Promise.all(list.slice(off, off + 40).map(async it => {
+    const info = await itemInfo(it, types, sets, v)
+    if (skins) { info.bonus = [known(it) ? 'Apparence seule (aucune caractéristique)' : 'Apparence inconnue : rien ne s’affichera']; info.noLook = !known(it) }
+    return info
+  }))
 }
 
 // Détail d'un objet pour l'éditeur : lignes de stats (jet min/max) et dégâts d'arme

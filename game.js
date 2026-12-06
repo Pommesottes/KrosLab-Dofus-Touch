@@ -605,6 +605,8 @@ const HANDLERS = {
 
 // ------------------------------------------------------------------ inventaire
 const NOT_EQUIPPED = 63
+// positions du client 1.75 (itemTypePositions) : cosmeticWeapon 32, emblem1/2 61/62, cosmeticHat 28, cosmeticCape 29, cosmeticShield 31
+const CLIENT_POS = { 30: 32, 31: 61, 32: 62, 33: 28, 34: 29, 35: 31 }
 const WEAPON_DICE = new Set([91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101])
 // identifiant de caractéristique (Effects.characteristic) -> champ de CharacterCharacteristicsInformations
 const CHARAC = { 1: 'actionPoints', 10: 'strength', 11: 'vitality', 12: 'wisdom', 13: 'chance', 14: 'agility', 15: 'intelligence',
@@ -757,13 +759,13 @@ async function labLook(base, entries) {
   const look = JSON.parse(JSON.stringify(base)), skins = itemSkins()
   // un apparat (chapeau 26, cape 27, bouclier 24) remplace l'apparence de l'objet de la même catégorie
   const APPARAT = { 26: 10, 27: 11, 24: 7 }, worn = {}
-  for (const x of entries || []) {
+  for (const x of [...(entries || [])].sort((a, b) => a.pos - b.pos)) {
     const it = items[x.gid], t = it && types[it.typeId]
     const skin = Number(skins[x.gid]) || (it && it.appearanceId) || 0
     if (!t || skin <= 0) continue
     const cat = APPARAT[t.superTypeId] || t.superTypeId
     if (![7, 10, 11].includes(cat)) continue
-    if (APPARAT[t.superTypeId] || !worn[cat]) worn[cat] = skin
+    if (x.pos >= 33 || !worn[cat]) worn[cat] = skin // emplacement d'apparat (objet d'apparat ou objet ordinaire) : prioritaire
   }
   for (const cat of [10, 11, 7]) if (worn[cat]) look.skins.push(worn[cat])
   return look
@@ -842,7 +844,7 @@ function critCheck(expr, ctx) {
 }
 // sur-types acceptés par emplacement (comme SLOTS de labo.js) : un import ou un fichier partagé ne peut pas mettre un objet ailleurs
 const SLOT_ST = { 0: [1], 1: [2], 2: [3], 3: [4], 4: [3], 5: [5], 6: [10], 7: [11], 8: [12], 9: [13], 10: [13], 11: [13], 12: [13], 13: [13], 14: [13],
-  15: [7], 30: [23], 31: [51], 32: [51], 33: [26], 34: [27], 35: [24] }
+  15: [7], 30: [23], 31: [51], 32: [51], 33: [26, 10], 34: [27, 11], 35: [24, 7] } // apparats : un objet d'apparat ou n'importe quelle coiffe, cape, bouclier
 async function labValidate(c, entries) {
   const items = await exports.getClass('Items'), types = await exports.getClass('ItemTypes')
   let keep = (entries || []).filter(x => items[x.gid])
@@ -853,7 +855,7 @@ async function labValidate(c, entries) {
   for (const x of [...keep].sort((a, b) => a.pos - b.pos)) {
     const it = items[x.gid], st = (types[it.typeId] || {}).superTypeId
     if (SLOT_ST[x.pos] && !SLOT_ST[x.pos].includes(st)) { drop(x, "pas à sa place (mauvais type d'objet pour cet emplacement)"); continue }
-    if (it.level > c.level) { drop(x, `niveau ${it.level} requis`); continue }
+    if (it.level > c.level && x.pos < 33) { drop(x, `niveau ${it.level} requis`); continue } // apparence seule : ni niveau ni condition
     const ring = x.pos === 2 || x.pos === 4, dofus = (x.pos >= 9 && x.pos <= 14) || x.pos === 31 || x.pos === 32 // Dofus, trophées, emblèmes : uniques
     if ((ring && setOf(it)) || dofus) {
       if (seen.has(x.gid)) { drop(x, ring ? 'anneau de panoplie déjà porté' : 'déjà porté'); continue }
@@ -868,7 +870,7 @@ async function labValidate(c, entries) {
     const weapon = keep.find(x => x.pos === 1)
     const ctx = { total: k => val(k, false), base: k => val(k, true), level: c.level, breed: c.breed,
       weaponType: weapon ? items[weapon.gid].typeId : 0, typeName: id => (types[id] || {}).nameId }
-    const bad = keep.map(x => [x, critCheck(items[x.gid].criteria, ctx)]).filter(([, r]) => !r.ok)
+    const bad = keep.filter(x => x.pos < 33).map(x => [x, critCheck(items[x.gid].criteria, ctx)]).filter(([, r]) => !r.ok)
     if (!bad.length) break
     for (const [x, r] of bad) drop(x, 'condition : ' + (r.why || items[x.gid].criteria))
   }
@@ -1258,8 +1260,8 @@ async function sendLabItems(s) {
   for (const x of c.labEquip || []) {
     const it = items[x.gid]
     if (!it) continue
-    // arme légendaire, emblèmes, apparats : pas d'emplacement dans ce client, ils sont rangés dans l'inventaire (non portés)
-    const position = x.pos >= 30 ? NOT_EQUIPPED : x.pos
+    // emplacements propres au labo -> emplacements du client (arme légendaire = apparat d'arme, emblèmes, apparats)
+    const position = x.pos >= 30 ? (CLIENT_POS[x.pos] ?? NOT_EQUIPPED) : x.pos
     const uid = 800000 + x.pos
     const effects = []
     for (const d of (x.dmg || await weaponLines(x.gid) || [])) effects.push(T('ObjectEffectDice', { actionId: d.e, diceNum: d.min, diceSide: d.max, diceConst: 0 }))
