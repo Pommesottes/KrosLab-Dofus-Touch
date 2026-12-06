@@ -620,6 +620,123 @@ $('#importDofusbook').addEventListener('click', () => {
     } else { closeModal(); toast(`« ${r.name} » importé : niveau ${r.level}, ${n} objets.`) }
   })
 })
+// ---- import d'un stuff DTStuff (application mobile). Son lien de partage (dtstuff.app/s/<code>) ne donne qu'une image
+// d'aperçu : le serveur la récupère (route dtstuff) avec la classe, le niveau et la liste des objets d'équipement possibles ;
+// ici, chaque case de l'image (positions fixes, image de 1080 × 1350) est comparée aux icônes du jeu (vignettes 20 × 20 :
+// tri grossier à deux tailles, puis recherche fine de la taille et du décalage sur les 25 meilleures). L'utilisateur vérifie.
+// Calé le 7 décembre 2026 sur un stuff de Roublard : 19 cases sur 19 reconnues (écarts 6 à 20, suivants à 15 à 50).
+const DTS_N = 20, DTS_T = 66, DTS_BG = 'rgb(34,35,40)'
+const DTS_EQ = [1, 2, 3, 4, 5, 7, 10, 11, 12, 23]
+const DTS_TILES = [...[155, 230, 307, 382, 458].map(y => [47, y, DTS_EQ]), ...[155, 230, 307, 382, 458].map(y => [545, y, DTS_EQ]), [469, 230, DTS_EQ],
+  [47, 534, [51]], [114, 534, [51]], ...[206, 273, 341, 409, 477, 545].map(x => [x, 534, [13]])]
+const DTS_OK = 30 // au-delà, case probablement vide : rien de coché
+const dtsIcons = {} // icône -> { img, v: [vecteurs] }
+function dtsVec(draw) {
+  const c = document.createElement('canvas'); c.width = c.height = DTS_N
+  const x = c.getContext('2d', { willReadFrequently: true }); draw(x)
+  const d = x.getImageData(0, 0, DTS_N, DTS_N).data, v = new Float32Array(DTS_N * DTS_N * 3)
+  for (let i = 0, j = 0; i < d.length; i += 4) { v[j++] = d[i]; v[j++] = d[i + 1]; v[j++] = d[i + 2] }
+  return v
+}
+const dtsDist = (A, B) => { let s = 0; for (let j = 0; j < A.length; j++) s += (A[j] - B[j]) ** 2; return Math.sqrt(s / A.length) }
+const dtsIconAt = (im, ins, dx, dy) => dtsVec(x => { x.fillStyle = DTS_BG; x.fillRect(0, 0, DTS_N, DTS_N); const k = DTS_N / (DTS_T - 12), s = DTS_T - 2 * ins; x.drawImage(im, (ins - 6 + dx) * k, (ins - 6 + dy) * k, s * k, s * k) })
+async function dtsMatch(r, progress) {
+  const pic = new Image(); pic.src = r.image; await pic.decode()
+  const kx = pic.width / 1080, ky = pic.height / 1350
+  const icons = [...new Set(r.candidates.map(c => c.icon))].filter(n => !(n in dtsIcons))
+  let i = 0, done = 0
+  await Promise.all(Array.from({ length: 16 }, async () => {
+    while (i < icons.length) {
+      const n = icons[i++], im = new Image(); im.src = `/assets/${r.version}/gfx/items/${n}.png`
+      try { await im.decode(); dtsIcons[n] = { img: im, v: [dtsIconAt(im, 7, 0, 0), dtsIconAt(im, 14, 0, 0)] } } catch { dtsIcons[n] = null }
+      if (++done % 200 === 0) progress(`Icônes du jeu : ${done} / ${icons.length}…`)
+    }
+  }))
+  const out = []
+  for (const [ti, [tx, ty, sts]] of DTS_TILES.entries()) {
+    progress(`Reconnaissance : case ${ti + 1} / ${DTS_TILES.length}…`)
+    await new Promise(res => setTimeout(res, 0))
+    const sx = tx * kx, sy = ty * ky, sw = DTS_T * kx, sh = DTS_T * ky
+    const A = dtsVec(x => x.drawImage(pic, sx + 6 * kx, sy + 6 * ky, sw - 12 * kx, sh - 12 * ky, 0, 0, DTS_N, DTS_N))
+    const cv = document.createElement('canvas'); cv.width = cv.height = 48; cv.getContext('2d').drawImage(pic, sx, sy, sw, sh, 0, 0, 48, 48)
+    const pool = [...new Set(r.candidates.filter(c => sts.includes(c.st)).map(c => c.icon))].filter(n => dtsIcons[n])
+    const coarse = pool.map(n => [n, Math.min(dtsDist(A, dtsIcons[n].v[0]), dtsDist(A, dtsIcons[n].v[1]))]).sort((a, b) => a[1] - b[1]).slice(0, 25)
+    const fine = coarse.map(([n]) => {
+      let best = 1e9
+      for (let ins = 4; ins <= 18; ins += 2) for (let dx = -4; dx <= 4; dx += 2) for (let dy = -4; dy <= 4; dy += 2) best = Math.min(best, dtsDist(A, dtsIconAt(dtsIcons[n].img, ins, dx, dy)))
+      return [n, best]
+    }).sort((a, b) => a[1] - b[1])
+    // objets de chaque icône (plusieurs objets peuvent la partager) : le plus haut niveau d'abord
+    const options = []
+    for (const [n, d] of fine.slice(0, 4)) for (const c of r.candidates.filter(c => c.icon === n && sts.includes(c.st)).sort((a, b) => b.level - a.level)) options.push({ ...c, d })
+    out.push({ crop: cv.toDataURL(), options: options.slice(0, 8), score: fine.length ? fine[0][1] : 1e9 })
+  }
+  return out
+}
+// emplacement du labo d'après le sur-type ; anneaux, Dofus et emblèmes remplissent leurs emplacements dans l'ordre
+function dtsSlots(chosen) {
+  const POS = { 1: [0], 2: [1], 3: [2, 4], 4: [3], 5: [5], 10: [6], 11: [7], 12: [8], 13: [9, 10, 11, 12, 13, 14], 7: [15], 23: [30], 51: [31, 32] }
+  const items = {}, extra = []
+  for (const c of chosen) {
+    const pos = (POS[c.st] || []).find(p => items[p] == null)
+    if (pos == null) extra.push(c.name); else items[pos] = c.gid
+  }
+  return { items, extra }
+}
+$('#importDtstuff').addEventListener('click', () => {
+  const who = member
+  const ui = openModal('Importer un stuff DTStuff', { foot: `<button class="ghost cancel">Annuler</button><button class="launch ok">Lire le stuff</button>` })
+  ui.body.innerHTML = `<ol class="db-steps">
+      <li>Dans DTStuff, ouvre le stuff et partage-le (il faut un compte DTStuff) : copie le lien.</li>
+      <li><label class="field"><span>Lien de partage</span><input class="link" type="text" placeholder="https://dtstuff.app/s/…" autocomplete="off"></label></li>
+    </ol>
+    <p class="note">DTStuff ne partage qu'une image : le labo reconnaît les objets d'après leurs icônes. Vérifie chaque case avant d'importer. La forgemagie, les caractéristiques et les parchemins ne sont pas fournis : règle-les ensuite.</p>
+    <p class="note dts-status" hidden></p>
+    <div class="dts-list"></div>
+    <ul class="problems db-warn" hidden></ul>`
+  const q = k => ui.body.querySelector(k), link = q('.link'), st = q('.dts-status'), list = q('.dts-list')
+  const say = t => { st.hidden = !t; st.textContent = t || '' }
+  setTimeout(() => link.focus(), 0)
+  ui.foot.querySelector('.cancel').addEventListener('click', () => closeModal())
+  let r = null, tiles = null
+  const okBtn = ui.foot.querySelector('.ok')
+  okBtn.addEventListener('click', async () => {
+    if (!tiles) {
+      if (!link.value.trim()) return toast('Colle le lien de partage DTStuff.', true)
+      okBtn.disabled = true
+      try {
+        say('Lecture du stuff sur DTStuff…')
+        r = await api('dtstuff', { method: 'POST', body: { url: link.value.trim() } })
+        tiles = await dtsMatch(r, say)
+      } catch (err) { say(''); okBtn.disabled = false; return toast(err.message, true) }
+      okBtn.disabled = false; okBtn.textContent = 'Importer'
+      say(`« ${r.name} » : ${r.breedName || 'classe inconnue'} niveau ${r.level}. Vérifie les objets reconnus (case de DTStuff à gauche) :`)
+      list.innerHTML = tiles.map((t, i) => `<div class="dts-row"><img class="dts-crop" src="${t.crop}" alt="">
+        <select data-i="${i}"><option value="">— aucun —</option>${t.options.map((o, k) => `<option value="${k}" ${k === 0 && t.score <= DTS_OK ? 'selected' : ''}>${esc(o.name)} (niv. ${o.level})${k === 0 ? '' : ' · écart ' + Math.round(o.d)}</option>`).join('')}</select>
+        <img class="dts-icon" alt=""></div>`).join('')
+      const show = sel => { const t = tiles[sel.dataset.i], o = t.options[sel.value], im = sel.parentElement.querySelector('.dts-icon'); im.hidden = !o; if (o) im.src = `/assets/${r.version}/gfx/items/${o.icon}.png` }
+      list.querySelectorAll('select').forEach(sel => { show(sel); sel.addEventListener('change', () => show(sel)) })
+      return
+    }
+    const chosen = [...list.querySelectorAll('select')].map(sel => sel.value === '' ? null : tiles[sel.dataset.i].options[sel.value]).filter(Boolean)
+    const { items, extra } = dtsSlots(chosen)
+    const m = memberDef(who), notes = []
+    m.level = r.level; m.items = items
+    if (who === 'self') {
+      const cur = status && status.connected && status.character.breed
+      if (r.breed && cur && breedName(r.breed) !== cur) notes.push(`Stuff prévu pour un ${breedName(r.breed)} : ton personnage reste ${cur} (change sa classe avec le menu Classe ci-dessus).`)
+    } else if (r.breed && breeds.some(b => b.id === r.breed)) m.breed = r.breed
+    if (extra.length) notes.push(`Plus de place pour : ${extra.join(', ')}.`)
+    notes.push('Forgemagie, caractéristiques et parchemins non fournis par DTStuff : objets aux jets max, caractéristiques inchangées.')
+    const missing = Object.values(m.items).map(gidOf).filter(g => !itemMeta[g])
+    if (missing.length) for (const it of await api('items?ids=' + missing.join(','))) itemMeta[it.id] = it
+    closeEditor(); changed(); renderTeams(); renderMember(); refreshPreview()
+    list.innerHTML = ''; say('')
+    const w = q('.db-warn'); w.hidden = false
+    w.innerHTML = `<li><strong>« ${esc(r.name)} » importé (${Object.keys(items).length} objets) :</strong></li>` + notes.map(t => `<li>${esc(t)}</li>`).join('')
+    ui.foot.innerHTML = '<button class="ok">Fermer</button>'; ui.foot.querySelector('.ok').addEventListener('click', () => closeModal())
+  })
+})
 let slotProblems = {}
 function renderSlots() {
   const m = memberDef(member)
@@ -706,7 +823,8 @@ $('#memberLevel').addEventListener('change', () => {
   m.level = Math.max(1, Math.min(200, Number($('#memberLevel').value) || 1))
   changed(); renderTeams(); refreshPreview()
 })
-$('#scrollAll').addEventListener('click', () => { const m = memberDef(member); for (const [k] of CARACS) m.scroll[k] = 150; changed(); renderMember(); refreshPreview() })
+for (const [id, v] of [['#scrollAll', 150], ['#scrollAll100', 100]])
+  $(id).addEventListener('click', () => { const m = memberDef(member); for (const [k] of CARACS) m.scroll[k] = v; changed(); renderMember(); refreshPreview() })
 $('#resetCaracs').addEventListener('click', () => { const m = memberDef(member); m.base = {}; m.scroll = {}; changed(); renderMember(); refreshPreview() })
 async function refreshPreview() {
   if (member == null) return
@@ -1744,6 +1862,24 @@ function renderFighters() {
   const ul = $('#fighters')
   ul.innerHTML = list.length ? '' : '<li class="empty">Aucun combat en cours.</li>'
   const pill = (n, v, max, cls) => `<span class="pill ${cls}"><b>${v}</b>${max != null && max !== v ? `<small>/${max}</small>` : ''} ${n}</span>`
+  // ordre de jeu (la liste arrive dans l'ordre de la frise) : ↑ ↓ pour le changer ; invocations collées à leur invocateur
+  if (list.length) {
+    const oli = document.createElement('li'); oli.className = 'order-box'
+    const roots = list.filter(f => !f.summon)
+    oli.innerHTML = `<details${openEdits.has('order') ? ' open' : ''}><summary>Ordre de jeu</summary><ol class="turn-order">${list.map(f => `<li class="${f.team}${f.current ? ' cur' : ''}${f.summon ? ' sum' : ''}">
+      <span>${esc(f.name)}</span>${f.summon ? '' : `<button class="ghost" data-up="${f.id}" title="Jouer plus tôt" ${roots[0] === f ? 'disabled' : ''}>↑</button><button class="ghost" data-down="${f.id}" title="Jouer plus tard" ${roots[roots.length - 1] === f ? 'disabled' : ''}>↓</button>`}</li>`).join('')}</ol>
+      <small class="hint">Le combattant qui joue garde la main ; le nouvel ordre vaut dès le tour suivant.</small></details>`
+    oli.querySelector('details').addEventListener('toggle', e => { e.target.open ? openEdits.add('order') : openEdits.delete('order') })
+    const move = async (id, d) => {
+      const ids = roots.map(f => f.id), i = ids.indexOf(id), j = i + d
+      if (i < 0 || j < 0 || j >= ids.length) return
+      ;[ids[i], ids[j]] = [ids[j], ids[i]]
+      try { await api('states/order', { method: 'POST', body: { ids } }); fightersSig = ''; setTimeout(pollStates, 300) } catch (e) { toast(e.message, true) }
+    }
+    oli.querySelectorAll('[data-up]').forEach(b => b.addEventListener('click', () => move(Number(b.dataset.up), -1)))
+    oli.querySelectorAll('[data-down]').forEach(b => b.addEventListener('click', () => move(Number(b.dataset.down), 1)))
+    ul.append(oli)
+  }
   for (const side of ['allies', 'enemies']) {
     const team = list.filter(f => f.team === side)
     if (!team.length) continue
@@ -2013,3 +2149,16 @@ document.addEventListener('keydown', e => {
   }
 })()
 lastSnap = snapOf(); checkSoon()
+
+// volume du jeu (panneau Combat) : client/fixes.js lit labo:volume ; la page appelle aussi laboSetVolume du jeu
+;(function () {
+  const inp = $('#gameVolume'), btn = $('#muteBtn')
+  if (!inp) return
+  const get = () => { const v = localStorage.getItem('labo:volume'); return v === null ? 100 : Number(v) }
+  const show = v => { inp.value = v; btn.textContent = v == 0 ? '🔇' : v < 50 ? '🔉' : '🔊'; btn.setAttribute('aria-label', v == 0 ? 'Remettre le son' : 'Couper le son') }
+  const set = v => { localStorage.setItem('labo:volume', String(v)); show(v); try { gameFrame.contentWindow.laboSetVolume(v) } catch {} }
+  let before = get() || 100
+  show(get())
+  inp.addEventListener('input', () => { const v = Number(inp.value); if (v) before = v; set(v) })
+  btn.addEventListener('click', () => { const v = get(); if (v) { before = v; set(0) } else set(before || 100) })
+})()

@@ -94,5 +94,10 @@ const EXTRA = [
 for (const x of EXTRA) { const i = out.findIndex(p => p.id === x.id); if (i >= 0) out.splice(i, 1); out.push(x); n++ }
 out.sort((a, b) => a.level - b.level || a.name.localeCompare(b.name, 'fr'))
 data.presets = out
+// homonymes : Papycha renvoie parfois au monstre de quête du même nom (mêmes sorts, moins de PV) au lieu du monstre du
+// donjon. Granduk 4627 (quête, 4 100 à 4 500 PV) → Granduk 3410 (salle du Comte, 6 000 à 6 600 PV) ; retour de l'utilisateur, 7 décembre 2026
+// (scan du 7 décembre 2026 : aussi Empaillé 4623 → 3382, 5 400 → 6 600 PV ; Boufmouth légendaire et Vigie pirate, mêmes PV)
+const SAME_NAME = { 4627: 3410, 4623: 3382, 4565: 2852, 4587: 2876 }
+for (const p of Object.values(data).flat()) if (p && Array.isArray(p.monsters)) p.monsters = p.monsters.map(id => SAME_NAME[id] || id)
 fs.writeFileSync(file, JSON.stringify(data, null, 1))
 console.log(`${n} corrections, ${out.length} préconfigurations`)

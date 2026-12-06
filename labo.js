@@ -433,6 +433,53 @@ async function dofusbook(body) {
   return out
 }
 
+// ------------------------------------------------------------------ import DTStuff
+// DTStuff (application mobile) partage un stuff par un lien https://dtstuff.app/s/<code>. La page publique ne donne que le
+// nom, la classe, le niveau et une image d'aperçu (1080 × 1350) où sont dessinées les icônes des objets portés : ni les
+// identifiants des objets, ni la forgemagie, ni les parchemins. Le serveur lit la page et l'image (adresses vérifiées :
+// dtstuff.app et le stockage Firebase de DTStuff seulement) ; la page du labo reconnaît ensuite chaque icône parmi celles
+// des objets d'équipement (liste `candidates`), puis l'utilisateur vérifie.
+const DTS_ST = new Set([1, 2, 3, 4, 5, 7, 10, 11, 12, 13, 23, 51])
+function httpsGet(url, max) {
+  return new Promise((resolve, reject) => {
+    const req = require('https').get(url, { headers: { 'user-agent': 'Mozilla/5.0 (KrosLab)' }, timeout: 15000 }, res => {
+      if (res.statusCode !== 200) { res.resume(); return reject(new Error('HTTP ' + res.statusCode)) }
+      const parts = []; let n = 0
+      res.on('data', d => { n += d.length; if (n > max) { req.destroy(); reject(new Error('réponse trop grosse')) } else parts.push(d) })
+      res.on('end', () => resolve({ body: Buffer.concat(parts), type: res.headers['content-type'] || '' }))
+    })
+    req.on('timeout', () => req.destroy(new Error('délai dépassé')))
+    req.on('error', reject)
+  })
+}
+async function dtstuff(body) {
+  const m = /^\s*(?:https?:\/\/)?(?:www\.)?dtstuff\.app\/s\/([A-Za-z0-9_-]{3,40})\/?\s*$/.exec(String(body.url || ''))
+  if (!m) return fail('Colle le lien de partage DTStuff (https://dtstuff.app/s/…).')
+  if (process.argv.includes('--offline')) return fail("Labo lancé hors ligne (--offline) : l'import DTStuff a besoin d'internet.")
+  let page
+  try { page = (await httpsGet('https://dtstuff.app/s/' + m[1], 1 << 20)).body.toString('utf8') } catch (e) { return fail(`Lien DTStuff illisible (${e.message}) : vérifie qu'il existe toujours.`) }
+  const meta = k => { const r = new RegExp('<meta[^>]+property="' + k + '"[^>]+content="([^"]*)"').exec(page); return r ? r[1].replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;/g, "'") : '' }
+  const title = meta('og:title'), img = meta('og:image')
+  if (!title || !img) return fail('Stuff introuvable sur DTStuff (lien expiré ou privé).')
+  if (!/^https:\/\/firebasestorage\.googleapis\.com\/v0\/b\/dtstuff-[a-z0-9-]+\.firebasestorage\.app\/o\/stuff_previews%2F[^?#]+\?alt=media[^#\s]*$/.test(img)) return fail('Image d\'aperçu DTStuff inattendue : import impossible.')
+  let pic
+  try { pic = await httpsGet(img, 8 << 20) } catch (e) { return fail(`Image du stuff illisible (${e.message}).`) }
+  // titre : « nom — Classe Niv.200 »
+  const tm = /^(.*?)\s+—\s+(.+?)\s+Niv\.?\s*(\d+)\s*$/.exec(title) || [null, title, '', '200']
+  const breeds = await X.getClass('Breeds')
+  const breed = Object.values(breeds).find(b => norm(b.shortNameId) === norm(tm[2]) || norm(b.longNameId) === norm(tm[2]))
+  const level = Math.max(1, Math.min(200, Number(tm[3]) || 200))
+  const [items, types] = await Promise.all([X.getClass('Items'), X.getClass('ItemTypes')])
+  const candidates = []
+  for (const it of Object.values(items)) {
+    const ty = types[it.typeId]
+    if (!ty || !DTS_ST.has(ty.superTypeId) || !it.iconId || it.level > level) continue
+    candidates.push({ gid: it.id, icon: it.iconId, st: ty.superTypeId, level: it.level, name: String(it.nameId || '') })
+  }
+  return { name: tm[1], breed: breed ? breed.id : null, breedName: tm[2], level, image: `data:${pic.type.split(';')[0] || 'image/jpeg'};base64,${pic.body.toString('base64')}`,
+    version: await X.assetsVersion(), candidates }
+}
+
 // points de caractéristiques dépensés selon les paliers de la classe
 function pointsCost(breed, k, value) {
   const field = { vitality: 'statsPointsForVitality', wisdom: 'statsPointsForWisdom', strength: 'statsPointsForStrength',
@@ -523,6 +570,7 @@ async function states(method, id, action, body) {
   if (id === 'clear') { const keep = list.filter(x => x.pinned); list.splice(0, list.length, ...keep); return { ok: true } }
   if (id === 'edit') { const err = await F.labEdit(s, body || {}); return err ? fail(err) : { ok: true } }
   if (id === 'god') { await F.labGod(s, !!(body && body.on)); return { ok: true, god: !!s.labGod } }
+  if (id === 'order') { const err = F.labOrder(s, (body && body.ids) || []); return err ? fail(err) : { ok: true } }
   const snap = list.find(x => x.id === Number(id))
   if (!snap) return fail('État introuvable.', 404)
   if (action === 'load') {
@@ -835,6 +883,7 @@ exports.api = async function (method, route, q, body) {
   if (head === 'items') return searchItems(q.q, q.pos, q.ids, q.offset)
   if (head === 'item') return itemDetail(Number(arg))
   if (head === 'dofusbook' && method === 'POST') return dofusbook(body || {})
+  if (head === 'dtstuff' && method === 'POST') return dtstuff(body || {})
   if (head === 'peaux') return peauxReview(method, body || {})
   if (head === 'statkeys') return Object.entries(STAT_NAMES).map(([k, name]) => ({ k, name }))
   if (head === 'preview' && method === 'POST') return preview(body)

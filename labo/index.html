@@ -112,6 +112,7 @@
         </div>
         <label class="field lvl-row"><span>Niveau</span><input id="memberLevel" type="number" min="1" max="200"></label>
         <button id="importDofusbook" class="ghost wide">Importer un stuff DofusBook…</button>
+        <button id="importDtstuff" class="ghost wide">Importer un stuff DTStuff…</button>
 
         <h2>Caractéristiques <small id="memberPoints" class="pts"></small></h2>
         <table class="caracs">
@@ -119,6 +120,7 @@
           <tbody id="caracRows"></tbody>
         </table>
         <div class="row-btns">
+          <button id="scrollAll100" class="ghost">Tout parchotter (100)</button>
           <button id="scrollAll" class="ghost">Tout parchotter (150)</button>
           <button id="resetCaracs" class="ghost danger">Remettre à zéro</button>
         </div>
@@ -196,6 +198,7 @@
           <strong id="fightTitle">Pas de combat</strong>
           <small id="fightSub">Lance un scénario depuis Préparer.</small>
         </div>
+        <label class="vol" data-tip="Volume du jeu (musique, bruitages et interface). Clique l'icône pour couper ou remettre le son."><button id="muteBtn" class="ghost" type="button" aria-label="Couper le son">🔊</button><input id="gameVolume" type="range" min="0" max="100" step="5" aria-label="Volume du jeu"></label>
         <button id="restartBtn" class="ghost" title="Relancer le scénario depuis le placement">Recommencer</button>
       </div>
       <nav class="tabs ftabs" role="tablist">
@@ -312,9 +315,10 @@
         <h4>Onglet Équipes</h4>
         <ul>
           <li><strong>Ton personnage</strong> et les <strong>alliés</strong> (classe, niveau, sexe, 7 au plus). Tu joues chaque allié à son tour, comme en multi-compte.</li>
-          <li>Clique sur un membre (ou « Stuff &amp; caracs ») pour changer sa <strong>classe et son sexe</strong> (ton personnage aussi : le jeu se reconnecte tout seul, hors combat) et régler son <strong>niveau, ses caractéristiques, ses parchemins et son équipement</strong> (16 emplacements, objets aux jets max). Clique sur un objet porté pour retoucher ses lignes, ajouter un exo ou changer les dégâts d'une arme. Le résumé montre PV, PA, PM et résistances avant le combat.</li>
+          <li>Clique sur un membre (ou « Stuff &amp; caracs ») pour changer sa <strong>classe et son sexe</strong> (ton personnage aussi : le jeu se reconnecte tout seul, hors combat) et régler son <strong>niveau, ses caractéristiques, ses parchemins (boutons « Tout parchotter » à 100 ou 150) et son équipement</strong> (16 emplacements, objets aux jets max). Clique sur un objet porté pour retoucher ses lignes, ajouter un exo ou changer les dégâts d'une arme. Le résumé montre PV, PA, PM et résistances avant le combat.</li>
           <li><strong>Bellaphone</strong> : un menu <strong>Lignée</strong> apparaît dans sa fiche (Émeraude, Pourpre, Turquoise, Ocre, Ivoire, Ébène). La lignée choisit son Aura, posée toute seule au début du combat ; la maturité suit le niveau (Juvénile, Mature au niveau 70, Vénérable au 140). Les six lignées sont débloquées.</li>
           <li><strong>Importer un stuff DofusBook</strong> : colle le lien du stuff, ouvre ses données, copie toute la page et colle-la. Niveau, caractéristiques, objets et forgemagie sont repris.</li>
+          <li><strong>Importer un stuff DTStuff</strong> (application mobile) : partage le stuff dans DTStuff et colle le lien <code>dtstuff.app/s/…</code>. Le labo reconnaît les objets d'après les icônes de l'image du stuff : vérifie chaque case (les objets qui partagent une icône sont proposés), puis importe. DTStuff ne donne ni la forgemagie, ni les caractéristiques, ni les parchemins : règle-les ensuite.</li>
           <li><strong>Adversaires</strong> : cherche un monstre ou parcours le bestiaire par familles. Pour chacun : grade, niveau imposé, comportement (IA). Clique ensuite sur la carte pour le placer, ou utilise « Placer automatiquement ».</li>
           <li><strong>Règles</strong> : chrono des tours (ou sans chrono), jusqu'à 6 défis, et les succès du donjon quand son boss est présent.</li>
         </ul>
@@ -333,7 +337,8 @@
           <li><strong>Déroulé retenu</strong> ne montre que le chemin qui mène au combat actuel, sans les essais abandonnés. « Garder ce déroulé » lui donne un nom pour le retrouver.</li>
           <li><strong>Sauvegarde rapide</strong> : F2 ; <strong>chargement rapide</strong> : F4.</li>
           <li><strong>Journal</strong> : tout ce qui s'est passé (sorts, dégâts, soins, retraits, états, morts, défis). Une recherche et des filtres (Actions, Dégâts, Soins, Effets) aident à retrouver une ligne.</li>
-          <li><strong>Combattants</strong> : PV, PA et PM de chaque combattant, ses états ; sous <em>Modifier</em>, change en plein combat les PV, PA, PM ou la case d'un combattant, retire ses effets, remets ses relances à zéro ou tue-le. <strong>Mode test</strong> (en haut de l'onglet) donne à ton équipe 50 000 PV, 50 PA et 50 PM à chacun de ses tours, pour essayer vite un sort ou une mécanique ; il reste actif d'un combat à l'autre jusqu'à ce que tu le coupes (ou que le jeu se reconnecte).</li>
+          <li><strong>Combattants</strong> : PV, PA et PM de chaque combattant, ses états ; sous <em>Modifier</em>, change en plein combat les PV, PA, PM ou la case d'un combattant, retire ses effets, remets ses relances à zéro ou tue-le. <strong>Mode test</strong> (en haut de l'onglet) donne à ton équipe 50 000 PV, 50 PA et 50 PM à chacun de ses tours, pour essayer vite un sort ou une mécanique ; il reste actif d'un combat à l'autre jusqu'à ce que tu le coupes (ou que le jeu se reconnecte). <strong>Ordre de jeu</strong> (en haut de l'onglet) : les équipes jouent en alternance, en commençant par la meilleure initiative ; les flèches ↑ ↓ changent l'ordre en plein combat (le combattant qui joue garde la main).</li>
+          <li><strong>Son</strong> : le curseur en haut du panneau Combat règle le volume du jeu ; l'icône coupe ou remet le son.</li>
           <li><strong>Contre le Comte Harebourg</strong>, un bouton <strong>π</strong> apparaît à côté des boutons du jeu (en bas à droite) : allumé, il montre au survol d'une case celle que ton sort touchera vraiment avec la confusion (losange orange), ou une croix rouge si elle est hors d'atteinte (échec critique).</li>
           <li><strong>Raccourcis</strong> : 1 à 0 puis les lettres sélectionnent les sorts de la barre, ² l'arme, Espace finit le tour, Échap annule. Tout est réglable dans cet onglet.</li>
           <li><strong>Recommencer</strong> relance le scénario depuis le placement. <strong>Préparer / Combat</strong> passe d'un mode à l'autre sans couper le jeu.</li>

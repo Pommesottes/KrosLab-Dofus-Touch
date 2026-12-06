@@ -52,7 +52,13 @@ const t = (n, ok) => { console.log(ok ? 'OK ' : 'ÉCHEC', n); if (!ok) process.e
     const ill = f.fighters.filter(x => x.illusion && x.alive)
     t('Multicomte : le Comte va sur la case visée', h.cell === at(2, 0))
     t('Multicomte : 3 illusions autour de la case de départ', ill.length === 3 && [at(0, 2), at(-2, 0), at(0, -2)].every(c => ill.some(x => x.cell === c)))
-    t('Multicomte : illusions aux PV du Comte', ill.every(x => x.life === 9000 && x.maxLife === 13000)) }
+    t('Multicomte : illusions aux PV du Comte', ill.every(x => x.life === 9000 && x.maxLife === 13000))
+    B.loseLife(f, a, h, 100, 99); t('Multicomte : le vrai Comte touché, ses illusions disparaissent', !f.fighters.some(x => x.illusion && x.alive))
+    t('Multicomte : piMap donne le lanceur de chaque illusion', (() => { f.id = 7; F._mirrorImages(f, h, at(4, 0), 3); f.session.fight = f; const r = F.piMap(f.session), m = r.mirror || {}; return Object.keys(m).length >= 1 && Object.keys(m).length === f.fighters.filter(x => x.illusion && x.alive).length && Object.values(m).every(v => v === h.id) })()) }
+  // ordre de jeu : équipes en alternance, en commençant par la plus haute initiative
+  { const o = F._initiativeOrder([{ id: 1, team: 0, initiative: 500, isPlayer: true }, { id: 2, team: 0, initiative: 900, isPlayer: true }, { id: 3, team: 0, initiative: 100, isPlayer: true },
+      { id: -1, team: 1, initiative: 1000 }, { id: -2, team: 1, initiative: 50 }]).map(f => f.id)
+    t('initiative : alternance des équipes, la meilleure commence', o.join() === '-1,2,-2,1,3') }
   // client : frise et animations
   { const a = pl(1, at(0, 0)), h = hb(at(5, 0)); const f = setup([a, h], 1); const l = F._turnList(f)
     t('liste des tours : champ fighters', l.fighters.length === 2 && l.fighters[0].id === 1 && l.fighters[0].alive === true)

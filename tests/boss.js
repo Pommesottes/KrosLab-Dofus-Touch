@@ -153,6 +153,20 @@ function setup(fighters) { const s = { send() {} }; const f = { id: 1, map, sess
     t('explosion : joueur blessé à portée touché', b.alive && b.life < 1000)
     t('explosion : joueur blessé hors de portée intact', a.alive && a.life === 1000)
   }
+  { // trois morts : chaque zombie ramène le suivant à son début de tour, juste après Sylargh dans la frise
+    const a = pl(1, at(-6, 6)), s = mon(-1, 3409, at(0, 0), 'Sylargh')
+    const ms = [-2, -3, -4].map((id, i) => mon(id, 999, at(1, i), 'Mob' + i))
+    const f = setup([a, s, ...ms]); f.turn = 1
+    for (const m of ms) B.kill(f, a, m)
+    F._startOfTurn(f, s)
+    const z1 = ms.find(m => m.alive)
+    t('Sylargh : premier zombie, invocation jouée juste après lui', z1 && z1.summoner === s.id && f.timeline[2] === z1)
+    if (z1) F._startOfTurn(f, z1)
+    const z2 = ms.find(m => m.alive && m !== z1)
+    t('le zombie ramène le mort suivant à son début de tour', !!z2 && f.timeline[f.timeline.indexOf(z1) + 1] === z2)
+    if (z2) F._startOfTurn(f, z2)
+    t('les trois morts ramenés', ms.every(m => m.alive))
+  }
   { // zombie trop près : Sylargh reste invulnérable
     const a = pl(1, at(-6, 6)), s = mon(-1, 3409, at(0, 0), 'Sylargh'), m = mon(-2, 999, at(1, 0), 'Mob')
     const f = setup([a, s, m]); a.life = 1000

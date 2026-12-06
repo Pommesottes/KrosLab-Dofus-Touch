@@ -149,6 +149,8 @@ exports.start = async function (s, groupId, lab) {
       carac: { ...monsterStats(g, data, k), wisdom: Math.floor((g.wisdom || 0) * k), heal: 0, crit: 0, range: 0 },
       monster: { id: m.id, grade: m.grade, level: m.level, scaled: k !== 1, xp: g.gradeXp || 0, name: data.nameId, staticInfos: m.staticInfos, spells: data.spells || [] } }
   })
+  // initiative d'un monstre : somme de ses caractéristiques, comme un personnage (Touch n'en donne pas)
+  for (const m of monsters) m.initiative = ['strength', 'intelligence', 'chance', 'agility'].reduce((a, k) => a + Math.max(0, m.carac[k] || 0), 0)
 
   fight.fighters = [player, ...allies, ...monsters]
   fight.log = []
@@ -176,7 +178,7 @@ async function characterFighter(c, cell) {
   return { id: c.id, team: TEAM_CHALLENGER, isPlayer: true, character: c, look: c.look,
     cell, dir: 1, alive: true,
     life: stats.lifePoints, maxLife: stats.maxLifePoints, ap: total('actionPoints'), maxAp: total('actionPoints'),
-    mp: total('movementPoints'), maxMp: total('movementPoints'), initiative: total('initiative') + total('strength') + total('intelligence') + total('chance') + total('agility') + 1000,
+    mp: total('movementPoints'), maxMp: total('movementPoints'), initiative: total('initiative') + total('strength') + total('intelligence') + total('chance') + total('agility'),
     res: { neutral: total('neutralElementResistPercent'), earth: total('earthElementResistPercent'), water: total('waterElementResistPercent'),
       air: total('airElementResistPercent'), fire: total('fireElementResistPercent') },
     fixedRes: { neutral: total('neutralElementReduction'), earth: total('earthElementReduction'), water: total('waterElementReduction'),
@@ -277,7 +279,7 @@ function startFighting(fight) {
   const s = fight.session
   fight.phase = 'fighting'
   clearTimeout(fight.timer)
-  fight.timeline = [...fight.fighters].sort((a, b) => b.initiative - a.initiative)
+  fight.timeline = fight.labOrder ? orderFromIds(fight, fight.labOrder) : initiativeOrder(fight.fighters)
   s.send('GameEntitiesDispositionMessage', { dispositions: fight.fighters.map(disposition) })
   s.send('GameFightStartMessage', { idols: [] })
   s.send('GameFightTurnListMessage', turnList(fight))
@@ -298,6 +300,47 @@ function startFighting(fight) {
   }
   nextTurn(fight)
 }
+
+// Ordre de jeu comme Dofus : chaque équipe triée par initiative (caractéristiques + initiative, au prorata des PV),
+// les équipes jouent en alternance, en commençant par celle du combattant à la plus haute initiative ;
+// les combattants en surnombre d'une équipe jouent à la suite, en fin de tour.
+function initiativeOrder(fighters) {
+  const ini = f => (f.initiative || 0) * (f.maxLife ? f.life / f.maxLife : 1)
+  const teams = {}
+  for (const f of fighters) (teams[f.team] = teams[f.team] || []).push(f)
+  const lists = Object.values(teams).map(l => l.sort((a, b) => ini(b) - ini(a) || (b.isPlayer ? 1 : 0) - (a.isPlayer ? 1 : 0)))
+  lists.sort((a, b) => ini(b[0]) - ini(a[0]) || (b[0].isPlayer ? 1 : 0) - (a[0].isPlayer ? 1 : 0))
+  const out = []
+  for (let i = 0; lists.some(l => i < l.length); i++) for (const l of lists) if (i < l.length) out.push(l[i])
+  return out
+}
+// ordre imposé par l'utilisateur (identifiants) ; les combattants oubliés gardent leur place relative, à la fin
+function orderFromIds(fight, ids) {
+  const out = ids.map(id => fight.fighters.find(f => f.id === id)).filter(Boolean)
+  for (const f of initiativeOrder(fight.fighters)) if (!out.includes(f)) out.push(f)
+  return out
+}
+// Bouton « Ordre de jeu » (onglet Combattants) : nouvel ordre en plein combat. Le combattant qui joue garde la main ;
+// le tour suivant est celui qui le suit dans le nouvel ordre.
+exports.labOrder = function (s, ids) {
+  const fight = s.fight
+  if (!fight || fight.phase !== 'fighting') return 'Aucun combat en cours.'
+  if (!Array.isArray(ids) || !ids.length) return 'Ordre vide.'
+  const cur = fight.timeline[fight.turn]
+  const next = orderFromIds(fight, ids.map(Number))
+  // invocations : toujours juste après leur invocateur, comme le jeu
+  const roots = next.filter(f => !f.summoner || !next.some(x => x.id === f.summoner))
+  const tl = []
+  const add = f => { tl.push(f); for (const x of next.filter(x => x.summoner === f.id)) add(x) }
+  for (const f of roots) add(f)
+  fight.timeline = tl
+  fight.turn = Math.max(0, tl.indexOf(cur))
+  s.send('GameFightTurnListMessage', turnList(fight))
+  journal(fight, `✎ Ordre de jeu : ${tl.filter(f => f.alive).map(nameOf).join(', ')}`)
+  snapshot(fight, `Tour ${fight.round} : ordre de jeu modifié`, 'manuel')
+  return null
+}
+exports._initiativeOrder = initiativeOrder
 
 // ------------------------------------------------------------------ tours
 function nextTurn(fight) {
@@ -332,7 +375,8 @@ async function startTurn(fight, f) {
   sequence(s, f.id, 1, 0, () => bossTurnStart(fight, f))
   chTurnStart(fight, f)
   const skip = (f.buffs || []).find(b => b.kind === 'skipTurn')
-  if (skip) { removeBuff(f, skip, fight); journal(fight, `  ${nameOf(f)} passe son tour`); s.send('GameFightTurnStartMessage', { id: f.id, ...turnClock(fight) }); return endTurn(fight, f) }
+  // tour sauté : les déclencheurs de début de tour partent quand même (zombie de Sylargh : Zombigre ramène le mort suivant)
+  if (skip) { triggerTurnStart(fight, f); removeBuff(f, skip, fight); journal(fight, `  ${nameOf(f)} passe son tour`); s.send('GameFightTurnStartMessage', { id: f.id, ...turnClock(fight) }); return endTurn(fight, f) }
   const god = godRefill(fight, f)
   if (f.ally || f.controllable) await slaveSwitch(fight, f)
   s.send('GameFightTurnStartMessage', { id: f.id, ...turnClock(fight) }) // endTime : ajouté par le proxy d'Ankama
@@ -921,6 +965,7 @@ function zoneEfficiency(raw, center, cell) {
   return Math.max(0, 100 - Math.min(d, max) * eff)
 }
 
+let lastRaw = null
 function computeDamage(caster, target, e, crit) {
   const [el, stat] = ELEMENT[e.effectId]
   const maxi = (caster.buffs || []).some(b => b.kind === 'maximize')
@@ -940,6 +985,7 @@ function computeDamage(caster, target, e, crit) {
   const pct = (melee ? caster.carac.meleePct || 0 : caster.carac.rangePct || 0) + (e._center !== undefined ? caster.carac.weaponPct || 0 : 0)
     - (melee ? target.carac.meleeResist || 0 : target.carac.rangeResist || 0) - (caster.carac.finalMalus || 0) - (e._center === undefined ? target.carac.spellResist || 0 : 0)
   if (pct) v = Math.floor(v * Math.max(0, 100 + pct) / 100)
+  lastRaw = { v, el } // dommages avant les résistances de la cible : base des éclaboussures (1123 à 1128, client : damageWithoutResist)
   v = Math.floor(v * (100 - Math.min(100, target.res[el])) / 100) - (target.fixedRes[el] || 0)
   if (crit) v -= (target.carac && target.carac.critResist) || 0 // résistance critique : retirée des coups critiques
   return Math.max(0, v)
@@ -948,6 +994,11 @@ function computeDamage(caster, target, e, crit) {
 function loseLife(fight, source, target, amount, effectId) {
   const s = fight.session
   if (target.illusion) { if (target.alive) { journal(fight, `  ${nameOf(target)} était une illusion`); kill(fight, source, target) } return 0 }
+  // le vrai lanceur touché : ses illusions disparaissent (retour de l'utilisateur, 7 décembre 2026)
+  if (amount > 0 && fight.fighters.some(x => x.alive && x.illusion && x.summoner === target.id)) {
+    journal(fight, `  ${nameOf(target)} est touché : ses illusions disparaissent`)
+    for (const x of fight.fighters.filter(x => x.alive && x.illusion && x.summoner === target.id)) kill(fight, source, x)
+  }
   // interception (Sacrifice) : le protecteur encaisse à la place de la cible
   const icp = !fight._intercepting && (target.buffs || []).find(b => b.kind === 'intercept')
   const guard = icp && byId(fight, icp.sourceId)
@@ -984,7 +1035,7 @@ function loseLife(fight, source, target, amount, effectId) {
   const wasInvulnerable = hasState(target, 56) // le coup qui déclenche une vulnérabilité (Harebourg) reste absorbé
   bossOnHit(fight, source, target)
   if (wasInvulnerable && amount > 0) { // les passifs de boss réagissent aux coups même s'ils sont absorbés
-    fight._lastHit = amount; fight._lastHitEffect = effectId
+    fight._lastHit = amount; fight._lastHitEffect = effectId; fight._lastRaw = lastRaw || { v: amount, el: 'neutral' }; lastRaw = null
     fireTriggers(fight, target, damageEvent(fight, source, target, effectId), source)
   }
   if (wasInvulnerable || hasState(target, 56) || hasState(target, 320) || (melee && hasState(target, 192)) || (!melee && (hasState(target, 193) || hasState(target, 1277)))) amount = 0
@@ -1020,7 +1071,7 @@ function loseLife(fight, source, target, amount, effectId) {
   if (loss > 0 || shieldLoss > 0) chHurt(fight, target)
   target.life -= loss
   target.lastDamage = loss
-  if (loss > 0) { fight._lastHit = loss; fight._lastHitEffect = effectId }
+  if (loss > 0) { fight._lastHit = loss; fight._lastHitEffect = effectId; fight._lastRaw = lastRaw || { v: loss, el: 'neutral' }; lastRaw = null }
   // 2850 « splash de bouclier » (Aura Protectrice, Bouclier Protecteur…) : l'auteur des dommages gagne x % de ce qu'il inflige en bouclier
   const splash = source && source !== target && (source.buffs || []).filter(b => b.kind === 'splashShield').reduce((a, b) => a + b.value, 0)
   if (splash && loss + shieldLoss > 0) addBuff(fight, source, source, { effectId: 1040, diceNum: Math.floor((loss + shieldLoss) * splash / 100), diceSide: 0, value: 0, duration: 1, targetMask: 'C', triggers: 'I' }, 0)
@@ -1156,6 +1207,14 @@ function reviveZombie(fight, caster, cell, e) {
   const f = revive(fight, caster, to, e.diceNum || 20)
   if (!f) return
   fight._revived = f.id
+  // le zombie devient une invocation du boss et joue juste après celui qui l'a ramené : à son début de tour, Zombigre
+  // ramène le mort suivant, et ainsi de suite (avant le 7 décembre 2026, il gardait sa place dans la frise et son tour,
+  // sauté par l'effet 140, ne déclenchait rien : un seul mort ramené)
+  f.summoner = caster.summoner || caster.id
+  const tl = fight.timeline, cur = tl[fight.turn]
+  tl.splice(tl.indexOf(f), 1); tl.splice(tl.indexOf(caster) + 1, 0, f)
+  fight.turn = Math.max(0, tl.indexOf(cur))
+  fight.session.send('GameFightTurnListMessage', turnList(fight))
   addState(fight, caster, f, { value: 74, duration: -1 }, 0)
   // son explosion est due dès qu'il revient, même s'il meurt avant de jouer
   if (DATA.spells[3608]) addBuff(fight, f, f, { effectId: 793, diceNum: 3608, diceSide: 1, value: 0, duration: -1, triggers: 'X', targetMask: 'C', rawZone: 'P' }, 3607)
@@ -1565,9 +1624,16 @@ function applyEffect(fight, caster, cell, e, crit, spellId) {
     else if (id === 1033) addBuff(fight, caster, t, { ...e, duration: e.duration || 2 }, spellId) // % de vitalité
     else if (id === 1039) addBuff(fight, caster, t, { ...e, duration: 1 }, spellId) // bouclier en % des PV du lanceur, sans durée
     else if (id === 291) { t.perTargetBonus = t.perTargetBonus || {}; t.perTargetBonus[e.diceNum] = (t.perTargetBonus[e.diceNum] || 0) + (e.value || 1) } // Félintion
-    else if (id === 1123 || id === 1125) { // éclaboussure : x % des derniers dégâts infligés
-      const v = Math.floor((fight._lastHit || 0) * roll(e) / 100)
-      if (v > 0) loseLife(fight, caster, t, v, id === 1125 ? 98 : fight._lastHitEffect || 100)
+    else if (id >= 1123 && id <= 1128) { // éclaboussure : x % des derniers dommages, comme le client (addSplashDamages) :
+      // dommages avant résistances du coup d'origine, réduction de zone, puis résistances de chaque cible dans l'élément
+      // de l'effet (1124 Neutre, 1125 Air, 1126 Feu, 1127 Eau, 1128 Terre ; 1123 = élément du coup). Avant le 7 décembre
+      // 2026 : x % des dégâts finaux sans résistance (échange de Nileza, Molalité 200 % : beaucoup trop fort)
+      const raw = fight._lastRaw || { v: fight._lastHit || 0, el: 'neutral' }
+      const el = { 1124: 'neutral', 1125: 'air', 1126: 'fire', 1127: 'water', 1128: 'earth' }[id] || raw.el
+      let v = Math.floor(raw.v * roll(e) / 100)
+      if (e.rawZone) v = Math.floor(v * zoneEfficiency(e.rawZone, cell, t.cell) / 100)
+      v = Math.max(0, Math.floor(v * (100 - Math.min(100, t.res[el] || 0)) / 100) - (t.fixedRes[el] || 0))
+      if (v > 0) loseLife(fight, caster, t, v, { neutral: 100, air: 98, water: 96, fire: 99, earth: 97 }[el])
     }
     else if (id === 2873) { // sort rejoué symétriquement à travers le Cadran
       const a = P(caster.cell), b = P(t.cell), c = cellAt(2 * b.x - a.x, 2 * b.y - a.y)
@@ -1946,6 +2012,7 @@ function aiProfile(fight, f, spells) {
   if (AI_PROFILES.includes(f.ai)) return f.ai
   if (bossKind(f) === 'ulkhan') return 'aggressive' // ses sorts portent loin : en « tactique », il fuyait
   if (bossKind(f) === 'harebourg') return 'aggressive' // il frappe puis vient au corps à corps (retour de l'utilisateur)
+  if (bossKind(f) === 'frizz') return 'aggressive' // elle reculait quand elle ne pouvait pas frapper : elle doit foncer (retour du 7 décembre 2026)
   if (f.monster && MELEE_OR_FLEE.has(f.monster.id)) return 'meleeOrFlee'
   const dmg = spells.filter(sp => sp.lvl.effects.some(e => ELEMENT[e.effectId] && !(e.duration > 0)))
   const helps = spells.some(sp => sp.lvl.range > 0 && sp.lvl.effects.some(e => e.effectId === 108 ||
@@ -2016,6 +2083,10 @@ function simulate(fight, caster, sp, from, cell, main) {
         } else if (ELEMENT[id] && e.duration > 0) {
           const [a, b] = damageRange(caster, t, e)
           life(t, -Math.min(t.life, (a + b) / 2 * e.duration) * 0.75)
+        } else if (id >= 1067 && id <= 1071 && trig === 'I') { // x % des PV de la cible (Légoglace du Stalak : jamais lancé avant)
+          const el = { 1067: 'earth', 1068: 'water', 1069: 'fire', 1070: 'air', 1071: 'neutral' }[id]
+          const v = Math.max(0, Math.floor(Math.floor(t.life * avg(e) / 100) * (100 - Math.min(100, t.res[el] || 0)) / 100) - (t.fixedRes[el] || 0))
+          damage(t, [v, v])
         } else if (id === 141 && trig === 'I') { // tue la cible (Fission de Grozilla, Fossoiement…)
           if (!hasState(t, 56)) life(t, -(t.life + (t.shield || 0)), 1)
         } else if (id === 108) {
@@ -3302,9 +3373,14 @@ exports.labGod = async function (s, on) {
 // (confusion de Comtoise et Pendultimatum, même calcul que exports.cast). -1 : hors d'atteinte, échec critique.
 exports.piMap = s => {
   const fight = s.fight
-  if (!fight || fight.phase !== 'fighting' || !fight.fighters.some(f => f.alive && bossKind(f) === 'harebourg')) return { comte: false }
+  if (!fight || fight.phase !== 'fighting') return { comte: false }
+  // illusions (Multicomte, Roublardise) : le client affiche sur chacune les états de son lanceur (pastilles de client/fixes.js),
+  // sinon seules les pastilles du vrai trahissent le lanceur
+  const mirror = {}
+  for (const x of fight.fighters) if (x.alive && x.illusion) mirror[x.id] = x.summoner
+  if (!fight.fighters.some(f => f.alive && bossKind(f) === 'harebourg')) return { comte: false, mirror }
   const p = controlled(fight), conf = p && (p.buffs || []).find(b => b.kind === 'confusion')
-  if (!p || !conf || fight.timeline[fight.turn] !== p) return { comte: true, active: false }
+  if (!p || !conf || fight.timeline[fight.turn] !== p) return { comte: true, active: false, mirror }
   const map = []
   for (let c = 0; c < 560; c++) {
     if (c === p.cell) { map.push(c); continue }
@@ -3313,7 +3389,7 @@ exports.piMap = s => {
   }
   const n = ((conf.eighths % 8) + 8) % 8
   const txt = { 0: 'aucune rotation', 2: 'π/2 horaire', 4: 'π', 6: 'π/2 contre horaire', 1: 'π/4 horaire', 3: '3π/4 horaire', 5: '3π/4 contre horaire', 7: 'π/4 contre horaire' }[n]
-  return { comte: true, active: true, fighter: p.id, cell: p.cell, eighths: conf.eighths, label: txt, map }
+  return { comte: true, active: true, fighter: p.id, cell: p.cell, eighths: conf.eighths, label: txt, map, mirror }
 }
 exports.fighters = s => {
   const fight = s.fight

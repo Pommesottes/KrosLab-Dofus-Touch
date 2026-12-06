@@ -241,14 +241,17 @@ for (var id in events) {
       var db = (g.databases && g.databases.SpellStates) || {}
       var html = ''
       ;(fm.getFighters ? fm.getFighters() : []).forEach(function (id) {
-        var f = fm.getFighter(id)
-        if (!f || !f.data || !f.data.alive || !f.states || !f.states.length) return
+        var f = fm.getFighter(id), src = f
+        // illusion : les états de son lanceur (window.laboMirror, tenu par l'aide π plus bas), pour ne pas trahir le vrai
+        var mm = window.laboMirror && window.laboMirror[id]
+        if (mm) src = fm.getFighter(mm) || f
+        if (!f || !f.data || !f.data.alive || !src || !src.states || !src.states.length) return
         if (f.data.stats && f.data.stats.invisibilityState === 1) return
         var a = am.getActor(id)
         if (!a || !a.bbox) return
         // un état à paliers (« Combo I » … « Combo X ») n'affiche que son plus haut palier
         var seen = {}, tiers = {}, pills = []
-        f.states.forEach(function (s) {
+        src.states.forEach(function (s) {
           if (seen[s]) return; seen[s] = 1
           var st = db[s], l = st && label(st.nameId)
           if (!l || !l.txt) return
@@ -287,7 +290,7 @@ for (var id in events) {
     if (busy) return
     busy = true
     fetch('/labo/api/pi', { cache: 'no-store' }).then(function (r) { return r.json() }).then(function (d) {
-      window.laboPiComte = !!d.comte; data = d.active ? d : null
+      window.laboPiComte = !!d.comte; window.laboMirror = d.mirror || {}; data = d.active ? d : null
     }).catch(function () {}).then(function () { busy = false })
   }
   setInterval(poll, 700)
@@ -342,7 +345,14 @@ window.laboResetCasts = function (fighterId) {
     if (!f || !f.spells) return false
     for (var k in f.spells) {
       var sp = f.spells[k]
-      if (sp && sp.castingData && typeof sp.newTurn === 'function') sp.newTurn()
+      if (sp && sp.castingData && typeof sp.newTurn === 'function') {
+        sp.newTurn()
+        // relance : le client la calcule d'après lastCastTurn et son propre compte de tours (getRelativeTurnCount),
+        // que forceCooldown (message 1036) ne recale pas toujours. « Jamais lancé depuis la remise à zéro » :
+        // castedSinceReset vrai écarte aussi la relance initiale.
+        var cd = sp.castingData
+        cd.lastCastTurn = 0; cd.hasBeenCasted = false; cd.castedSinceReset = true; cd.minCastIntervalBeforeCast = -1
+      }
     }
     if (window.gui.playerData.characters.controlledCharacterId === fighterId) fm.spellCastCounts = {}
     var sb = window.gui.shortcutBarManager
@@ -350,3 +360,40 @@ window.laboResetCasts = function (fighterId) {
     return true
   } catch (e) { return false }
 }
+
+// Labo : volume général du jeu (curseur du panneau Combat de la page). Le client joue tout par Web Audio : chaque
+// branchement vers la sortie (AudioContext.destination) passe par un gain commun. Réglage gardé dans localStorage
+// (labo:volume, 0 à 100), partagé avec la page.
+;(function () {
+  if (!window.AudioNode || !window.AudioNode.prototype.connect) return
+  var gains = []
+  function level() { var v = Number(localStorage.getItem('labo:volume')); return isNaN(v) || localStorage.getItem('labo:volume') === null ? 1 : Math.max(0, Math.min(100, v)) / 100 }
+  function gainOf(ctx) {
+    if (!ctx.__laboGain) {
+      var g = ctx.createGain(); g.gain.value = level()
+      origConnect.call(g, ctx.destination)
+      ctx.__laboGain = g; gains.push(g)
+    }
+    return ctx.__laboGain
+  }
+  var origConnect = AudioNode.prototype.connect, origDisconnect = AudioNode.prototype.disconnect
+  AudioNode.prototype.connect = function (dest) {
+    if (window.AudioDestinationNode && dest instanceof AudioDestinationNode && this !== dest.context.__laboGain) {
+      var args = Array.prototype.slice.call(arguments); args[0] = gainOf(dest.context)
+      return origConnect.apply(this, args)
+    }
+    return origConnect.apply(this, arguments)
+  }
+  AudioNode.prototype.disconnect = function (dest) {
+    if (window.AudioDestinationNode && dest instanceof AudioDestinationNode && dest.context.__laboGain && this !== dest.context.__laboGain) {
+      var args = Array.prototype.slice.call(arguments); args[0] = dest.context.__laboGain
+      try { return origDisconnect.apply(this, args) } catch (e) { return }
+    }
+    return origDisconnect.apply(this, arguments)
+  }
+  window.laboSetVolume = function (v) {
+    localStorage.setItem('labo:volume', String(Math.max(0, Math.min(100, Math.round(v)))))
+    for (var i = 0; i < gains.length; i++) try { gains[i].gain.value = level() } catch (e) {}
+  }
+  window.addEventListener('storage', function (e) { if (e.key === 'labo:volume') window.laboSetVolume(Number(e.newValue)) })
+})()

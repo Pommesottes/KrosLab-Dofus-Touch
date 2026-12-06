@@ -701,3 +701,27 @@ mark.hl { background: rgba(232, 176, 74, .32); color: #FFE3A8; border-radius: 2p
 /* liste des adversaires : écartée du bouton « Parcourir le bestiaire » */
 #browseMonsters + .roster { margin-top: 12px; }
 #browseMonsters + .roster:empty { margin-top: 0; }
+
+/* ordre de jeu (onglet Combattants) */
+#fighters .order-box { list-style: none; margin-bottom: 8px }
+#fighters .order-box summary { cursor: pointer; font-weight: 600 }
+#fighters .turn-order { margin: 6px 0; padding-left: 22px }
+#fighters .turn-order li { display: flex; align-items: center; gap: 6px; padding: 2px 0 }
+#fighters .turn-order li span { flex: 1 }
+#fighters .turn-order li.allies span { color: #7fc36b }
+#fighters .turn-order li.enemies span { color: #e07b6b }
+#fighters .turn-order li.cur span { font-weight: 700; text-decoration: underline }
+#fighters .turn-order li.sum span { opacity: .75; padding-left: 12px }
+#fighters .turn-order button { padding: 0 7px; min-width: 0; line-height: 1.4 }
+#fighters .order-box .hint { opacity: .7 }
+
+/* volume du jeu (en-tête du panneau Combat) */
+.fight-head .vol { display: flex; align-items: center; gap: 4px; margin-left: auto; margin-right: 6px }
+.fight-head .vol button { padding: 2px 6px; min-width: 0 }
+.fight-head .vol input { width: 80px }
+
+/* import DTStuff : une ligne par case de l'image */
+.dts-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 6px; max-height: 52vh; overflow: auto; }
+.dts-row { display: flex; align-items: center; gap: 8px; }
+.dts-row select { flex: 1; min-width: 0; background: var(--page); color: var(--text); border: 1px solid var(--line); border-radius: var(--radius); padding: 4px 6px; }
+.dts-row img { width: 44px; height: 44px; object-fit: contain; border-radius: 6px; background: #222328; }
