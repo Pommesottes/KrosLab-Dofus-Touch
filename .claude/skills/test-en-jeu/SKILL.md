@@ -47,6 +47,8 @@ await T.finish(); T.restore()
 JSON.stringify({ r, tours: tours.map(t => t.log.slice(-5)), err })
 ```
 
+**Garder le panneau du navigateur affiché** (`mcp__ccd_view__show_pane` « preview ») : masqué, le client ne dessine plus, les marches de monstres ne finissent jamais et le combat se fige (faux bug).
+
 Un appel `javascript_tool` est coupé au bout de **45 s** (le script continue alors dans la page : attendre puis relire `T.state()` avant de relancer). Un tour de monstres prend 5 à 15 s : boucler sur `T.endTurn(15000)` avec un plafond de ~28 s par appel, puis rappeler. Renvoyer du JSON court (`slice`, `map`, `filter` sur le journal).
 
 ## 3. Repères

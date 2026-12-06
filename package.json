@@ -30,7 +30,10 @@
       "package.json",
       "server.js", "game.js", "fight.js", "labo.js", "experience.json",
       "electron/**", "labo/**", "client/**", "donnees/**", "cache/**",
-      "!labo/tests-jeu.js"
+      "!labo/tests-jeu.js",
+      "!labo/tests-sorts.js",
+      "!labo/tests-sorts.json",
+      "!labo/_*.json"
     ],
     "win": { "target": "nsis", "icon": "electron/icon.png" },
     "nsis": {

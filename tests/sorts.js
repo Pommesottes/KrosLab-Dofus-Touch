@@ -303,6 +303,22 @@ const t = (name, ok) => { console.log(ok ? 'OK ' : 'ÉCHEC', name); if (!ok) pro
   { const { f, r, e } = scene()
     cast(f, r, r, fx(1171, 15, { duration: 1, targetMask: 'C' }))
     t('1171 : +15 % dommages finaux', r.carac.finalMalus === -15) }
+  { const { f, r, e } = scene()
+    cast(f, r, r, fx(1054, 110, { duration: 3, targetMask: 'C' }))
+    t('1054 : +110 puissance des sorts', r.carac.spellPower === 110 && !r.carac.power) }
+  { const { f, r, e } = scene(); const t0 = r.carac.tackleBlock || 0
+    cast(f, r, r, fx(753, 100, { duration: 0, targetMask: 'C' }))
+    t('753 sans durée (Crakolère) : +100 Tacle pour le tour', (r.carac.tackleBlock || 0) === t0 + 100) }
+  { const { f, r, e } = scene(); r.maxLife = 2000; e.maxLife = 500; const s0 = e.shield || 0
+    cast(f, r, e, fx(1039, 10, { duration: 0, targetMask: 'A' }))
+    t('1039 : bouclier = 10 % des PV du lanceur', (e.shield || 0) - s0 === 200) }
+  { const { f, r, e } = scene()
+    cast(f, r, r, fx(2850, 50, { duration: 1, targetMask: 'C' }))
+    const s0 = r.shield || 0; fight._loseLife(f, r, e, 100, 99)
+    t('2850 : l’auteur gagne 50 % des dommages infligés en bouclier', (r.shield || 0) - s0 === 50) }
+  { const { f, r, e } = scene()
+    cast(f, r, r, { ...fx(283, 680, { duration: -1, targetMask: 'C' }), value: 15 })
+    t('283 (Spore Tafaux) : +15 dégâts de base au sort 680', r.buffs.some(b => b.kind === 'spellBoost' && b.spell === 680 && b.value === 15)) }
 
   // ---- mise à jour 1.75
   { const { f, r, e } = scene()

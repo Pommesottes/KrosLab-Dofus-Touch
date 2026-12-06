@@ -373,7 +373,9 @@ function endTurn(fight, f) {
   // le client confirme qu'il a fini d'afficher le tour avant de passer au suivant
   fight.waitingReady = true
   s.send('GameFightTurnReadyRequestMessage', { id: f.id })
-  fight.readyTimer = setTimeout(() => turnReady(s), 4000) // filet de sécurité
+  // filet de sécurité : le client répond quand il a fini d'animer le tour. À 4 s, un client en retard (onglet en arrière-plan,
+  // longues animations) recevait la suite trop tôt et pouvait se figer à la fin du combat (carte jamais rechargée)
+  fight.readyTimer = setTimeout(() => turnReady(s), 15000)
   checkEnd(fight)
 }
 
@@ -926,7 +928,9 @@ function computeDamage(caster, target, e, crit) {
   let v = maxi ? Math.max(e.diceNum || 0, e.diceSide || 0) : mini ? (e.diceNum || 0) : roll(e)
   // « augmente les dégâts de base du sort » (Iop : Épée du Jugement, Colère…)
   if (e._spell != null) for (const b of (caster.buffs || []).filter(b => b.kind === 'spellBoost' && b.spell === e._spell)) v += b.value
-  v = Math.floor(v * (100 + Math.max(0, caster.carac[stat]) + caster.carac.power) / 100) + caster.carac.damages + ((caster.carac.elemDamages || {})[el] || 0)
+  // puissance des sorts (1054, Tir Puissant…) : pas pour l'arme (e._center)
+  const pow = caster.carac.power + (e._center === undefined ? caster.carac.spellPower || 0 : 0)
+  v = Math.floor(v * (100 + Math.max(0, caster.carac[stat]) + pow) / 100) + caster.carac.damages + ((caster.carac.elemDamages || {})[el] || 0)
   if (crit) v += caster.carac.critDamage || 0
   if (e._at !== undefined && e._center === undefined && e.rawZone) v = Math.floor(v * zoneEfficiency(e.rawZone, e._at, target.cell) / 100)
   if (e._center !== undefined && target.cell !== e._center) v = Math.floor(v * 0.75)
@@ -1017,6 +1021,9 @@ function loseLife(fight, source, target, amount, effectId) {
   target.life -= loss
   target.lastDamage = loss
   if (loss > 0) { fight._lastHit = loss; fight._lastHitEffect = effectId }
+  // 2850 « splash de bouclier » (Aura Protectrice, Bouclier Protecteur…) : l'auteur des dommages gagne x % de ce qu'il inflige en bouclier
+  const splash = source && source !== target && (source.buffs || []).filter(b => b.kind === 'splashShield').reduce((a, b) => a + b.value, 0)
+  if (splash && loss + shieldLoss > 0) addBuff(fight, source, source, { effectId: 1040, diceNum: Math.floor((loss + shieldLoss) * splash / 100), diceSide: 0, value: 0, duration: 1, targetMask: 'C', triggers: 'I' }, 0)
   chDamage(fight, source, target, loss, effectId)
   // érosion : une part des dégâts réduit les PV max (10 % de base, + les bonus d'érosion de la cible)
   const erosionPct = Math.min(50, 10 + (target.carac.erosion || 0))
@@ -1380,7 +1387,7 @@ function elementHeal(caster, id, v) {
 const DIRECT_EFFECTS = new Set([...PUSH_EFFECTS, 4, 8, 78, 120, 141, 406, 1009, 1094, 1123, 1125, 1200, 2027, 2909, 2911, 2913, 2915, 1190, 1099, 1100, 84, 3005, 3007, 3009, 3011, 3013])
 // pur affichage ou sans effet
 // 2945, 2947 : sans description, inactifs dans Effects ; leur valeur est un identifiant de texte (Ataraxie, Fanfaronnade…)
-const COSMETIC_EFFECTS = new Set([149, 335, 666, 2905, 2945, 2947])
+const COSMETIC_EFFECTS = new Set([149, 333, 335, 666, 2905, 2945, 2947])
 // traités après la boucle des cibles, qui n'a donc rien à signaler
 const AFTER_TARGETS = new Set([4, 51, 780, 783, 1026, 1034, 1097, 1041, 1042, 1099, 1100, 1104])
 const unhandled = new Set()
@@ -1555,6 +1562,7 @@ function applyEffect(fight, caster, cell, e, crit, spellId) {
     else if (id === 2909) t.carac.pushForce = (t.carac.pushForce || 0) + (e.value || 1) // déplacements occasionnés augmentés
     else if (id === 2911) t.carac.pushForce = (t.carac.pushForce || 0) - (e.value || 1) // déplacements occasionnés réduits
     else if (id === 1033) addBuff(fight, caster, t, { ...e, duration: e.duration || 2 }, spellId) // % de vitalité
+    else if (id === 1039) addBuff(fight, caster, t, { ...e, duration: 1 }, spellId) // bouclier en % des PV du lanceur, sans durée
     else if (id === 291) { t.perTargetBonus = t.perTargetBonus || {}; t.perTargetBonus[e.diceNum] = (t.perTargetBonus[e.diceNum] || 0) + (e.value || 1) } // Félintion
     else if (id === 1123 || id === 1125) { // éclaboussure : x % des derniers dégâts infligés
       const v = Math.floor((fight._lastHit || 0) * roll(e) / 100)
@@ -1565,6 +1573,8 @@ function applyEffect(fight, caster, cell, e, crit, spellId) {
       if (c >= 0) castSub(fight, caster, c, e.diceNum, e.diceSide || 1)
     }
     else if (id === 1106) { const a = P(cell), b = P(t.cell); teleportOrSwap(fight, caster, t, cellAt(2 * a.x - b.x, 2 * a.y - b.y), 'est téléporté (symétrie)') }
+    // caractéristique sans durée (Crakolère : +Tacle ; Blague hilarante : +Fuite…) : vaut pour le tour en cours
+    else if (STAT[id] && !AFTER_TARGETS.has(id)) addBuff(fight, caster, t, { ...e, duration: 1 }, spellId)
     else if (!AFTER_TARGETS.has(id)) note(id)
   }
   if (id === 783) pushUpTo(fight, caster, cell)
@@ -1952,7 +1962,7 @@ function damageRange(caster, target, e) {
   if (hasState(target, 56) || hasState(target, 320) || (melee && hasState(target, 192)) || (!melee && (hasState(target, 193) || hasState(target, 1277)))) return [0, 0]
   const [el, stat] = ELEMENT[e.effectId]
   const one = v => {
-    v = Math.floor(v * (100 + Math.max(0, caster.carac[stat] || 0) + (caster.carac.power || 0)) / 100) + (caster.carac.damages || 0)
+    v = Math.floor(v * (100 + Math.max(0, caster.carac[stat] || 0) + (caster.carac.power || 0) + (caster.carac.spellPower || 0)) / 100) + (caster.carac.damages || 0)
     v = Math.floor(v * (100 - Math.min(100, target.res[el] || 0)) / 100) - (target.fixedRes[el] || 0)
     return Math.max(0, v)
   }
@@ -2311,7 +2321,7 @@ function applyStat(f, stat, delta, sign) {
   else if (stat === 'dodgePALostProbability') f.dodgeAp = (f.dodgeAp || 0) + d
   else if (stat === 'dodgePMLostProbability') f.dodgeMp = (f.dodgeMp || 0) + d
   else if (['rangeResist', 'critDamage', 'tackleBlock', 'tackleEvade', 'spellPct', 'erosion', 'pushResist', 'pushDamage', 'meleePct', 'rangePct', 'weaponPct', 'meleeResist',
-    'finalMalus', 'spellResist', 'apAttack', 'mpAttack'].includes(stat)) f.carac[stat] = (f.carac[stat] || 0) + d
+    'finalMalus', 'spellResist', 'apAttack', 'mpAttack', 'spellPower'].includes(stat)) f.carac[stat] = (f.carac[stat] || 0) + d
   // autres stats (initiative…) : affichées par le client, sans effet côté serveur pour l'instant
 }
 
@@ -2378,7 +2388,13 @@ function addBuff(fight, caster, target, e, spellId) {
     // bouclier en % du niveau du lanceur -> bouclier classique (1040)
     if (id === 2849) { id = 1040; base.effectId = 1040; base.value = Math.floor(levelOf(caster) * roll(e) / 100) }
     if (id === 2851) { id = 1040; base.effectId = 1040; base.value = Math.floor((fight._lastHit || 0) * roll(e) / 100) } // bouclier : x % des derniers dégâts infligés (Picada, Coagulation)
-    if (id === 1039) { id = 1040; base.effectId = 1040; base.value = Math.floor(target.maxLife * roll(e) / 100) } // bouclier en % des PV
+    // bouclier en % des PV du lanceur (client : ACTION_CHARACTER_BOOST_SHIELD_BASED_ON_CASTER_LIFE)
+    if (id === 1039) { id = 1040; base.effectId = 1040; base.value = Math.floor((caster.maxLife || target.maxLife) * roll(e) / 100) }
+    if (id === 2850) { // splash de bouclier : x % des dommages occasionnés (voir loseLife)
+      base.kind = 'splashShield'; base.value = roll(e); target.buffs.push(base)
+      journal(fight, `  ${nameOf(target)} : ${base.value} % des dommages infligés en bouclier`)
+      return triggered(base.value, 0, 0)
+    }
     if (id === 1078 || id === 1033) { base.value = Math.floor(target.maxLife * roll(e) / 100); id = id === 1078 ? 125 : 153; base.effectId = id } // % vitalité
     if (id === 2812) { // % dommages aux sorts
       base.kind = 'stat'; base.stat = 'spellPct'; base.delta = roll(e)
@@ -2404,7 +2420,7 @@ function addBuff(fight, caster, target, e, spellId) {
       return triggered(e.diceNum, 0, base.value)
     }
     if (id === 782) { base.kind = 'maximize'; target.buffs.push(base); journal(fight, `  ${nameOf(target)} : effets maximisés`); return triggered(0, 0, 0) }
-    if (id === 293) { // augmente les dégâts de base d'un sort
+    if (id === 293 || id === 283) { // augmente les dégâts de base d'un sort (283 : Spore Tafaux)
       base.kind = 'spellBoost'; base.spell = e.diceNum; base.value = e.value || roll(e)
       target.buffs.push(base)
       const nm = DATA && DATA.spells[e.diceNum] ? DATA.spells[e.diceNum].nameId : 'un sort'
@@ -2457,7 +2473,7 @@ const EXTRA_STAT = { 2802: ['meleeResist', -1, '% dommages de mêlée subis'], 2
   2800: ['meleePct', 1, '% dommages en mêlée'], 2804: ['rangePct', 1, '% dommages à distance'], 2808: ['weaponPct', 1, '% dommages d\'armes'],
   2803: ['meleeResist', 1, '% résistance mêlée'], 1172: ['finalMalus', 1, '% dommages finaux réduits'], 1171: ['finalMalus', -1, '% dommages finaux'],
   2813: ['spellPct', -1, '% dommages aux sorts'], 2814: ['spellResist', -1, '% résistance aux sorts'], 2815: ['spellResist', 1, '% résistance aux sorts'],
-  410: ['apAttack', 1, 'retrait PA'], 411: ['apAttack', -1, 'retrait PA'], 412: ['mpAttack', 1, 'retrait PM'] }
+  1054: ['spellPower', 1, 'puissance (sorts)'], 410: ['apAttack', 1, 'retrait PA'], 411: ['apAttack', -1, 'retrait PA'], 412: ['mpAttack', 1, 'retrait PM'] }
 
 // ------------------------------------------------------------------ états
 // 6 Enraciné, 7 Pesanteur, 97 Indéplaçable, 157 Inébranlable : ne peuvent être ni poussés ni attirés
@@ -3729,6 +3745,7 @@ exports._startOfTurn = (fight, f) => triggerTurnStart(fight, f)
 exports._canCast = canCast
 exports._delayedEffects = delayedEffects
 exports._gainLife = gainLife
+exports._loseLife = loseLife
 exports._removePoints = removePoints
 exports._teleport = teleport
 exports._targetsFor = targetsFor

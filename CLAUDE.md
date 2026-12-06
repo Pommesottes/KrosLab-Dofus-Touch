@@ -140,6 +140,14 @@ Les fichiers sont à la racine de `dossier du projet`. Node.js, dépendances `pr
   - objets du labo (`sendLabItems`) suivis par session (`s.labUids`) : après une reconnexion, le client ne les connaît plus (erreurs « unknown object UID ») ;
   - **PV des bombes** (`summon`) : % des PV max du Roublard au-delà d'un seuil (≈ ses PV de base : % de la vitalité) + PV du grade (1 à 18). Feu et Air : `round(0,27 × (PV − 1015))`, Eau (« bombe résistante », plus de PV, confirmé par l'utilisateur) : `round(0,35 × (PV − 1023))`. Calé sur trois relevés en jeu de l’utilisateur, tous retrouvés exactement : 3609 PV → Feu niv. 6 = 718, Air niv. 1 = 701, Eau niv. 6 = 923 ; 2718 PV → 478, 461, 611 ; 1153 PV → 55, 38, 64. Les seuils diffèrent un peu (1015 / 1023) : formule exacte d'Ankama inconnue. En mode test (50 000 PV), les bombes sont énormes. Vérifié en jeu.
   - **Boss au grade 1** (6 décembre 2026, demandé par l'utilisateur : le Comte Harebourg a 13 000 PV dans Touch = grade 1, 20 000 au grade 5 ; tous les boss ont le même niveau à tous leurs grades) : `applyPreset` et `addMonster` (labo/labo.js) mettent les boss au grade 1, les autres monstres au grade max ; Ascension inchangée (grade max, niveau imposé). Vérifié en jeu : Comte à 13 000 PV.
+- **Batterie en jeu du 6 décembre 2026** (par script, client réel) : les 112 préconfigurations (2 tours de monstres, fin du combat) sans erreur serveur ; sorts des 16 classes (`labo/tests-sorts.js`, un allié par classe, mode test) : tous partent sauf refus dus au test (ligne de vue, portée, lancer en ligne, case occupée exigée, états du Pandawa et du Zobal retirés entre deux sorts). Effets relevés et réglés (testés dans `tests/sorts.js`) :
+  - **1054** « Puissance (sorts) » (Tir Puissant, Mange-Lumière, 19 niveaux) : `carac.spellPower`, ajoutée à la puissance pour les sorts, pas pour l'arme ;
+  - caractéristique **sans durée** (753 +Tacle de Crakolère, 752 Blague hilarante…) : buff d'un tour ;
+  - **1039** : bouclier en % des PV **du lanceur** (client : `ACTION_CHARACTER_BOOST_SHIELD_BASED_ON_CASTER_LIFE`), avant ceux de la cible ; sans durée = un tour ;
+  - **2850** « splash de bouclier » (Aura Protectrice, Bouclier Protecteur, Grimace) : buff `splashShield`, l'auteur gagne x % des dommages qu'il inflige en bouclier (un tour) ; sens déduit du texte, aucune constante dans le client ;
+  - **283** dans un sort (Spore Tafaux) = 293 ; **333** (couleur) cosmétique.
+  Reste : 1060 (inconnu), os 3073 du Dark Vlad (404).
+  **Faux blocage** : avec le panneau du navigateur **masqué**, le client ne dessine plus (requestAnimationFrame) mais se croit visible : la marche d'un monstre ne finit jamais, plus aucun accusé de réception, combat figé jusqu'au rechargement (≈ 1 combat sur 4). Panneau affiché : 0 sur 16. Toujours afficher le panneau (`show_pane` « preview ») pour une batterie. Délai de sécurité de `GameFightTurnReadyRequestMessage` porté de 4 à 15 s (`fight.readyTimer`) : un client lent n'est plus devancé.
 - **Armes légendaires** : condition `Oo=N` = arme équipée (emplacement 1) de type N (`critCheck`, `ctx.weaponType`).
 - **Client** (`client/fixes.js`, `fixes.css`) : frise remise dans l'ordre des tours après chaque `refreshTimeline` (le client gardait l'ordre de la phase de placement), cadre doré sur le combattant actif (le client ne pose sa classe `current` que si le tour a un chrono : sans chrono, `fixes.js` pose `laboCurrent` sur la vignette de `gui.timeline.currentFighter`), états affichés en pastilles au-dessus des combattants (`#laboStates`, noms et couleurs de `gui.databases.SpellStates`, position via `mapScene.convertSceneToCanvasCoordinate` et `actor.bbox`). Vulnérabilité d'un boss signalée dans le chat (`G.info`) et dans l'onglet Combattants.
 - **Lot du 27 novembre 2026 (2)** :
@@ -218,6 +226,7 @@ Les fichiers sont à la racine de `dossier du projet`. Node.js, dépendances `pr
   - `api('states/edit', {method:'POST', body:{id, cell, life, ap, mp, dispel:true, kill:true}})`.
 
   Penser à remettre `sc` dans son état d'origine après un test.
+  Batterie des sorts de classe : `await import('/labo/tests-sorts.js?' + Date.now()); laboSorts.run()` puis `laboSorts.res` (sorts par classe dans `labo/tests-sorts.json`, exclus de l'installateur). **Panneau du navigateur affiché** pendant les tests (voir Batterie du 6 décembre).
 - **Géométrie des cases** : 560 cases, coordonnées `P(cell)` → `{x, y}`. Les cases voisines sont à `|dx|+|dy| = 1`, les diagonales du jeu à `|dx| = |dy|`.
 
 ## Ce qui fonctionne (vérifié en jeu sauf mention)
