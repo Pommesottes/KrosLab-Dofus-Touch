@@ -1290,15 +1290,20 @@ function mirrorImages(fight, caster, cell, n) {
   const spots = [0, 2, 4, 6].map(k => rotateCell(caster.cell, cell, k))
     .filter(c => c >= 0 && (c === caster.cell || (!occupied(fight, c) && fightWalkable(fight.map, c))))
   if (!spots.length) return
-  const real = spots[Math.floor(Math.random() * spots.length)]
+  // le lanceur va sur la case visée (aperçu du client : le lanceur seul est déplacé, vers la case visée ; Papycha : l'anneau
+  // de dégâts part du vrai Comte, JOL : autour de la case visée) ; au hasard seulement si elle est prise
+  const target = rotateCell(caster.cell, cell, 0)
+  const real = spots.includes(target) ? target : spots[Math.floor(Math.random() * spots.length)]
   if (real !== caster.cell) teleport(fight, caster, caster, real, 'se dédouble')
   for (const c of spots.filter(c => c !== real).slice(0, n)) {
     if (occupied(fight, c)) continue
     fight.summonCount = (fight.summonCount || 0) + 1
     const f = { id: -(fight.id * 100 + 50 + fight.summonCount), team: caster.team, isPlayer: false, illusion: true, summoner: caster.id,
       character: caster.character, monster: caster.monster, look: caster.look, cell: c, dir: caster.dir, alive: true,
-      life: 1, maxLife: 1, ap: 0, maxAp: 0, mp: 0, maxMp: 0, initiative: 0, dodgeAp: 0, dodgeMp: 0,
-      res: { neutral: 0, earth: 0, water: 0, air: 0, fire: 0 }, fixedRes: { neutral: 0, earth: 0, water: 0, air: 0, fire: 0 },
+      // mêmes PV, PA, PM et résistances affichés que le lanceur (sinon on reconnaît le vrai) ; un seul coup suffit (loseLife)
+      life: caster.life, maxLife: caster.maxLife, ap: caster.ap, maxAp: caster.maxAp, mp: caster.mp, maxMp: caster.maxMp, initiative: 0,
+      dodgeAp: caster.dodgeAp, dodgeMp: caster.dodgeMp,
+      res: { ...caster.res }, fixedRes: { ...(caster.fixedRes || {}) },
       carac: { strength: 0, intelligence: 0, chance: 0, agility: 0, wisdom: 0, power: 0, damages: 0, heal: 0, crit: 0, range: 0 }, buffs: [] }
     fight.fighters.push(f)
     fight.session.send('GameActionFightSummonMessage', { actionId: 1097, sourceId: caster.id, summon: fighterInfos(f) })
@@ -2720,7 +2725,12 @@ function summon(fight, caster, cell, e) {
   const lvl = levelOf(caster)
   const boost = 1 + lvl / 100 // les invocations profitent du niveau de l'invocateur
   fight.summonCount = (fight.summonCount || 0) + 1
-  const life = Math.max(1, Math.floor((g.lifePoints || 10) * boost))
+  // bombes du Roublard : % des PV max du lanceur au-delà d'un seuil (≈ ses PV de base, donc % de sa vitalité) + PV du grade.
+  // Calé sur deux relevés en jeu (Touch, 6 décembre 2026) : Roublard à 3609 PV -> Feu niv. 6 : 718, Air niv. 1 : 701, Eau niv. 6 : 923 ;
+  // à 2718 PV -> 478, 461, 611 ; à 1153 PV -> 55, 38, 64 (formule vérifiée sur les trois). La Bombe à Eau, « résistante », a plus de PV (particularité confirmée par l'utilisateur).
+  const water = isBomb && /eau/i.test(data.nameId)
+  const life = isBomb ? Math.max(1, Math.max(0, Math.round((water ? 0.35 : 0.27) * ((caster.maxLife || 0) - (water ? 1023 : 1015)))) + (g.lifePoints || 0))
+    : Math.max(1, Math.floor((g.lifePoints || 10) * boost))
   const f = { id: -(fight.id * 100 + 50 + fight.summonCount), team: caster.team, isPlayer: false, summoner: caster.id,
     look: G.parseLook(data.look), cell, dir: caster.dir, alive: true,
     life, maxLife: life, ap: g.actionPoints || 0, maxAp: g.actionPoints || 0, mp: g.movementPoints || 0, maxMp: g.movementPoints || 0,

@@ -332,3 +332,21 @@ for (var id in events) {
     } catch (e) {}
   }, 60)
 })()
+
+// « Relances à zéro » (onglet Combattants) : le client compte lui-même les lancers du tour et par cible
+// (castingData.castThisTurn, targetsThisTurn), que le message de relance (1036) ne touche pas.
+// La page du labo appelle cette fonction après la remise à zéro côté serveur.
+window.laboResetCasts = function (fighterId) {
+  try {
+    var fm = window.gui.fightManager, f = fm.getFighter(fighterId)
+    if (!f || !f.spells) return false
+    for (var k in f.spells) {
+      var sp = f.spells[k]
+      if (sp && sp.castingData && typeof sp.newTurn === 'function') sp.newTurn()
+    }
+    if (window.gui.playerData.characters.controlledCharacterId === fighterId) fm.spellCastCounts = {}
+    var sb = window.gui.shortcutBarManager
+    if (sb && sb.updateSpellAvailability) for (var id in f.spells) sb.updateSpellAvailability(Number(id))
+    return true
+  } catch (e) { return false }
+}

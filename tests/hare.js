@@ -46,6 +46,13 @@ const t = (n, ok) => { console.log(ok ? 'OK ' : 'ÉCHEC', n); if (!ok) process.e
     B.bossTurnStart(f, a); const b = a.buffs.find(x => x.kind === 'confusion'), e0 = b.eighths
     B.loseLife(f, a, m, 1, 99); t('Pendultimatum : +π/2 au corps à corps', b.eighths === e0 + 2)
     for (let i = 0; i < 15; i++) B.loseLife(f, a, m, 1, 99); t('Pendultimatum : 10 fois au plus', b.eighths === e0 + 20) }
+  // Multicomte (1097) : le vrai Comte sur la case visée, 3 illusions tournées de 90° autour de sa case de départ, mêmes PV
+  { const a = pl(1, at(0, 6)), h = hb(at(0, 0)); const f = setup([a, h], 1); h.life = 9000; h.maxLife = 13000
+    F._mirrorImages(f, h, at(2, 0), 3)
+    const ill = f.fighters.filter(x => x.illusion && x.alive)
+    t('Multicomte : le Comte va sur la case visée', h.cell === at(2, 0))
+    t('Multicomte : 3 illusions autour de la case de départ', ill.length === 3 && [at(0, 2), at(-2, 0), at(0, -2)].every(c => ill.some(x => x.cell === c)))
+    t('Multicomte : illusions aux PV du Comte', ill.every(x => x.life === 9000 && x.maxLife === 13000)) }
   // client : frise et animations
   { const a = pl(1, at(0, 0)), h = hb(at(5, 0)); const f = setup([a, h], 1); const l = F._turnList(f)
     t('liste des tours : champ fighters', l.fighters.length === 2 && l.fighters[0].id === 1 && l.fighters[0].alive === true)

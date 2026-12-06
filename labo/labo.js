@@ -813,7 +813,7 @@ async function searchMonsters(q) {
 $('#monsterSearch').addEventListener('input', debounce(e => searchMonsters(e.target.value.trim()), 220))
 $('#monsterSearch').addEventListener('keydown', e => { if (e.key === 'Escape') { e.target.value = ''; monsterResults.hidden = true } })
 function addMonster(m) {
-  sc.monsters.push({ id: m.id, name: m.name, image: m.image, grades: m.grades, grade: m.grades[m.grades.length - 1].grade, cell: null })
+  sc.monsters.push({ id: m.id, name: m.name, image: m.image, grades: m.grades, grade: (m.boss ? m.grades[0] : m.grades[m.grades.length - 1]).grade, cell: null }) // boss au grade 1, comme les préconfigurations
   portrait(m)
   armed = map ? { kind: 'monster', i: sc.monsters.length - 1 } : null
   renderRoster(); changed(); updateHint()
@@ -971,7 +971,8 @@ async function applyPreset(p) {
   await selectMap(p.mapId)
   if (sc.mapId !== p.mapId) return
   sc.monsters = p.monsters.map(m => ({ id: m.id, name: m.name, image: m.image, grades: m.grades, origin: m.origin, stats: m.stats,
-    grade: m.grades[m.grades.length - 1].grade, cell: null, ai: null, level: m.level || null }))
+    // boss au grade 1 (PV du jeu : Comte Harebourg 13 000, d'après l'utilisateur), les autres au grade max ; Ascension : grade max (niveau imposé)
+    grade: (m.boss && !p.ascension ? m.grades[0] : m.grades[m.grades.length - 1]).grade, cell: null, ai: null, level: m.level || null }))
   sc.monsters.forEach(portrait)
   sc.name = p.name; nameInput.value = p.name; sc.achievements = []
   // étage de l'Ascension : défis de la rotation (ceux que le labo suit) et données du score
@@ -1779,7 +1780,11 @@ function renderFighters() {
       })
       li.querySelector('[data-a="dispel"]').addEventListener('click', () => send({ dispel: true }))
       li.querySelector('[data-a="kill"]').addEventListener('click', () => send({ kill: true }))
-      li.querySelector('[data-a="cd"]').addEventListener('click', () => send({ cooldowns: true }))
+      li.querySelector('[data-a="cd"]').addEventListener('click', async () => {
+        await send({ cooldowns: true })
+        // le client compte aussi les lancers du tour et par cible : remis à zéro par client/fixes.js
+        setTimeout(() => { try { gameFrame.contentWindow.laboResetCasts(f.id) } catch {} }, 300)
+      })
       li.querySelectorAll('input').forEach(i => i.addEventListener('keydown', e => { if (e.key === 'Enter') li.querySelector('[data-a="apply"]').click() }))
       ul.append(li)
     }

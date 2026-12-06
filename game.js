@@ -1255,8 +1255,9 @@ async function applySelf(s, self) {
 async function sendLabItems(s) {
   const c = s.character
   const items = await exports.getClass('Items')
-  for (const uid of c.labUids || []) s.send('ObjectDeletedMessage', { objectUID: uid })
-  c.labUids = []
+  // objets envoyés à ce client-ci seulement (après une reconnexion, le client ne les connaît plus : erreur « unknown object UID »)
+  for (const uid of s.labUids || []) s.send('ObjectDeletedMessage', { objectUID: uid })
+  s.labUids = []
   for (const x of c.labEquip || []) {
     const it = items[x.gid]
     if (!it) continue
@@ -1266,7 +1267,7 @@ async function sendLabItems(s) {
     const effects = []
     for (const d of (x.dmg || await weaponLines(x.gid) || [])) effects.push(T('ObjectEffectDice', { actionId: d.e, diceNum: d.min, diceSide: d.max, diceConst: 0 }))
     s.send('ObjectAddedMessage', { object: T('ObjectItem', { position, objectGID: x.gid, effects, objectUID: uid, quantity: 1 }), origin: 0 })
-    c.labUids.push(uid)
+    s.labUids.push(uid)
   }
 }
 exports.applySelf = applySelf
