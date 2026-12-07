@@ -494,6 +494,7 @@ async function finish(fight, playerWon) {
     entities: fight.fighters.map(f => ({ id: f.id, look: G.T('EntityLook', f.look) })) }) // ajouté par le proxy d'Ankama
   G.log(`combat #${fight.id} terminé : ${playerWon ? `victoire, +${xp} XP, +${loot.kamas} kamas, ${lootObjects.length} objet(s)` : 'défaite'}`)
   if (!playerWon && !fight.lab) G.world.groups[fight.mapId] = [...(G.world.groups[fight.mapId] || []), fight.group] // le groupe revient
+  if (s.labAudit) s.labLastFight = fight // batterie de tests : audit encore lisible après la fin
   s.fight = null
   // retour sur la carte, puis application des gains (XP, niveaux, objets, kamas)
   s.send('GameContextDestroyMessage')
@@ -971,6 +972,7 @@ function computeDamage(caster, target, e, crit) {
   const maxi = (caster.buffs || []).some(b => b.kind === 'maximize')
   const mini = (caster.buffs || []).some(b => b.kind === 'minimize')
   let v = maxi ? Math.max(e.diceNum || 0, e.diceSide || 0) : mini ? (e.diceNum || 0) : roll(e)
+  const jet = v
   // « augmente les dégâts de base du sort » (Iop : Épée du Jugement, Colère…)
   if (e._spell != null) for (const b of (caster.buffs || []).filter(b => b.kind === 'spellBoost' && b.spell === e._spell)) v += b.value
   // puissance des sorts (1054, Tir Puissant…) : pas pour l'arme (e._center)
@@ -985,14 +987,18 @@ function computeDamage(caster, target, e, crit) {
   const pct = (melee ? caster.carac.meleePct || 0 : caster.carac.rangePct || 0) + (e._center !== undefined ? caster.carac.weaponPct || 0 : 0)
     - (melee ? target.carac.meleeResist || 0 : target.carac.rangeResist || 0) - (caster.carac.finalMalus || 0) - (e._center === undefined ? target.carac.spellResist || 0 : 0)
   if (pct) v = Math.floor(v * Math.max(0, 100 + pct) / 100)
-  lastRaw = { v, el } // dommages avant les résistances de la cible : base des éclaboussures (1123 à 1128, client : damageWithoutResist)
+  lastRaw = { v, el, jet, crit: !!crit, pw: Math.max(0, caster.carac[stat]) + pow, fx: caster.carac.damages + ((caster.carac.elemDamages || {})[el] || 0) } // dommages avant les résistances de la cible : base des éclaboussures (1123 à 1128, client : damageWithoutResist)
   v = Math.floor(v * (100 - Math.min(100, target.res[el])) / 100) - (target.fixedRes[el] || 0)
   if (crit) v -= (target.carac && target.carac.critResist) || 0 // résistance critique : retirée des coups critiques
   return Math.max(0, v)
 }
 
+// Audit pour la batterie de tests (s.labAudit) : lancers, coups (dégâts bruts avant résistances), tours des monstres
+function audit(fight, o) { if (fight.session && fight.session.labAudit) (fight.audit = fight.audit || []).push({ r: fight.round, ...o }) }
+exports._audit = audit
 function loseLife(fight, source, target, amount, effectId) {
   const s = fight.session
+  const raw0 = lastRaw, amount0 = amount
   if (target.illusion) { if (target.alive) { journal(fight, `  ${nameOf(target)} était une illusion`); kill(fight, source, target) } return 0 }
   // le vrai lanceur touché : ses illusions disparaissent (retour de l'utilisateur, 7 décembre 2026)
   if (amount > 0 && fight.fighters.some(x => x.alive && x.illusion && x.summoner === target.id)) {
@@ -1082,6 +1088,7 @@ function loseLife(fight, source, target, amount, effectId) {
   if (eroded > 0) { target.maxLife -= eroded; target.eroded = (target.eroded || 0) + eroded }
   if (shieldLoss) s.send('GameActionFightLifeAndShieldPointsLostMessage', { actionId: effectId, effectId, sourceId: source.id, targetId: target.id, loss, permanentDamages: eroded, elementId: 0, shieldLoss })
   else s.send('GameActionFightLifePointsLostMessage', { actionId: effectId, effectId, sourceId: source.id, targetId: target.id, loss, permanentDamages: eroded, elementId: 0 })
+  audit(fight, { k: 'hit', src: source && source.id, tg: target.id, loss, shield: shieldLoss, amt: amount0, raw: raw0 ? raw0.v : null, el: raw0 ? raw0.el : null, jet: raw0 ? raw0.jet : null, crit: raw0 ? raw0.crit : null, pw: raw0 ? raw0.pw : null, fx: raw0 ? raw0.fx : null, eff: effectId, sp: fight._castSpell == null ? null : fight._castSpell, ind: !!(fight._ctx && (fight._ctx.glyph || fight._ctx.trap || fight._ctx.phase)) })
   journal(fight, `  ${nameOf(target)} : −${loss} PV${shieldLoss ? ` (−${shieldLoss} bouclier)` : ''}${eroded ? ` (−${eroded} PV max)` : ''} → ${target.life}/${target.maxLife}`)
   if (target.life > 0 && loss > 0) for (const b of (target.buffs || []).filter(b => b.kind === 'punish')) {
     const gain = b.cap ? Math.min(loss, b.cap - b.gained) : loss
@@ -1443,7 +1450,7 @@ function elementHeal(caster, id, v) {
   return Math.floor(v * (100 + stat) / 100) + (caster.carac.heal || 0)
 }
 // effets qui s'appliquent tout de suite même si les données leur donnent une durée
-const DIRECT_EFFECTS = new Set([...PUSH_EFFECTS, 4, 8, 78, 120, 141, 406, 1009, 1094, 1123, 1125, 1200, 2027, 2909, 2911, 2913, 2915, 1190, 1099, 1100, 84, 3005, 3007, 3009, 3011, 3013])
+const DIRECT_EFFECTS = new Set([...PUSH_EFFECTS, 4, 8, 78, 120, 141, 406, 1009, 1094, 1123, 1125, 1200, 2027, 2909, 2911, 2913, 2915, 1190, 1099, 1100, 84, 3005, 3007, 3009, 3011, 3013, 1036])
 // pur affichage ou sans effet
 // 2945, 2947 : sans description, inactifs dans Effects ; leur valeur est un identifiant de texte (Ataraxie, Fanfaronnade…)
 // 1060 = « Taille : #1 » (DofusDB, caractéristique 99) : la créature grossit (combo des bombes, Gros Noeul)
@@ -1495,7 +1502,9 @@ function applyEffect(fight, caster, cell, e, crit, spellId) {
     const bomb = DATA.bombs && DATA.bombs[e.diceNum]
     if (bomb && bomb.instantSpellId && occupied(fight, cell)) { castSub(fight, caster, cell, bomb.instantSpellId, e.diceSide || 1); return }
     // « ;356 » : case fixe ; autre zone que P sur une case prise (Karne sous Dark Vlad) : la case libre la plus proche
-    summon(fight, caster, zone[0] === ';' ? nearestFree(fight, Number(zone.slice(1))) : zone[0] !== 'P' && occupied(fight, cell) ? nearestFree(fight, cell) : cell, e)
+    // zone autour d'une case prise (+4,3 des échos de Katamashii) : première case libre de la zone, sinon la plus proche
+    const inZone = zone[0] !== 'P' && zone[0] !== ';' && occupied(fight, cell) ? zoneCells(fight, caster, cell, zone).find(c => c >= 0 && c !== cell && !occupied(fight, c) && fightWalkable(fight.map, c)) : null
+    summon(fight, caster, zone[0] === ';' ? nearestFree(fight, Number(zone.slice(1))) : inZone != null ? inZone : zone[0] !== 'P' && occupied(fight, cell) ? nearestFree(fight, cell) : cell, e)
     const born = fight.fighters.length > count && fight.fighters[fight.fighters.length - 1]
     if (born) fight._revived = born.id // masque U : la dernière entité apparue
     if (born && born.monster && SUMMON_PASSIVES[born.monster.id]) castSub(fight, born, born.cell, SUMMON_PASSIVES[born.monster.id], 1)
@@ -1544,12 +1553,12 @@ function applyEffect(fight, caster, cell, e, crit, spellId) {
       loseLife(fight, caster, t, dmg, 99)
     }
     else if (id === 1048 && !(e.duration > 0)) loseLife(fight, caster, t, Math.floor(t.life * roll(e) / 100), 100) // −% PV actuels
-    else if ([85, 86, 87, 88, 89, 672, 275, 276, 277, 278, 279, 1121, 1120, 1093, 1094].includes(id)) { // dégâts basés sur les PV du lanceur ou l'érosion
+    else if ([85, 86, 87, 88, 89, 672, 275, 276, 277, 278, 279, 1121, 1120, 1118, 1119, 1122, 1092, 1093, 1094, 1095, 1096].includes(id)) { // dégâts basés sur les PV du lanceur ou l'érosion
       const missing = id >= 275 && id <= 279
-      const base = missing ? caster.maxLife - caster.life : id === 1121 || id === 1120 ? caster.eroded || 0 : id === 1093 || id === 1094 ? t.eroded || 0 : caster.life
-      const el = { 85: 'water', 86: 'earth', 87: 'air', 88: 'fire', 89: 'neutral', 672: 'neutral', 275: 'water', 276: 'earth', 277: 'air', 278: 'fire', 279: 'neutral', 1121: 'water', 1120: 'fire', 1093: 'air', 1094: 'fire' }[id]
+      const base = missing ? caster.maxLife - caster.life : [1118, 1119, 1120, 1121, 1122].includes(id) ? caster.eroded || 0 : id >= 1092 && id <= 1096 ? t.eroded || 0 : caster.life
+      const el = { 85: 'water', 86: 'earth', 87: 'air', 88: 'fire', 89: 'neutral', 672: 'neutral', 275: 'water', 276: 'earth', 277: 'air', 278: 'fire', 279: 'neutral', 1121: 'water', 1120: 'fire', 1118: 'neutral', 1119: 'air', 1122: 'earth', 1092: 'neutral', 1093: 'air', 1094: 'fire', 1095: 'water', 1096: 'earth' }[id]
       const v = Math.floor(base * roll(e) / 100)
-      loseLife(fight, caster, t, Math.max(0, Math.floor(v * (100 - Math.min(100, t.res[el] || 0)) / 100) - (t.fixedRes[el] || 0)), { neutral: 100, air: 98, water: 96 }[el])
+      loseLife(fight, caster, t, Math.max(0, Math.floor(v * (100 - Math.min(100, t.res[el] || 0)) / 100) - (t.fixedRes[el] || 0)), { neutral: 100, air: 98, water: 96, earth: 97, fire: 99 }[el])
     }
     else if (id === 1207) { // vol dans le meilleur élément
       const best = [91, 92, 93, 94].map(el => ({ el, v: computeDamage(caster, t, { ...e, effectId: el, diceNum: avg(e), diceSide: 0, _spell: spellId, _at: cell }, crit) })).sort((a, b) => b.v - a.v)[0]
@@ -1603,7 +1612,7 @@ function applyEffect(fight, caster, cell, e, crit, spellId) {
     // Carcassetagne (3486, lancée par Galuchat au début du tour de chaque monstre) : d'après Papycha, Klime
     // n'est pris en compte qu'à partir du tour 5 (les autres monstres dès le tour 3)
     else if (id === 141 && spellId === 3486 && bossKind(caster) === 'klime' && fight.round < 5) journal(fight, `  ${nameOf(caster)} : Carcassetagne sans effet avant le tour 5`)
-    else if (id === 141) kill(fight, caster, t)
+    else if (id === 141) { if (t.alive) journal(fight, `  ${nameOf(t)} : tué par ${(DATA && DATA.spells[spellId] && DATA.spells[spellId].nameId) || "l’effet 141"}${caster !== t ? ` (${nameOf(caster)})` : ''}`); kill(fight, caster, t) }
     else if (id === 8) swapPositions(fight, caster, t)
     else if (id === 108) gainLife(fight, caster, t, Math.floor(roll(e) * (100 + caster.carac.intelligence) / 100) + caster.carac.heal, id)
     else if (id === 101 || id === 168) removePoints(fight, caster, t, 'ap', roll(e), id === 101, e)
@@ -1728,6 +1737,8 @@ async function castSpell(fight, caster, spellId, cell) {
     s.send('GameActionFightSpellCastMessage', { actionId: 300, sourceId: caster.id, targetId: target ? target.id : 0, destinationCellId: cell,
       critical: crit ? 2 : 1, silentCast: false, verboseCast: true, spellId, spellLevel: grade, portalsIds: [], _scriptParams: scriptParams(spell, crit) })
     chCast(fight, caster, spellId)
+    audit(fight, { k: 'cast', c: caster.id, sp: spellId, g: grade, cell, from: caster.cell, tg: target ? target.id : null, crit })
+    const prevSpell = fight._castSpell; fight._castSpell = spellId
     journal(fight, `${nameOf(caster)} lance ${spell.nameId}${target && target !== caster ? ' sur ' + nameOf(target) : ''}${crit ? ' (coup critique)' : ''}`)
     const uids = effectUids(level.id, crit && effects === level.criticalEffect)
     fight._tp = new Set() // téléportés pendant ce lancer (masque T)
@@ -1736,6 +1747,7 @@ async function castSpell(fight, caster, spellId, cell) {
     const skip = new Set([...randomSkip(effects), ...auraLayoutSkip(effects)])
     effects.forEach((e, i) => skip.has(i) || applyEffect(fight, caster, cell, { ...e, _uid: uids[i], _grade: grade, ...(pre[i] ? { _targets: pre[i] } : {}) }, crit, spellId))
     if (crit) fireTriggers(fight, caster, { kind: 'crit' })
+    fight._castSpell = prevSpell
     const cost = effLevel(caster, level, spellId).apCost
     caster.ap -= cost
     painFor(fight, caster, 'ap', cost)
@@ -2100,6 +2112,9 @@ function simulate(fight, caster, sp, from, cell, main) {
           if ((t.buffs || []).some(b => b.spellId === sp.id && b.sourceId === caster.id)) continue
           boost(t, (up ? 1 : -1) * avg(e) * boostWeight(stat) * turns)
           if (t === caster && stat === 'actionPoints' && up) sim.apGain += avg(e)
+        } else if (id === 776 && trig === 'I') { // érosion (Hibougie du Granduk, lancée à chaque tour en jeu réel) : un affaiblissement
+          if ((t.buffs || []).some(b => b.spellId === sp.id && b.sourceId === caster.id)) continue
+          boost(t, -avg(e) * 4)
         } else if (id === 2849 || id === 1040 || id === 265) {
           if ((t.buffs || []).some(b => b.spellId === sp.id)) continue
           boost(t, avg(e) * (id === 2849 ? levelOf(caster) / 100 : 1) * 3)
@@ -2240,6 +2255,19 @@ function aiGenerators(fight, f, spells, ctx) {
       return contact ? moveTo(cell => { const e = nearest(es, cell); return -G.dist(e.cell, cell) }, 'near')()
         : moveTo(cell => Math.min(...es.map(e => G.dist(e.cell, cell))) * 10 + es.reduce((t, e) => t + G.dist(e.cell, cell), 0), 'far')()
     },
+    // sorts lancés sur soi (portée 0) que la notation ne sait pas évaluer (Glyphe musical, Cristallisation, Liqueur de Fée Ling,
+    // Shushubalba, Hiboumerang…) : lancés en fin de tour avec les PA restants, dès qu’ils sont disponibles (batterie du 7 décembre 2026)
+    utility: () => {
+      ctx.utility = ctx.utility || new Set()
+      for (const sp of spells) {
+        if (ctx.utility.has(sp.id) || (sp.lvl.range || 0) > 0 || f.ap < sp.lvl.apCost) continue
+        if (sp.lvl.effects.some(e => ELEMENT[e.effectId] && /a/.test(String(e.targetMask || "")) && !/A/.test(String(e.targetMask || "")))) continue
+        if (canCast(fight, f, sp.lvl, f.cell, f.cell, sp.id)) continue
+        ctx.utility.add(sp.id)
+        return { type: "cast", sp, cell: f.cell }
+      }
+      return null
+    },
     moveFarEnemies: moveTo(cell => { const es = enemies(); return es.length ? Math.min(...es.map(e => G.dist(e.cell, cell))) * 10 + es.reduce((t, e) => t + G.dist(e.cell, cell), 0) : null }, 'far'),
     moveNearAllies: moveTo(cell => { const a = nearest(allies(), cell); return a ? -Math.abs(G.dist(a.cell, cell) - 1) : null }, 'allies'),
     blockNearestEnemy: moveTo(cell => { const e = nearest(enemies(), cell); return e ? -G.dist(e.cell, cell) : null }, 'near'),
@@ -2254,7 +2282,7 @@ function aiGenerators(fight, f, spells, ctx) {
 
 // Ordre des générateurs par profil (comme les profils d'Araknemu)
 function aiPlan(profile, g) {
-  return ['revive', ...aiPlanOf(profile, g)] // ramener un allié mort passe avant tout
+  return ['revive', ...aiPlanOf(profile, g), 'utility'] // ramener un allié mort passe avant tout ; sorts sur soi non notés en dernier
 }
 function aiPlanOf(profile, g) {
   switch (profile) {
@@ -2265,9 +2293,9 @@ function aiPlanOf(profile, g) {
       : aiPlanOf('tactical', g)
     case 'runaway': return ['boostSelf', 'attack', 'invoke', 'moveToAttack', 'boostAllies', g.castThisTurn() ? 'moveFarEnemies' : 'moveNearEnemy']
     case 'blocking': return ['teleportNearEnemy', 'blockNearestEnemy', 'debuff', 'boostSelf', 'attack']
-    case 'meleeOrFlee': return ['boostSelf', 'moveToAttack', 'attack', 'invoke', 'boostAllies', 'meleeOrFlee']
+    case 'meleeOrFlee': return ['boostSelf', 'moveToAttack', 'attack', 'debuff', 'invoke', 'boostAllies', 'meleeOrFlee']
     case 'fixed': return ['boostSelf', 'attack', 'invoke', 'boostAllies', 'heal', 'debuff']
-    default: return ['boostSelf', g.hasDistanceSpell() && 'moveToAttack', 'attack', 'attractEnemy', 'teleportNearEnemy', 'moveNearEnemy', 'invoke', 'boostAllies', 'heal']
+    default: return ['boostSelf', g.hasDistanceSpell() && 'moveToAttack', 'attack', 'debuff', 'attractEnemy', 'teleportNearEnemy', 'moveNearEnemy', 'invoke', 'boostAllies', 'heal']
   }
 }
 
@@ -2277,6 +2305,8 @@ async function monsterTurn(fight, f) {
   const all = await monsterSpells(f)
   const profile = aiProfile(fight, f, all)
   const ctx = { moved: {}, casts: 0 }
+  const t0 = { ap: f.ap, mp: f.mp, cell: f.cell, life: f.life }
+  let stop = 'fin'
   // sorts d'illusions (1097, Multicomte…) : lancés en fin de tour, une fois les déplacements faits, sinon le lanceur
   // bouge après coup et le dédoublement ne sert à rien
   // sorts de mécanique lancés dès que possible (Shulshok d'Ul'Khan : retour aux positions de départ)
@@ -2311,10 +2341,10 @@ async function monsterTurn(fight, f) {
       }
     } finally { f.ap += held }
     if (!action && !lastPhase && late.length) { lastPhase = true; spells = late; step--; continue }
-    if (!action) break
+    if (!action) { stop = step === 0 ? 'aucune action' : 'plus rien'; break }
     if (action.type === 'cast') {
       const ok = await castSpell(fight, f, action.sp.id, action.cell)
-      if (!ok) break
+      if (!ok) { stop = 'lancer refusé ' + action.sp.id; break }
       ctx.casts++
       await sleep(1000)
     } else {
@@ -2322,6 +2352,7 @@ async function monsterTurn(fight, f) {
       await sleep(330 * action.path.length + 300)
     }
   }
+  audit(fight, { k: 'turn', f: f.id, profile, ap0: t0.ap, ap: f.ap, mp0: t0.mp, mp: f.mp, cell0: t0.cell, cell: f.cell, casts: ctx.casts, stop, alive: f.alive })
   if (fight.phase === 'fighting' && fight.timeline[fight.turn] === f) endTurn(fight, f)
 }
 
@@ -2545,7 +2576,7 @@ const EXTRA_STAT = { 2802: ['meleeResist', -1, '% dommages de mêlée subis'], 2
   2800: ['meleePct', 1, '% dommages en mêlée'], 2804: ['rangePct', 1, '% dommages à distance'], 2808: ['weaponPct', 1, '% dommages d\'armes'],
   2803: ['meleeResist', 1, '% résistance mêlée'], 1172: ['finalMalus', 1, '% dommages finaux réduits'], 1171: ['finalMalus', -1, '% dommages finaux'],
   2813: ['spellPct', -1, '% dommages aux sorts'], 2814: ['spellResist', -1, '% résistance aux sorts'], 2815: ['spellResist', 1, '% résistance aux sorts'],
-  1054: ['spellPower', 1, 'puissance (sorts)'], 410: ['apAttack', 1, 'retrait PA'], 411: ['apAttack', -1, 'retrait PA'], 412: ['mpAttack', 1, 'retrait PM'] }
+  1054: ['spellPower', 1, 'puissance (sorts)'], 410: ['apAttack', 1, 'retrait PA'], 411: ['apAttack', -1, 'retrait PA'], 412: ['mpAttack', 1, 'retrait PM'], 413: ['mpAttack', -1, 'retrait PM'] }
 
 // ------------------------------------------------------------------ états
 // 6 Enraciné, 7 Pesanteur, 97 Indéplaçable, 157 Inébranlable : ne peuvent être ni poussés ni attirés
@@ -2567,16 +2598,28 @@ function addState(fight, caster, target, e, spellId) {
   target.buffs.push(b)
   // état lié à un sort (diceNum) : le sort s'applique tant que l'état dure (combos de bombes, poisons…)
   const linked = Number(e.diceNum) && Number(e.diceNum) !== st && DATA && DATA.spells[e.diceNum] ? Number(e.diceNum) : 0
-  if (linked) { b.linkedSpell = linked; castSub(fight, target, target.cell, linked, e.diceSide || 1) }
+  if (linked) {
+    const inv = hasState(target, 56)
+    b.linkedSpell = linked; castSub(fight, target, target.cell, linked, e.diceSide || 1)
+    if (inv && !hasState(target, 56) && target.vulnUntil) b.grantsVuln = true // Résonance (Katamashii) : vulnérable tant que l'état dure
+  }
   fireTriggers(fight, target, new RegExp(`EO${st}(?!\\d)`)) // déclencheurs « quand l'état est obtenu »
   const name = DATA && DATA.states[st] ? String(DATA.states[st].nameId).replace(/<[^>]+>/g, '') : `état ${st}`
   journal(fight, `  ${nameOf(target)} : état ${name} (${turns >= 999 ? 'permanent' : turns + ' tour' + (turns > 1 ? 's' : '')})`)
   fight.session.send('GameActionFightDispellableEffectMessage', b.msg)
 }
+// un état qui avait levé l'invulnérabilité (Résonance du Sanctuaire) la rend en partant : vu en jeu réel (« Écho … sort de l'état
+// Résonance, entre dans l'état Invulnérable »)
+function endStateVuln(fight, f, b) {
+  if (!b.grantsVuln || !f.vulnUntil || !f.alive) return
+  f.vulnUntil = null
+  setInvulnerable(fight, f); journal(fight, `  ★ ${nameOf(f)} redevient invulnérable`)
+}
 function removeState(fight, caster, target, st) {
   for (const b of (target.buffs || []).filter(b => b.kind === 'state' && b.state === Number(st))) {
     target.buffs = target.buffs.filter(x => x !== b)
     if (b.linkedSpell) for (const x of (target.buffs || []).filter(x => x.spellId === b.linkedSpell)) removeBuff(target, x, fight)
+    endStateVuln(fight, target, b)
     fireTriggers(fight, target, new RegExp(`Eo${st}(?!\\d)`)) // « quand l'état est perdu »
     fight.session.send('GameActionFightDispelBoostMessage', { actionId: 951, sourceId: caster.id, targetId: target.id, boostUID: b.uid }) // par uid (DispellEffect cherche l'identifiant d'effet, pas le buff)
   }
@@ -2635,7 +2678,8 @@ function trigToken(tok, ev) {
     case 'MDC': return ev.kind === 'pushDamageDone'
     case 'MD': case 'MDM': return ev.kind === 'pushDamage'
     case 'MDP': return ev.kind === 'pushed'
-    case 'M': case 'ML': return ev.kind === 'moved'
+    case 'M': return ev.kind === 'moved' || ev.kind === 'teleport' // déplacé, téléportation comprise (Croisement fait monter le combo ; Spectrâme)
+    case 'ML': return ev.kind === 'moved'
     case 'VE': return dmg || heal // sa vie a changé
     case 'mA': return ev.kind === 'mpTry' // tentative de retrait de PM, même esquivée
     case 'ME': return ev.kind === 'moved' && !!ev.enemy
@@ -2698,6 +2742,7 @@ function removeBuff(f, b, fight) {
   f.buffs = f.buffs.filter(x => x !== b)
   if (b.kind === 'stat') applyStat(f, b.stat, b.delta, -1)
   if (b.kind === 'state' && b.linkedSpell) for (const x of (f.buffs || []).filter(x => x.spellId === b.linkedSpell)) removeBuff(f, x, fight)
+  if (b.kind === 'state') endStateVuln(fight, f, b)
   if (b.kind === 'invisible' && fight && !f.buffs.some(x => x.kind === 'invisible')) {
     fight.session.send('GameActionFightInvisibilityMessage', { actionId: 150, sourceId: f.id, targetId: f.id, state: 3 })
     journal(fight, `  ${nameOf(f)} redevient visible`)
@@ -2978,6 +3023,7 @@ const BOSSES = {
   damadrya: [3972], belladone: [4247], mucane: [3652, 3685, 3699], vlad: [4631], ulkhan: [3647],
   cratere: [3142, 3143], // Grozilla et Grasmera, version normale seulement (les autres versions n'ont pas la mécanique)
   zabelle: [5377], // Temple de Bakara (1.75)
+  katamashii: [4411], // Sanctuaire des Âmes Égarées
 }
 const bossKind = f => f && f.monster && Object.keys(BOSSES).find(k => BOSSES[k].includes(f.monster.id))
 const controllerOf = (fight, f) => (f.summoner && byId(fight, f.summoner)) || f
@@ -3000,8 +3046,13 @@ function makeVulnerable(fight, f, by, why, turns = 1) {
 const BOSS_PASSIVES = { klime: [3485], frizz: [3517], nileza: [3545], sylargh: [3606],
   coeur: [6140], damadrya: [6112], dojo: [4721], belladone: [10833], mucane: [4208], vlad: [9219], ulkhan: [4254],
   cratere: [2982],
+  katamashii: [8963], // Rumeurs lancinantes : invulnérabilité de toute l'équipe, Spectrâme (Résonance / Dissonance), échos à la mort
   zabelle: [13537] } // Présence dévorante : Aura de feu (3055) de taille 2, que ses sorts agrandissent ou réduisent (états 1328 à 1332) // Lien Fusionnel : à la mort de l'un, Division (état 104) débloque Fission chez l'autre
-const BOSS_OPENERS = { ulkhan: [4253] }
+// Tactique du Tic Tac (Nocturlabe) : frappé au corps à corps, il lance Eclaconique (éclaboussure 100 % sur ses ennemis, 50 % sur ses alliés,
+// cercle de 6) ; « Nocturlabe lance Tactique du Tic Tac » au début du combat dans une vidéo d’un combat réel (7 décembre 2026)
+const MONSTER_PASSIVES = { 3415: 3639, 3443: 3639,
+  4401: 8831, 4405: 8831, 4407: 8831 } // Spectrâme (Intangible) des esprits du Sanctuaire, lancé au début du combat dans une vidéo réelle
+const BOSS_OPENERS = { ulkhan: [4253], cratere: [2990] } // Atomes Crochus : Masse Critique puis Réaction en Chaîne (Apocalypse si Grasmera est à plus de 4 cases)
 // Glourséleste : un passif par version du boss, chacun visant son propre identifiant
 const GLOURS_PASSIVES = { 2864: 2511, 4347: 8285, 4745: 9617 }
 const passivesOf = f => { const k = bossKind(f); return k === 'glourseleste' ? [GLOURS_PASSIVES[f.monster.id]] : BOSS_PASSIVES[k] || null }
@@ -3023,10 +3074,14 @@ function bossStart(fight) {
   }
   // Ul'Khan : Démonstration de force invoque tout de suite (puis aux deux tours suivants) : lancée à son premier tour
   for (const f of fight.fighters.filter(f => f.alive && passivesOf(f) && bossKind(f) !== 'ulkhan')) castPassives(fight, f)
-  // Souffle du Wukin : jauges Wukin et Wukang des élèves du Dojo (Fangshu, Ino-Naru, Kurookin, Lichangoro, Uchiwang)
-  if (kinds.has('dojo')) for (const f of fight.fighters.filter(f => f.alive && f.monster && [3922, 3926, 3928, 3930, 3934].includes(f.monster.id))) castSub(fight, f, f.cell, 4561, 1)
+  // jauges Wukin et Wukang des élèves du Dojo : Souffle du Wukang 4663 (coup reçu : Wukang +1, Wukin −1) pour Fangshu, Ino-Naru et
+  // Lichangoro, Souffle du Wukin 4561 (l'inverse) pour Kurookin et Uchiwang (Papycha ; vidéo d'un combat réel : « Fangshu lance Souffle du Wukang »)
+  const KOZARU = { 3922: 4663, 3926: 4663, 3930: 4663, 3928: 4561, 3934: 4561 }
+  if (kinds.has('dojo')) for (const f of fight.fighters.filter(f => f.alive && f.monster && KOZARU[f.monster.id])) castSub(fight, f, f.cell, KOZARU[f.monster.id], 1)
   // Végétation indomptable : le passif de chaque monstre de la salle de Belladone
   if (kinds.has('belladone')) for (const f of fight.fighters.filter(f => f.alive && f.monster && f.team === TEAM_DEFENDER && bossKind(f) !== 'belladone')) castSub(fight, f, f.cell, 10561, 1)
+  // passifs de monstres ordinaires (sorts sans propriétaire, vus lancés au début du combat en jeu réel)
+  for (const f of fight.fighters.filter(f => f.alive && f.monster && MONSTER_PASSIVES[f.monster.id])) castSub(fight, f, f.cell, MONSTER_PASSIVES[f.monster.id], 1)
   for (const f of fight.fighters) for (const b of (f.buffs || []).filter(b => b.kind === 'state' && b.state === 56)) b.boss = true
   if (kinds.size) journal(fight, `Mécaniques de boss actives : ${[...kinds].join(', ')}`)
 }
@@ -3121,6 +3176,10 @@ function bossOnHit(fight, source, target) {
         for (const f of [target, other]) addBuff(fight, target, f, { effectId: 112, diceNum: 100, diceSide: 0, value: 0, duration: 1, targetMask: 'a,A' }, 3657)
         if (other.summoner && other.team !== target.team) {
           journal(fight, `  ${nameOf(other)} est une invocation : Heure locale`)
+          // Heure locale 3651, lancée par l'invocation sur sa nouvelle case (C3) : 701 à 800 Terre fixes (1063) à ses ennemis
+          // sauf le Comte (A,f3416), puis mort de ses alliés, elle comprise (141, a)
+          for (const f of fight.fighters.filter(f => f.alive && f.team !== other.team && f !== target && G.dist(f.cell, from) <= 3))
+            loseLife(fight, other, f, 701 + Math.floor(Math.random() * 100), 97)
           for (const f of fight.fighters.filter(f => f.alive && f.team === other.team && G.dist(f.cell, from) <= 3)) kill(fight, target, f)
         }
       }
@@ -3270,7 +3329,8 @@ exports.debugSummon = async function (s, monsterId) {
 function journal(fight, text) {
   if (!fight.log) return
   fight.log.push({ r: fight.round, t: text, n: (fight.logSeq = (fight.logSeq || 0) + 1) }) // n : numéro, pour les tests par script
-  if (fight.log.length > 400) fight.log.splice(0, fight.log.length - 400)
+  const cap = fight.session && fight.session.labAudit ? 6000 : 400 // batterie de tests : journal complet
+  if (fight.log.length > cap) fight.log.splice(0, fight.log.length - cap)
 }
 
 // ------------------------------------------------------------------ modification d'un combattant en plein combat (labo)

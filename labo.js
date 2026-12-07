@@ -544,6 +544,29 @@ async function states(method, id, action, body) {
   const list = s.labStates || []
   const fight = s.fight && s.fight.phase === 'fighting' ? s.fight : null
   const F0 = require('./fight')
+  // audit de la batterie de tests : POST {on} l'active pour les prochains combats, GET le rend avec les caractéristiques des combattants
+  if (id === 'audit') {
+    const f = s.fight || s.labLastFight
+    const dump = () => {
+      const allies = f.fighters.find(x => x.isPlayer && !x.ally) || f.fighters.find(x => x.isPlayer)
+      const names = new Map(f.fighters.map(x => [x.id, x.illusion ? 'Illusion' : x.name || (x.monster && x.monster.name) || (x.character && x.character.name) || String(x.id)]))
+      try { for (const x of F0.fighters(s)) names.set(x.id, x.name) } catch (e) {}
+      return { phase: f.phase, round: f.round, audit: f.audit || [], log: f.log || [], fighters: f.fighters.map(x => ({ id: x.id, name: names.get(x.id), team: allies && x.team === allies.team ? 'allies' : 'enemies',
+        monsterId: x.monster ? x.monster.id : null, grade: x.monster ? x.monster.grade : null, level: x.monster ? x.monster.level : x.level, isPlayer: !!x.isPlayer,
+        summoner: x.summoner || null, alive: x.alive, life: x.life, maxLife: x.maxLife, carac: x.carac, res: x.res || null, fixedRes: x.fixedRes || null })) }
+    }
+    // {save: nom} : écrit l'audit du combat en cours dans save/labo/audit/<nom>.json (analysé hors jeu)
+    if (method === 'POST' && body && body.save) {
+      if (!f) return fail('Aucun combat.')
+      const name = String(body.save).toLowerCase().replace(/[^a-z0-9-]+/g, '-').slice(0, 60)
+      fs.mkdirSync(path.join(DIR(), 'audit'), { recursive: true })
+      fs.writeFileSync(path.join(DIR(), 'audit', name + '.json'), JSON.stringify({ name: body.save, at: Date.now(), extra: body.extra || null, ...dump() }))
+      return { ok: true, file: name + '.json' }
+    }
+    if (method === 'POST') { s.labAudit = !!(body && body.on); s.labLastFight = null; return { ok: true, on: s.labAudit } }
+    if (!f) return { audit: [], fighters: [] }
+    return dump()
+  }
   if (method === 'GET') return {
     inFight: !!fight, phase: s.fight ? s.fight.phase : null, round: fight ? fight.round : 0, turnTime: fight ? fight.turnTime : null,
     log: (s.labLog || []).slice(-120), fighters: F0.fighters(s),

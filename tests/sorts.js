@@ -144,6 +144,9 @@ const t = (name, ok) => { console.log(ok ? 'OK ' : 'ÉCHEC', name); if (!ok) pro
   { const { f, r, e } = scene(); r.eroded = 200
     cast(f, r, e, fx(1120, 50, { targetMask: 'A' }))
     t('1120 : Feu = 50 % des PV max perdus du lanceur', e.life === 400) }
+  { const { f, r, e } = scene(); e.eroded = 200
+    cast(f, r, e, fx(1092, 10, { targetMask: 'A' }))
+    t('1092 : Neutre = 10 % des PV érodés de la cible (Brèche)', e.life === 480) }
   { const { f, r, e } = scene(); e.cell = at(1, 0)
     fight._applyEffect(f, r, at(4, 0), fx(783, 0, { targetMask: 'a,A' }), false, 0)
     t('783 : pousse jusqu\'à la case visée', rel(e.cell) === '4,0' && e.life === 500) }

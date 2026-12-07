@@ -4,7 +4,7 @@ const CELL_POS = []; { let sx = 0, sy = 0, cell = 0; for (let a = 0; a < 20; a++
 const dist = (a, b) => { const p = CELL_POS[a], q = CELL_POS[b]; return Math.abs(p.x - q.x) + Math.abs(p.y - q.y) }
 const F = require('../fight.js'), B = F._boss
 const cellOf = (x, y) => CELL_POS.findIndex(p => p.x === x && p.y === y)
-F.init({ T: (t, o) => ({ _type: t, ...o }), dist, cellPos: c => CELL_POS[c], coordToCell: (x, y) => cellOf(x, y), getClass, log() {}, info() {}, statsMessage: async () => ({ stats: {} }), parseLook: () => ({}), setLife() {} })
+F.init({ T: (t, o) => ({ _type: t, ...o }), dist, cellPos: c => CELL_POS[c], coordToCell: (x, y) => cellOf(x, y), getClass, log() {}, info() {}, statsMessage: async () => ({ stats: {} }), parseLook: () => ({}), setLife() {}, xpPreview: () => ({}), world: { groups: {} }, sendMap() {}, labEnded() {}, refreshStats: async () => {} })
 const map = { cells: Array.from({ length: 560 }, () => ({ l: 3 })) }
 const mk = (id, team, cell, extra) => ({ id, team, cell, dir: 1, alive: true, life: 5000, maxLife: 5000, ap: 6, maxAp: 6, mp: 6, maxMp: 6,
   res: { neutral: 0, earth: 0, water: 0, air: 0, fire: 0 }, fixedRes: { neutral: 0, earth: 0, water: 0, air: 0, fire: 0 }, carac: {}, buffs: [], ...extra })
@@ -24,6 +24,8 @@ const t = (n, ok) => { console.log(ok ? 'OK ' : 'ÉCHEC', n); if (!ok) process.e
     B.loseLife(f, a, h, 100, 99); t('vulnérable : prend les dégâts', h.life < 5000) }
   { const a = pl(1, at(0, 0)), h = hb(at(2, 0)); const f = setup([a, h], 2); map.cells[at(-2, 0)] = { l: 0 }
     B.loseLife(f, a, h, 100, 99); t('rotation impossible : équipe morte', !a.alive); map.cells[at(-2, 0)] = { l: 3 } }
+  { const a = pl(1, at(0, 0)), bo = mk(5, 0, at(-2, 0), { summoner: a, monster: { id: 3112, grade: 1, level: 1, name: 'Bombe', spells: [] } }), m = mk(-6, 1, at(3, 0), { monster: { id: 999, grade: 1, level: 1, name: 'Mob', spells: [] } }), h = hb(at(2, 0)); const f = setup([a, bo, m, h], 2)
+    B.loseLife(f, a, h, 100, 99); t('Gousset sur une invocation : Heure locale (701-800 Terre aux monstres proches, alliés morts)', m.life <= 5000 - 701 && m.life >= 5000 - 800 && !a.alive && !bo.alive && h.life === 5000); f.phase = 'ended' }
   { t('rotation π/2 de (2,0) autour de (0,0)', rel(B.rotateCell(at(0, 0), at(2, 0), 2)) === '0,-2' || rel(B.rotateCell(at(0, 0), at(2, 0), 2)) === '0,2')
     t('rotation π de (2,0)', rel(B.rotateCell(at(0, 0), at(2, 0), 4)) === '-2,0') }
   { const a = pl(1, at(0, 0)), h = hb(at(5, 0)); const f = setup([a, h], 1); B.bossTurnStart(f, a); t('confusion appliquée', a.buffs.some(b => b.kind === 'confusion')); console.log(f.log.map(l => l.t).join('\n')) }
@@ -55,6 +57,21 @@ const t = (n, ok) => { console.log(ok ? 'OK ' : 'ÉCHEC', n); if (!ok) process.e
     t('Multicomte : illusions aux PV du Comte', ill.every(x => x.life === 9000 && x.maxLife === 13000))
     B.loseLife(f, a, h, 100, 99); t('Multicomte : le vrai Comte touché, ses illusions disparaissent', !f.fighters.some(x => x.illusion && x.alive))
     t('Multicomte : piMap donne le lanceur de chaque illusion', (() => { f.id = 7; F._mirrorImages(f, h, at(4, 0), 3); f.session.fight = f; const r = F.piMap(f.session), m = r.mirror || {}; return Object.keys(m).length >= 1 && Object.keys(m).length === f.fighters.filter(x => x.illusion && x.alive).length && Object.values(m).every(v => v === h.id) })()) }
+  // vidéo d’un combat réel (7 décembre 2026) : invisibilité après Multicomte, passif du Nocturlabe, Hibougie du Granduk
+  { const a = pl(1, at(0, 6)), h = hb(at(0, 0)); const f = setup([a, h], 1)
+    F._mirrorImages(f, h, at(2, 0), 3)
+    const inv = () => (h.buffs || []).some(b => b.kind === 'invisible')
+    t("Multicomte : le vrai Comte reste visible, parmi ses illusions", !inv() && f.fighters.filter(x => x.alive && x.illusion).length === 3) }
+  { const a = pl(1, at(1, 0)), n = mk(-2, 1, at(0, 0), { monster: { id: 3415, grade: 5, level: 200, name: 'Nocturlabe', spells: [] } }), c = mk(-3, 1, at(0, 3), { monster: { id: 999, grade: 1, level: 1, name: 'Mob', spells: [] } }), b = pl(2, at(3, 0))
+    const f = setup([a, n, c, b], 1)
+    t('Nocturlabe : Tactique du Tic Tac posée au début du combat', (n.buffs || []).some(x => x.spellId === 3639))
+    B.loseLife(f, a, n, 300, 97)
+    t('Nocturlabe frappé au corps à corps : éclaboussure sur l’ennemi proche', b.life < 5000)
+    t('Nocturlabe : éclaboussure réduite sur son allié', c.life < 5000 && 5000 - c.life < 5000 - b.life) }
+  { const a = pl(1, at(0, 6)), g = mk(-4, 1, at(0, 0), { ap: 12, maxAp: 12, mp: 0, maxMp: 5, monster: { id: 3410, grade: 5, level: 200, name: 'Granduk', spells: [3622, 3623, 3624] } })
+    const f = setup([g, a], 1); f.timeline = [g, a]; f.turn = 0
+    await F._monsterTurn(f, g)
+    t('Granduk : Hibougie lancée à distance (érosion)', f.log.some(l => /Granduk lance Hibougie/.test(l.t || l))) }
   // ordre de jeu : équipes en alternance, en commençant par la plus haute initiative
   { const o = F._initiativeOrder([{ id: 1, team: 0, initiative: 500, isPlayer: true }, { id: 2, team: 0, initiative: 900, isPlayer: true }, { id: 3, team: 0, initiative: 100, isPlayer: true },
       { id: -1, team: 1, initiative: 1000 }, { id: -2, team: 1, initiative: 50 }]).map(f => f.id)

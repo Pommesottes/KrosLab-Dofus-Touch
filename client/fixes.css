@@ -88,3 +88,12 @@ body, html {
 /* Labo : écran d'actualités du client (1.75 : « MÀJ 1.75 : l'Aura des Bellaphones », lien « En savoir plus » vers le site
    d'Ankama) : il recouvrait le jeu à chaque connexion */
 .splashscreen-manager .SplashScreenNews { display: none !important; }
+
+/* Labo : menu principal sans « Changer de personnage » (et son sélecteur) ni « Déconnecter » : tout est local, un seul personnage
+   (la classe se change dans la page du labo). Restent Options et Revenir au jeu. */
+.window.globalWindow .windowBody > .container,
+.window.globalWindow .windowBody > .button:nth-child(3) { display: none !important; }
+.window.globalWindow { height: 165px !important; } /* 235 px avec les 4 boutons */
+
+/* Labo : boutons du panneau de contrôle sans objet ici : jauge personnalisée, affichage des noms, groupes de monstres */
+.MainControls .progressBarPrefBtn, .MainControls .nicknamesButton, .MainControls .monsterInfoButton { display: none !important; }

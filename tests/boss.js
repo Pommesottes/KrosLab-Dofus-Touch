@@ -4,7 +4,7 @@ const CELL_POS = []; { let sx = 0, sy = 0, cell = 0; for (let a = 0; a < 20; a++
 const dist = (a, b) => { const p = CELL_POS[a], q = CELL_POS[b]; return Math.abs(p.x - q.x) + Math.abs(p.y - q.y) }
 const F = require('../fight.js'), B = F._boss
 const cellOf = (x, y) => CELL_POS.findIndex(p => p.x === x && p.y === y)
-F.init({ T: (t, o) => ({ _type: t, ...o }), dist, cellPos: c => CELL_POS[c], coordToCell: (x, y) => cellOf(x, y), getClass, log() {}, info() {}, statsMessage: async () => ({ stats: {} }), parseLook: () => ({}), setLife() {} })
+F.init({ T: (t, o) => ({ _type: t, ...o }), dist, cellPos: c => CELL_POS[c], coordToCell: (x, y) => cellOf(x, y), getClass, log() {}, info() {}, statsMessage: async () => ({ stats: {} }), parseLook: () => ({}), setLife() {}, xpPreview: () => ({}) })
 const map = { cells: Array.from({ length: 560 }, () => ({ l: 3 })) }
 const mk = (id, team, cell, extra) => ({ id, team, cell, dir: 1, alive: true, life: 5000, maxLife: 5000, ap: 6, maxAp: 6, mp: 6, maxMp: 6,
   res: { neutral: 0, earth: 0, water: 0, air: 0, fire: 0 }, fixedRes: { neutral: 0, earth: 0, water: 0, air: 0, fire: 0 },
@@ -247,6 +247,31 @@ function setup(fighters) { const s = { send() {} }; const f = { id: 1, map, sess
     B.kill(f, a, gm)
     t('Grasmera morte : Grozilla en état Division', B.hasState(gz, 104))
   }
+  { // Cratère : Atomes Crochus (Grozilla, tour 5) → Masse Critique, Réaction en Chaîne : Apocalypse si Grasmera est à plus de 4 cases
+    const a = pl(1, at(0, 6)), gz = mon(-1, 3142, at(0, 0), 'Grozilla'), gm = mon(-2, 3143, at(6, 0), 'Grasmera')
+    gz.monster.spells = [3015, 2990, 2984, 2986, 2988]; gm.monster.spells = [3016, 2991, 2984, 2987, 2989]
+    const f = setup([gz, a, gm]); f.timeline = [gz, a, gm]; f.turn = 0
+    gz.ap = 12; gz.maxAp = 12; gz.mp = 0; f.round = 1
+    await F._monsterTurn(f, gz)
+    t('Cratère : pas d’Atomes Crochus avant le tour 5', !B.hasState(gz, 107))
+    f.round = 5; f.turn = 0; gz.ap = 12; gz.mp = 0; gz.cd = {}
+    await F._monsterTurn(f, gz)
+    t('Cratère : Atomes Crochus au tour 5 (Masse Critique)', B.hasState(gz, 107) && B.hasState(gm, 107))
+    t('Cratère : Réaction en Chaîne retardée d’un tour', !B.hasState(gm, 108))
+    f.round = 6; F._startOfTurn(f, gz)
+    t('Cratère : Grasmera loin → état Apocalypse', B.hasState(gm, 108))
+    const b = pl(3, at(0, 6)), gz2 = mon(-3, 3142, at(0, 0), 'Grozilla'), gm2 = mon(-4, 3143, at(2, 0), 'Grasmera')
+    gz2.monster.spells = gz.monster.spells; gm2.monster.spells = gm.monster.spells
+    const f2 = setup([gz2, b, gm2]); f2.timeline = [gz2, b, gm2]; f2.turn = 0; f2.round = 5; gz2.ap = 12; gz2.mp = 0
+    await F._monsterTurn(f2, gz2)
+    f2.round = 6; F._startOfTurn(f2, gz2)
+    t('Cratère : Grasmera proche → pas d’Apocalypse', B.hasState(gz2, 107) && !B.hasState(gm2, 108))
+    f.turn = 2; gm.ap = 12; gm.mp = 0
+    const ia = F._monsterTurn(f, gm); setTimeout(() => { if (!a.alive) f.phase = 'ended' }, 0)
+    for (let k = 0; k < 40 && a.alive; k++) await new Promise(r => setTimeout(r, 25))
+    f.phase = 'ended'; await ia
+    t('Cratère : Grasmera lance Apocalypse, l’équipe meurt', !a.alive)
+  }
   { // Damadrya
     const a = pl(1, at(0, 4)), d = mon(-1, 3972, at(0, 0), 'Damadrya')
     const f = setup([a, d])
@@ -310,4 +335,35 @@ function setup(fighters) { const s = { send() {} }; const f = { id: 1, map, sess
     sh.startCell = at(2, 2); a.cell = at(3, 5); sh.cell = at(0, 5); F._castSub(f, u, u.cell, 4253, 1)
     t('Shulshok : case de départ libérée par un monstre', rel(a.cell) === '0,5' && sh.cell !== at(0, 5))
   }
+  { // élèves du Dojo : Fangshu porte Souffle du Wukang (vidéo réelle : frappée, Wukang 7 → 8 et Wukin 6 → 5), Uchiwang Souffle du Wukin
+    const a = pl(1, at(0, 6)), h = mon(-1, 3924, at(0, 0), 'Hanshi'), fa = mon(-2, 3922, at(4, 0), 'Fangshu'), u = mon(-3, 3934, at(-4, 0), 'Uchiwang')
+    const f = setup([a, h, fa, u])
+    B.loseLife(f, a, fa, 50, 99); t('Dojo : Fangshu frappée, Wukang +1 et Wukin −1', B.hasState(fa, 451) && B.hasState(fa, 438))
+    B.loseLife(f, a, u, 50, 99); t('Dojo : Uchiwang frappée, Wukin +1 et Wukang −1', B.hasState(u, 440) && B.hasState(u, 449))
+  }
+  { // Katamashii (Sanctuaire des Âmes Égarées) : Rumeurs lancinantes → tous invulnérables ; un monstre déplacé (poussé,
+    // téléporté) met en Résonance (vulnérable) ses alliés en ligne et en Dissonance ceux en diagonale (l'inverse pour le Kaonashi)
+    const a = pl(1, at(0, -6)), K = mon(-1, 4411, at(0, 0), 'Katamashii'), E = mon(-2, 4401, at(-6, 3), 'Kaeneko'),
+      O = mon(-3, 4405, at(5, 0), 'Onirakam'), N = mon(-4, 4407, at(-6, -3), 'Kaonashi')
+    const f = setup([a, K, E, O, N])
+    t('Katamashii : toute l’équipe invulnérable au départ', [K, E, O, N].every(x => B.hasState(x, 56)))
+    t('Katamashii : esprits Intangibles (Spectrâme)', [E, O, N].every(x => B.hasState(x, 957)))
+    F._teleport(f, a, E, at(5, 4), 'test')
+    t('Kaeneko téléporté en ligne avec Onirakam : Résonance, vulnérable', B.hasState(O, 980) && !B.hasState(O, 56))
+    F._teleport(f, a, N, at(5, -4), 'test')
+    t('Onirakam en Dissonance : il perd la Résonance et redevient invulnérable', B.hasState(O, 981) && !B.hasState(O, 980) && B.hasState(O, 56))
+    F._teleport(f, a, N, at(9, 4), 'test')
+    t('Kaonashi déplacé en ligne avec le Kaeneko : Dissonance, pas de vulnérabilité', B.hasState(E, 981) && B.hasState(E, 56))
+    F._teleport(f, a, E, at(0, 4), 'test'); t('Kaeneko en ligne avec Katamashii : Résonance du Kaeneko, pas vulnérable', B.hasState(K, 982) && B.hasState(K, 56))
+    F._teleport(f, a, N, at(4, 4), 'test'); t('Kaonashi en diagonale de Katamashii : Résonance du Kaonashi', B.hasState(K, 983))
+    F._teleport(f, a, O, at(0, -3), 'test')
+    t('Onirakam en ligne : Résonance Absolue, Katamashii vulnérable', B.hasState(K, 985) && !B.hasState(K, 56))
+    const n0 = f.fighters.length
+    O.buffs = O.buffs.filter(b => b.state !== 56)
+    B.loseLife(f, a, O, 99999, 99)
+    const echo = f.fighters.slice(n0).find(x => x.monster && x.monster.id === 4473)
+    t('Onirakam mort : Écho Astral d’Onirakam invoqué', !O.alive && !!echo)
+    f.phase = 'ended'
+  }
+
 })().then(() => process.exit(process.exitCode || 0)) // la fin de combat lance des minuteries côté moteur
