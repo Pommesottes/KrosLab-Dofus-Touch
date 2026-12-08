@@ -2313,6 +2313,12 @@ async function monsterTurn(fight, f) {
   for (const sp of all.filter(sp => (BOSS_OPENERS[bossKind(f)] || []).includes(sp.id))) {
     if (alive() && !canCast(fight, f, sp.lvl, f.cell, f.cell, sp.id) && await castSpell(fight, f, sp.id, f.cell)) await sleep(1000)
   }
+  // sorts de mécanique lancés sur un boss allié dès qu'il est à portée (Raidboul : le Shushboul au contact d'Ul'Khan
+  // lui retire l'invulnérabilité et meurt ; vidéos réelles, étages 50 et 100)
+  for (const sp of all.filter(sp => ALLY_OPENERS[sp.id])) {
+    const boss = fight.fighters.find(x => x.alive && x.team === f.team && bossKind(x) === ALLY_OPENERS[sp.id])
+    if (boss && alive() && !canCast(fight, f, sp.lvl, f.cell, boss.cell, sp.id) && await castSpell(fight, f, sp.id, boss.cell)) await sleep(1000)
+  }
   const late = all.filter(sp => sp.lvl.effects.some(e => e.effectId === 1097))
   let spells = all.filter(sp => !late.includes(sp)), lastPhase = false
   // PA gardés pour l'illusion de fin de tour (Multicomte) : sinon les attaques les prennent tous et elle ne part jamais
@@ -2852,7 +2858,8 @@ function summon(fight, caster, cell, e) {
   const mineBombs = fight.fighters.filter(f => f.alive && f.summoner === caster.id && f.monster && DATA.bombs && DATA.bombs[f.monster.id]).length
   const maxBombs = 3 + ((caster.carac && caster.carac.bombLimit) || 0)
   if (isBomb && mineBombs >= maxBombs) return caster.isPlayer && G.info(fight.session, `Tu ne peux pas poser plus de ${maxBombs} bombes.`)
-  const limit = isBomb ? 99 : caster.isPlayer ? 1 + Math.max(0, (caster.carac.summons || 0)) : MAX_SUMMONS_MONSTER
+  // boss : pas de limite (Ul'Khan : 3 Shushus puis 3 Shushbouls de Shulshok, vidéos réelles)
+  const limit = isBomb ? 99 : caster.isPlayer ? 1 + Math.max(0, (caster.carac.summons || 0)) : bossKind(caster) ? 99 : MAX_SUMMONS_MONSTER
   if (mine >= limit) return caster.isPlayer && G.info(fight.session, "Tu ne peux pas invoquer plus de créatures.")
   const g = data.grades[Math.max(0, Math.min(data.grades.length, e.diceSide || 1) - 1)] || {}
   const lvl = levelOf(caster)
@@ -3051,7 +3058,9 @@ const BOSS_PASSIVES = { klime: [3485], frizz: [3517], nileza: [3545], sylargh: [
 // Tactique du Tic Tac (Nocturlabe) : frappé au corps à corps, il lance Eclaconique (éclaboussure 100 % sur ses ennemis, 50 % sur ses alliés,
 // cercle de 6) ; « Nocturlabe lance Tactique du Tic Tac » au début du combat dans une vidéo d’un combat réel (7 décembre 2026)
 const MONSTER_PASSIVES = { 3415: 3639, 3443: 3639,
+  3550: 4007, 3552: 4007, 3557: 4007, 4815: 4007, // Goulala (Marche des goules) des goules du Goulden Palace, vu dans une vidéo réelle
   4401: 8831, 4405: 8831, 4407: 8831 } // Spectrâme (Intangible) des esprits du Sanctuaire, lancé au début du combat dans une vidéo réelle
+const ALLY_OPENERS = { 4251: 'ulkhan' } // Raidboul des Shushbouls, lancé sur Ul'Khan
 const BOSS_OPENERS = { ulkhan: [4253], cratere: [2990] } // Atomes Crochus : Masse Critique puis Réaction en Chaîne (Apocalypse si Grasmera est à plus de 4 cases)
 // Glourséleste : un passif par version du boss, chacun visant son propre identifiant
 const GLOURS_PASSIVES = { 2864: 2511, 4347: 8285, 4745: 9617 }
@@ -3060,6 +3069,7 @@ const passivesOf = f => { const k = bossKind(f); return k === 'glourseleste' ? [
 // échange sa place à des tours précis, lève l'invulnérabilité de l'âme à 2 cases à son tour
 const SUMMON_PASSIVES = { 4072: 6146, 4074: 6142, 4076: 6148, 4078: 6150,
   3656: 4228, 3659: 4228, 3660: 4228, // Shushbouls d'Ul'Khan (Démon Doline : Offrande dans leur élément, au début de leur tour)
+  3551: 4007, // Groulme Serviss, invoqué par le Délégoule : Goulala comme les autres goules
   5379: 13535 } // Embryon d'Asalar (Zabelle) : Éclosion à la fin de son tour, remplacé par un rejeton d'Asalar tiré au sort
 function bossStart(fight) {
   for (const f of fight.fighters) f.startCell = f.cell // effet 784 : retour à la position de début de combat

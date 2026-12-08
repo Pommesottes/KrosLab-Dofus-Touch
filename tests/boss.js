@@ -308,6 +308,10 @@ function setup(fighters) { const s = { send() {} }; const f = { id: 1, map, sess
     for (let i = 0; i < 9; i++) B.loseLife(f2, a2, v2, 1, 99)
     B.bossTurnStart(f2, a2); B.loseLife(f2, a2, v2, 1, 99)
     t('compteur remis à zéro à chaque tour', !B.hasState(v2, 1020))
+    // vidéo : sous 50 % de vie, Dark Vlad reçoit 1800 de bouclier (3 tours) et 600 Puissance (Infini)
+    const a3 = pl(1, at(0, 3)), v3 = mon(-1, 4631, at(0, 0), 'Dark Vlad'); v3.monster.level = 300; const f3 = setup([a3, v3])
+    v3.life = 2600; B.loseLife(f3, a3, v3, 200, 99)
+    t('Dark Vlad sous 50 % : phase 2, 1800 de bouclier et Puissance (vidéo)', B.hasState(v3, 1024) && v3.shield === 1800 && v3.buffs.some(b => b.effectId === 138))
   }
 
   { // illusions (Multicomte, Roublardise)
@@ -337,6 +341,28 @@ function setup(fighters) { const s = { send() {} }; const f = { id: 1, map, sess
     const sh = f.fighters.find(x => x.monster && x.monster.id === 3655)
     sh.startCell = at(2, 2); a.cell = at(3, 5); sh.cell = at(0, 5); F._castSub(f, u, u.cell, 4253, 1)
     t('Shulshok : case de départ libérée par un monstre', rel(a.cell) === '0,5' && sh.cell !== at(0, 5))
+    // vidéos réelles (étages 50 et 100) : Aspiration au début de chaque tour d'Ul'Khan rapproche les Shushbouls ;
+    // au contact, un Shushboul lance Raidboul (Ul'Khan perd l'invulnérabilité, gagne une résistance permanente) et meurt
+    const bouls = () => f.fighters.filter(x => x.alive && x.monster && [3656, 3659, 3660].includes(x.monster.id))
+    for (const b of bouls()) { b.alive = false; f.fighters.splice(f.fighters.indexOf(b), 1) }
+    a.cell = at(0, 5); F._castSub(f, u, u.cell, 4253, 1)
+    t('Shulshok : trois Shushbouls', bouls().length === 3)
+    const d0 = bouls().map(b => dist(b.cell, u.cell))
+    turn()
+    const d1 = bouls().map(b => dist(b.cell, u.cell))
+    t('Aspiration au tour d\'Ul\'Khan : les Shushbouls se rapprochent', d1.every((d, i) => d < d0[i]))
+    const b0 = bouls()[0]; b0.cell = at(1, 0); f.timeline = [a, u, ...bouls()]; f.turn = f.timeline.indexOf(b0)
+    b0.ap = 6; await F._monsterTurn(f, b0).catch(e => console.log(e))
+    t('Shushboul au contact : Raidboul, Ul\'Khan vulnérable', !b0.alive && !B.hasState(u, 56))
+  }
+  { // Goulden Palace (vidéo réelle) : Goulala sur chaque goule ; frappée par un sort, les autres goules se rapprochent d'une case,
+    // au début de son tour, ses voisines gagnent 2 PM et 180 Puissance et sont soignées
+    const a = pl(1, at(0, 6)), gv = mon(-1, 3550, at(0, 0), 'Goulvernante'), gt = mon(-2, 3552, at(4, 0), 'Gouleton'), dl = mon(-3, 3557, at(-4, 0), 'Délégoule')
+    const f = setup([a, gv, gt, dl])
+    B.loseLife(f, a, gv, 50, 99)
+    t('Goulden : une goule frappée attire les autres (Marche des goules)', rel(gt.cell) === '3,0' && rel(dl.cell) === '-3,0')
+    gt.cell = at(1, 0); gt.life = 1000; F._startOfTurn(f, gv)
+    t('Goulden : au début de son tour, la voisine gagne 2 PM et 180 Puissance', gt.buffs.some(b => b.effectId === 138) && gt.life > 1000)
   }
   { // élèves du Dojo : Fangshu porte Souffle du Wukang (vidéo réelle : frappée, Wukang 7 → 8 et Wukin 6 → 5), Uchiwang Souffle du Wukin
     const a = pl(1, at(0, 6)), h = mon(-1, 3924, at(0, 0), 'Hanshi'), fa = mon(-2, 3922, at(4, 0), 'Fangshu'), u = mon(-3, 3934, at(-4, 0), 'Uchiwang')
