@@ -281,6 +281,9 @@ function setup(fighters) { const s = { send() {} }; const f = { id: 1, map, sess
     t('un coup fait descendre le compteur', B.hasState(a, 555) && !B.hasState(a, 556))
     B.loseLife(f, a, d, 10, 99)
     t('second coup : 4', B.hasState(a, 554))
+    a.cell = at(0, 1)
+    B.loseLife(f, a, d, 10, 99)
+    t('coup au corps à corps : Damadrya en Furie (vidéo)', B.hasState(d, 572))
   }
   { // Mucane
     const a = pl(1, at(1, 0)), m = mon(-1, 3652, at(0, 0), 'Mucane'), w = mon(-2, 999, at(-2, 0), 'Mob')
