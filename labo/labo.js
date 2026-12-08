@@ -838,7 +838,7 @@ async function refreshPreview() {
     // objets non portés : contraintes d'équipement (niveau, doublon, condition)
     slotProblems = Object.fromEntries((p.problems || []).map(x => [x.pos, x.why]))
     renderSlots()
-    const probs = (p.problems || []).map(x => `<li><b>${esc(x.name)}</b> n'est pas porté : ${esc(x.why)}</li>`).join('')
+    const probs = (p.problems || []).map(x => `<li><b>${esc(x.name)}</b> n'est pas porté : ${esc(x.why)}</li>`).join('') + (p.caps || []).map(x => `<li>Plafond de l'équipement : <b>${x.max} ${esc(x.name)}</b> au plus (${x.lost} perdu${x.lost > 1 ? 's' : ''})</li>`).join('')
     $('#equipProblems').innerHTML = probs; $('#equipProblems').hidden = !probs
     const pts = $('#memberPoints')
     pts.textContent = `${p.points.used} / ${p.points.total} points`

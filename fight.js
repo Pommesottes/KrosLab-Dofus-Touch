@@ -967,6 +967,15 @@ function zoneEfficiency(raw, center, cell) {
 }
 
 let lastRaw = null
+// Résistances de la cible, comme le client (_computeDamage) : fixes (et résistance critique) retirées d'abord, puis les %.
+// Un personnage (allié compris) ne dépasse pas 50 % en combat (MAX_RESISTANCE du client) ; les monstres vont jusqu'à 100 %.
+const MAX_RESIST_PLAYER = 50
+function resPct(t, el) { const r = (t.res && t.res[el]) || 0; return Math.min(t.isPlayer ? MAX_RESIST_PLAYER : 100, r) }
+function resist(t, el, v, extra = 0) {
+  v = v - ((t.fixedRes && t.fixedRes[el]) || 0) - extra
+  return Math.max(0, Math.floor(Math.max(0, v) * (100 - resPct(t, el)) / 100))
+}
+exports._resist = resist
 function computeDamage(caster, target, e, crit) {
   const [el, stat] = ELEMENT[e.effectId]
   const maxi = (caster.buffs || []).some(b => b.kind === 'maximize')
@@ -988,8 +997,7 @@ function computeDamage(caster, target, e, crit) {
     - (melee ? target.carac.meleeResist || 0 : target.carac.rangeResist || 0) - (caster.carac.finalMalus || 0) - (e._center === undefined ? target.carac.spellResist || 0 : 0)
   if (pct) v = Math.floor(v * Math.max(0, 100 + pct) / 100)
   lastRaw = { v, el, jet, crit: !!crit, pw: Math.max(0, caster.carac[stat]) + pow, fx: caster.carac.damages + ((caster.carac.elemDamages || {})[el] || 0) } // dommages avant les résistances de la cible : base des éclaboussures (1123 à 1128, client : damageWithoutResist)
-  v = Math.floor(v * (100 - Math.min(100, target.res[el])) / 100) - (target.fixedRes[el] || 0)
-  if (crit) v -= (target.carac && target.carac.critResist) || 0 // résistance critique : retirée des coups critiques
+  v = resist(target, el, v, crit ? (target.carac && target.carac.critResist) || 0 : 0) // résistance critique : retirée des coups critiques, avec les fixes
   return Math.max(0, v)
 }
 
@@ -1549,7 +1557,7 @@ function applyEffect(fight, caster, cell, e, crit, spellId) {
     }
     else if (id === 1094) { // x % des PV érodés de la cible, en dommages Feu
       const v = Math.floor((t.eroded || 0) * roll(e) / 100)
-      const dmg = Math.max(0, Math.floor(v * (100 - Math.min(100, t.res.fire || 0)) / 100) - (t.fixedRes.fire || 0))
+      const dmg = resist(t, 'fire', v)
       loseLife(fight, caster, t, dmg, 99)
     }
     else if (id === 1048 && !(e.duration > 0)) loseLife(fight, caster, t, Math.floor(t.life * roll(e) / 100), 100) // −% PV actuels
@@ -1558,7 +1566,7 @@ function applyEffect(fight, caster, cell, e, crit, spellId) {
       const base = missing ? caster.maxLife - caster.life : [1118, 1119, 1120, 1121, 1122].includes(id) ? caster.eroded || 0 : id >= 1092 && id <= 1096 ? t.eroded || 0 : caster.life
       const el = { 85: 'water', 86: 'earth', 87: 'air', 88: 'fire', 89: 'neutral', 672: 'neutral', 275: 'water', 276: 'earth', 277: 'air', 278: 'fire', 279: 'neutral', 1121: 'water', 1120: 'fire', 1118: 'neutral', 1119: 'air', 1122: 'earth', 1092: 'neutral', 1093: 'air', 1094: 'fire', 1095: 'water', 1096: 'earth' }[id]
       const v = Math.floor(base * roll(e) / 100)
-      loseLife(fight, caster, t, Math.max(0, Math.floor(v * (100 - Math.min(100, t.res[el] || 0)) / 100) - (t.fixedRes[el] || 0)), { neutral: 100, air: 98, water: 96, earth: 97, fire: 99 }[el])
+      loseLife(fight, caster, t, resist(t, el, v), { neutral: 100, air: 98, water: 96, earth: 97, fire: 99 }[el])
     }
     else if (id === 1207) { // vol dans le meilleur élément
       const best = [91, 92, 93, 94].map(el => ({ el, v: computeDamage(caster, t, { ...e, effectId: el, diceNum: avg(e), diceSide: 0, _spell: spellId, _at: cell }, crit) })).sort((a, b) => b.v - a.v)[0]
@@ -1589,7 +1597,7 @@ function applyEffect(fight, caster, cell, e, crit, spellId) {
     else if (id >= 1067 && id <= 1071) { // x % des PV de la cible
       const el = { 1067: 'earth', 1068: 'water', 1069: 'fire', 1070: 'air', 1071: 'neutral' }[id]
       const v = Math.floor(t.life * roll(e) / 100)
-      loseLife(fight, caster, t, Math.max(0, Math.floor(v * (100 - Math.min(100, t.res[el] || 0)) / 100) - (t.fixedRes[el] || 0)), { earth: 97, water: 96, fire: 99, air: 98, neutral: 100 }[el])
+      loseLife(fight, caster, t, resist(t, el, v), { earth: 97, water: 96, fire: 99, air: 98, neutral: 100 }[el])
     }
     else if (id === 2020) gainLife(fight, caster, t, Math.floor((caster.lastDamage || 0) * roll(e) / 100), 108) // splash de soin : x % des derniers dégâts subis par le lanceur
     else if (id === 50) carry(fight, caster, t)
@@ -1641,7 +1649,7 @@ function applyEffect(fight, caster, cell, e, crit, spellId) {
       const el = { 1124: 'neutral', 1125: 'air', 1126: 'fire', 1127: 'water', 1128: 'earth' }[id] || raw.el
       let v = Math.floor(raw.v * roll(e) / 100)
       if (e.rawZone) v = Math.floor(v * zoneEfficiency(e.rawZone, cell, t.cell) / 100)
-      v = Math.max(0, Math.floor(v * (100 - Math.min(100, t.res[el] || 0)) / 100) - (t.fixedRes[el] || 0))
+      v = resist(t, el, v)
       if (v > 0) loseLife(fight, caster, t, v, { neutral: 100, air: 98, water: 96, fire: 99, earth: 97 }[el])
     }
     else if (id === 2873) { // sort rejoué symétriquement à travers le Cadran
@@ -2043,7 +2051,7 @@ function damageRange(caster, target, e) {
   const [el, stat] = ELEMENT[e.effectId]
   const one = v => {
     v = Math.floor(v * (100 + Math.max(0, caster.carac[stat] || 0) + (caster.carac.power || 0) + (caster.carac.spellPower || 0)) / 100) + (caster.carac.damages || 0)
-    v = Math.floor(v * (100 - Math.min(100, target.res[el] || 0)) / 100) - (target.fixedRes[el] || 0)
+    v = resist(target, el, v)
     return Math.max(0, v)
   }
   return [one(e.diceNum || 0), one(Math.max(e.diceNum || 0, e.diceSide || 0))]
@@ -2097,7 +2105,7 @@ function simulate(fight, caster, sp, from, cell, main) {
           life(t, -Math.min(t.life, (a + b) / 2 * e.duration) * 0.75)
         } else if (id >= 1067 && id <= 1071 && trig === 'I') { // x % des PV de la cible (Légoglace du Stalak : jamais lancé avant)
           const el = { 1067: 'earth', 1068: 'water', 1069: 'fire', 1070: 'air', 1071: 'neutral' }[id]
-          const v = Math.max(0, Math.floor(Math.floor(t.life * avg(e) / 100) * (100 - Math.min(100, t.res[el] || 0)) / 100) - (t.fixedRes[el] || 0))
+          const v = resist(t, el, Math.floor(t.life * avg(e) / 100))
           damage(t, [v, v])
         } else if (id === 141 && trig === 'I') { // tue la cible (Fission de Grozilla, Fossoiement…)
           if (!hasState(t, 56)) life(t, -(t.life + (t.shield || 0)), 1)

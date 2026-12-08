@@ -409,5 +409,12 @@ const t = (name, ok) => { console.log(ok ? 'OK ' : 'ÉCHEC', name); if (!ok) pro
     const born = f.fighters.find(x => x.alive && x.monster && [5367, 5369, 5371, 5373, 5375].includes(x.monster.id))
     t('Zabelle : l’embryon éclot en rejeton d’Asalar sur sa case', emb && !emb.alive && born && born.cell === c) }
 
+  // ---- Résistances comme le client : fixes retirées avant les %, 50 % au plus pour un personnage en combat
+  { const R = fight._resist
+    t('Résistances : fixes avant les % (1000, 40 %, 100 fixes → 540)', R({ res: { fire: 40 }, fixedRes: { fire: 100 } }, 'fire', 1000) === 540)
+    t('Résistances : personnage plafonné à 50 % en combat', R({ isPlayer: true, res: { fire: 70 }, fixedRes: {} }, 'fire', 1000) === 500)
+    t('Résistances : monstre jusqu’à 100 %', R({ res: { fire: 100 }, fixedRes: {} }, 'fire', 1000) === 0 && R({ res: { fire: 70 }, fixedRes: {} }, 'fire', 1000) === 300)
+    t('Résistances : négatives sans plancher, résistance critique avec les fixes', R({ res: { air: -50 }, fixedRes: { air: 10 } }, 'air', 100, 10) === 120) }
+
   process.exit(process.exitCode || 0)
 })().catch(e => { console.error(e); process.exit(1) })

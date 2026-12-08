@@ -499,7 +499,7 @@ async function preview(body) {
   if (self && !s) return fail("Le jeu n'est pas ouvert.", 409)
   const def = { ...build(body), breed: Number(body.breed) || 1, sex: !!body.sex, lineage: Number(body.lineage) || 1 }
   if (!def.level) def.level = self ? s.character.level : Number(body.level) || 1
-  const { stats, breed: breedId, level, problems } = await X.getGame().labPreview(s, def, self)
+  const { stats, caps, breed: breedId, level, problems } = await X.getGame().labPreview(s, def, self)
   const breed = (await X.getClass('Breeds'))[breedId]
   const t = k => stats[k] ? stats[k].base + stats[k].additionnal + stats[k].objectsAndMountBonus : 0
   const caracs = {}
@@ -509,7 +509,7 @@ async function preview(body) {
     used += pointsCost(breed, k, stats[k].base)
   }
   const el = ['neutral', 'earth', 'fire', 'water', 'air']
-  return { level, points: { used, total: 5 * (level - 1) }, caracs, problems: problems || [],
+  return { level, points: { used, total: 5 * (level - 1) }, caracs, problems: problems || [], caps: caps || [],
     life: stats.maxLifePoints, ap: t('actionPoints'), mp: t('movementPoints'), range: t('range'), summons: t('summonableCreaturesBoost'),
     initiative: t('initiative') + t('strength') + t('intelligence') + t('chance') + t('agility'), prospecting: t('prospecting'),
     power: t('damagesBonusPercent'), damages: t('allDamagesBonus'), heal: t('healBonus'), crit: t('criticalHit'),

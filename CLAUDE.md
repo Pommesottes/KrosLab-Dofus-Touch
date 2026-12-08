@@ -84,6 +84,7 @@ Les fichiers sont à la racine de `dossier du projet`. Node.js, dépendances `pr
 - **Messages enrichis par le proxy d'Ankama.** Le client attend des champs absents du protocole : `fighters` dans la liste des tours (sinon la frise reste vide), `_scriptParams` dans les lancers de sort (animations, tirés de `scriptParams` dans `Spells.json`).
 - **Déplaçable ou téléportable** : `UNMOVABLE` (6, 97, 157) pour les poussées, `UNTELEPORTABLE` (6, 7, 97) pour les téléportations et échanges, comme le client. L'état 7 (Pesanteur) n'empêche pas la poussée.
 - **Dommages** : `computeDamage` ajoute les dommages fixes, ceux de l'élément (`elemDamages`, effets 422 à 430) et les dommages critiques (`critDamage`).
+- **Résistances** (8 décembre 2026, comme `_computeDamage` du client) : `resist` (fight.js) retire d'abord les résistances fixes (et la résistance critique sur un coup critique), puis les % ; un personnage (allié compris, `isPlayer`) est plafonné à **50 %** en combat (`MAX_RESISTANCE` du client), un monstre va jusqu'à 100 %, pas de plancher aux résistances négatives. Toutes les formules de dégâts passent par `resist` (avant : % puis fixes, sans plafond). **Plafonds de l'équipement** (message 255 du jeu) : 12 PA, 6 PM, 6 PO, 6 invocations au total et 35 % de résistance par élément venant de l'équipement (`equipCaps`, game.js, appliqué dans `statsMessage`, donc aussi en combat) ; le surplus est perdu et signalé dans l'aperçu de Préparer (« Plafond de l'équipement »). Les buffs de combat peuvent monter au-delà de 35 %, jusqu'à 50 %. Le client multiplie bonus infligés et subis (corps à corps, sorts…) au lieu de les additionner comme nous : écart de quelques points, non corrigé.
 - **Réduction de zone** : `zoneEfficiency`, comme `getShapeEfficiency` du client. 10 % par case sur 4 cases par défaut, précisé par la zone (`C5,1,20`). Appliquée après les caractéristiques et avant le combo.
 - **`DT` n'est pas un déclencheur** : pour le client, c'est un effet direct, comme `I`.
 - **Masques de cible** : mêmes règles que le client (`verifySpellEffectMask`). `a` inclut le lanceur s'il est dans la zone, `g` l'exclut ; `P`/`p` = lié ou non par invocation.
@@ -249,7 +250,7 @@ Les fichiers sont à la racine de `dossier du projet`. Node.js, dépendances `pr
   - `node tests/hare.js` : Comte Harebourg ;
   - `node tests/boss.js` : Klime, Frizz, Nileza, Sylargh, Cratère Minus, Dojo du Vent, Katamashii (signale ses `ÉCHEC` et renvoie 1) ;
   - `node tests/walls.js` : murs de bombes, poussées, masques ;
-  - `node tests/sorts.js` : déclencheurs, effets à retardement, effets directs, téléportations, règles 1.75, Camaraderie, Aura du Bellaphone (lignées, Don d'Aura, Ire), Aura et Éclosion de Zabelle, effets 1104 et 1120 ;
+  - `node tests/sorts.js` : déclencheurs, effets à retardement, effets directs, téléportations, règles 1.75, Camaraderie, Aura du Bellaphone (lignées, Don d'Aura, Ire), Aura et Éclosion de Zabelle, effets 1104 et 1120, résistances (ordre fixes puis %, plafond de 50 %) ;
   - `node tests/defis.js` : défis ajoutés le 29 novembre 2026, Acapella et score de l'Ascension (signale ses `ÉCHEC`) ;
   - `node tests/zones.js` : dessin des zones ;
   - `node tests/run.js "Nom du monstre" ["Monstre 2"]` : tour d'IA d'un monstre.

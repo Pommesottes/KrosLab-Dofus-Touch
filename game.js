@@ -263,6 +263,7 @@ async function statsMessage(c) {
   s.summonableMaximumBombs = charStat(3) // 3 bombes au plus (Roublard) ; à 0, le client grisait toutes les bombes
   for (const [k, v] of Object.entries(bonus)) if (s[k]) s[k] = { ...s[k], objectsAndMountBonus: v }
   const total = k => s[k].base + s[k].additionnal + s[k].objectsAndMountBonus
+  const caps = equipCaps(s)
   const life = 50 + 5 * (c.level - 1) + total('vitality')
   const current = currentLife(c, life)
   return {
@@ -274,8 +275,21 @@ async function statsMessage(c) {
       lifePoints: current, maxLifePoints: life, effectiveMaxLifePoints: life, lifeDebt: 0, accountSpellsPoints: 0,
       energyPoints: 10000, maxEnergyPoints: 10000,
       actionPointsCurrent: total('actionPoints'), movementPointsCurrent: total('movementPoints'), spellModifications: spellModsMsg(c), ...s
-    })
+    }), caps
   }
+}
+// Plafonds de l'équipement (message 255 du jeu) : 12 PA, 6 PM, 6 PO, 6 invocations au total, 35 % de résistance par élément
+// venant de l'équipement. En combat, les buffs peuvent monter les résistances d'un personnage jusqu'à 50 % (fight.js, resist).
+const EQUIP_CAPS = [['actionPoints', 12, 'PA', true], ['movementPoints', 6, 'PM', true], ['range', 6, 'PO', true], ['summonableCreaturesBoost', 6, 'invocations', true],
+  ...[['neutral', 'Neutre'], ['earth', 'Terre'], ['fire', 'Feu'], ['water', 'Eau'], ['air', 'Air']].map(([e, n]) => [e + 'ElementResistPercent', 35, '% de résistance ' + n, false])]
+function equipCaps(s) {
+  const out = []
+  for (const [k, max, name, total] of EQUIP_CAPS) {
+    const st = s[k]; if (!st) continue
+    const room = total ? max - st.base - st.additionnal : max
+    if (st.objectsAndMountBonus > room) { out.push({ key: k, max, name, lost: st.objectsAndMountBonus - Math.max(0, room) }); s[k] = { ...st, objectsAndMountBonus: Math.max(0, room) } }
+  }
+  return out
 }
 
 // ------------------------------------------------------------------ session
@@ -1279,7 +1293,8 @@ exports.labPreview = async function (s, def, isSelf) {
   else c = await exports.makeAlly(def, 0)
   c.base = def.base || {}; c.scroll = def.scroll || {}
   const v = await labValidate(c, labEntries(def.items)); c.labEquip = v.entries
-  return { stats: (await statsMessage(c)).stats, breed: c.breed, level: c.level, problems: v.problems }
+  const m = await statsMessage(c)
+  return { stats: m.stats, caps: m.caps, breed: c.breed, level: c.level, problems: v.problems }
 }
 
 // Recharge un état sauvegardé : on recharge proprement la carte, puis le combat reprend à l'instant choisi
