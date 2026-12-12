@@ -2263,7 +2263,13 @@ function aiGenerators(fight, f, spells, ctx) {
   }
   const attackScoreFrom = cell => { const b = bestCast(fight, f, spells, cell, 'attack', ctx); return b ? b.score : null }
   return {
-    revive: cast('revive'), boostSelf: cast('boostSelf'), boostAllies: cast('boostAllies'), heal: cast('heal'), debuff: cast('debuff'), invoke: cast('invoke'), attack: cast('attack'),
+    revive: cast('revive'), boostSelf: cast('boostSelf'), boostAllies: cast('boostAllies'), heal: cast('heal'), debuff: cast('debuff'), invoke: cast('invoke'),
+    // un bond qui frappe (Pligeon) passe après les autres attaques : il éloigne souvent du corps à corps
+    attack: () => {
+      const walkOnly = spells.filter(sp => !sp.lvl.effects.some(e => e.effectId === 4 && !e.isPreview))
+      const b = (walkOnly.length < spells.length && bestCast(fight, f, walkOnly, f.cell, 'attack', ctx)) || bestCast(fight, f, spells, f.cell, 'attack', ctx)
+      return b && { type: 'cast', ...b }
+    },
     // se placer là où la meilleure attaque est possible (seulement si on ne peut pas déjà frapper d'ici)
     moveToAttack: () => attackScoreFrom(f.cell) !== null ? null : moveTo((cell, path) => attackScoreFrom(cell), 'attack')(),
     // tactique : frapper depuis la case la plus sûre parmi les bonnes
@@ -2306,6 +2312,38 @@ function aiGenerators(fight, f, spells, ctx) {
           const apLeft = f.ap - sp.lvl.apCost
           const canHit = spells.some(a => a.lvl.apCost <= apLeft && a.lvl.effects.some(x => ELEMENT[x.effectId]) && a.lvl.range >= d && (a.lvl.minRange || 0) <= d)
           const score = (canHit ? 100 : 0) - d
+          if (!best || score > best.score) best = { sp, cell, score }
+        }
+      }
+      if (!best) return null
+      ctx.moved.tp = true
+      return { type: 'cast', sp: best.sp, cell: best.cell }
+    },
+    // bond en début de tour (Pligeon du Dodox) : si la marche seule ne lui permet pas de frapper avec un autre sort, il bondit
+    // d'abord vers l'ennemi, puis marche et frappe ; s'il peut frapper en marchant, il garde le bond pour la fin du tour
+    // (retour de l'utilisateur, 12 décembre 2026 ; avant, il marchait puis bondissait)
+    leapFirst: () => {
+      if (ctx.moved.tp || Object.keys(ctx.moved).length || hasState(f, 7) || hasState(f, 6)) return null // avant toute marche (un sort sur soi avant, comme Duvet Téran, ne compte pas)
+      const isTp = sp => sp.lvl.effects.some(e => e.effectId === 4 && !e.isPreview)
+      const tps = spells.filter(sp => isTp(sp) && f.ap >= sp.lvl.apCost)
+      const hits = spells.filter(sp => !isTp(sp) && sp.lvl.effects.some(e => ELEMENT[e.effectId] && !e.isPreview))
+      if (!tps.length || !hits.length) return null
+      if (bestCast(fight, f, hits, f.cell, 'attack', ctx)) return null
+      const walk = [...reachable(fight, f).keys()]
+      if (walk.some(c => bestCast(fight, f, hits, c, 'attack', ctx))) return null
+      const es = enemies()
+      if (!es.length) return null
+      const distTo = c => Math.min(...es.map(e => G.dist(e.cell, c)))
+      const walkBest = Math.min(distTo(f.cell), ...walk.map(distTo))
+      let best = null
+      for (const sp of tps) {
+        const apLeft = f.ap - sp.lvl.apCost
+        for (let cell = 0; cell < 560; cell++) {
+          if (occupied(fight, cell) || !fightWalkable(fight.map, cell) || canCast(fight, f, sp.lvl, f.cell, cell, sp.id)) continue
+          const d = distTo(cell), after = Math.max(1, d - f.mp) // distance après la marche qui suit le bond
+          if (after >= walkBest) continue
+          const canHit = hits.some(a => a.lvl.apCost <= apLeft && maxRangeOf(a.lvl, f) >= after && (a.lvl.minRange || 0) <= after)
+          const score = (canHit ? 1000 : 0) - after * 10 - d
           if (!best || score > best.score) best = { sp, cell, score }
         }
       }
@@ -2363,7 +2401,7 @@ function aiPlanOf(profile, g) {
     case 'blocking': return ['teleportNearEnemy', 'blockNearestEnemy', 'debuff', 'boostSelf', 'attack']
     case 'meleeOrFlee': return ['boostSelf', 'moveToAttack', 'attack', 'debuff', 'invoke', 'boostAllies', 'meleeOrFlee']
     case 'fixed': return ['boostSelf', 'attack', 'invoke', 'boostAllies', 'heal', 'debuff']
-    default: return ['boostSelf', g.hasDistanceSpell() && 'moveToAttack', 'attack', 'debuff', 'attractEnemy', 'teleportNearEnemy', 'moveNearEnemy', 'invoke', 'boostAllies', 'heal']
+    default: return ['boostSelf', 'leapFirst', g.hasDistanceSpell() && 'moveToAttack', 'attack', 'debuff', 'attractEnemy', 'teleportNearEnemy', 'moveNearEnemy', 'invoke', 'boostAllies', 'heal']
   }
 }
 

@@ -260,6 +260,18 @@ function setup(fighters) { const s = { send() {} }; const f = { id: 1, map, sess
     B.kill(f, a, gm)
     t('Grasmera morte : Grozilla en état Division', B.hasState(gz, 104))
   }
+  { // Dodox : Pligeon en début de tour s'il ne peut pas frapper en marchant, sinon marche, frappe, et bond en fin de tour
+    const order = f => f.log.map(l => l.t).filter(x => /^Dodox (lance (Pligeon|Picorection)|se déplace)/.test(x)).map(x => /Pligeon/.test(x) ? 'bond' : /Picorection/.test(x) ? 'coup' : 'marche')
+    const turn = async (dx) => {
+      const a = pl(1, at(0, 0)), d = mon(-1, 3394, at(dx, 0), 'Dodox'); d.monster.spells = [3532, 3534]
+      const f = setup([d, a]); f.timeline = [d, a]; f.turn = 0; d.ap = 12; d.maxAp = 12; d.mp = 5; d.maxMp = 5
+      await F._monsterTurn(f, d); return order(f)
+    }
+    const far = await turn(9), near = await turn(5)
+    t('Dodox loin : bond d’abord, puis marche', far[0] === 'bond' && far[1] === 'marche')
+    t('Dodox à portée de marche : marche et frappe avant le bond', near[0] === 'marche' && near[1] === 'coup' && near.indexOf('bond') !== 1)
+    console.log('  ordre loin :', far.join(' → '), '| ordre proche :', near.join(' → '))
+  }
   { // Cratère : Atomes Crochus (Grozilla, tour 5) → Masse Critique, Réaction en Chaîne : Apocalypse si Grasmera est à plus de 4 cases
     const a = pl(1, at(0, 6)), gz = mon(-1, 3142, at(0, 0), 'Grozilla'), gm = mon(-2, 3143, at(6, 0), 'Grasmera')
     gz.monster.spells = [3015, 2990, 2984, 2986, 2988]; gm.monster.spells = [3016, 2991, 2984, 2987, 2989]
