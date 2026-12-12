@@ -1048,7 +1048,9 @@ function loseLife(fight, source, target, amount, effectId) {
   const melee = G.dist(source.cell, target.cell) <= 1
   const wasInvulnerable = hasState(target, 56) // le coup qui déclenche une vulnérabilité (Harebourg) reste absorbé
   bossOnHit(fight, source, target)
-  if (wasInvulnerable && amount > 0) { // les passifs de boss réagissent aux coups même s'ils sont absorbés
+  // dommages renvoyés (107) : pas une attaque, ils ne déclenchent rien chez celui qui les reçoit (le client lie les déclencheurs aux
+  // effets d'un sort ; Glace de pic de Missiz Frizz attirait le joueur qui avait du renvoi quand elle le frappait)
+  if (wasInvulnerable && amount > 0 && !fight._reflecting) { // les passifs de boss réagissent aux coups même s'ils sont absorbés
     fight._lastHit = amount; fight._lastHitEffect = effectId; fight._lastRaw = lastRaw || { v: amount, el: 'neutral' }; lastRaw = null
     fireTriggers(fight, target, damageEvent(fight, source, target, effectId), source)
   }
@@ -1107,7 +1109,7 @@ function loseLife(fight, source, target, amount, effectId) {
   if (target.life <= 0) kill(fight, source, target)
   // un coup élémentaire entièrement résisté (0 PV) déclenche quand même « dommages subis » : Offrande des Shushbouls
   // (500 % de résistance dans leur élément, frappées dans cet élément pour en prendre le contrôle)
-  else if (loss > 0 || (!wasInvulnerable && ELEMENT[effectId] && source !== target)) fireTriggers(fight, target, damageEvent(fight, source, target, effectId), source)
+  else if (!fight._reflecting && (loss > 0 || (!wasInvulnerable && ELEMENT[effectId] && source !== target))) fireTriggers(fight, target, damageEvent(fight, source, target, effectId), source)
   return loss
 }
 function gainLife(fight, source, target, amount, effectId) {
@@ -2616,6 +2618,10 @@ function addBuff(fight, caster, target, e, spellId) {
     if (!v) return
     // retrait de PA/PM à durée : limité à ce qu'il reste
     base.stat = stat; base.delta = isBoost ? v : -v; base.kind = 'stat'
+    if (e._noStack) for (const old of target.buffs.filter(x => x.kind === 'stat' && x.spellId === spellId && x.effectId === id && x.sourceId === caster.id)) {
+      removeBuff(target, old, fight)
+      s.send('GameActionFightDispelBoostMessage', { actionId: 951, sourceId: caster.id, targetId: target.id, boostUID: old.uid })
+    }
     if (!isBoost && ['actionPoints', 'movementPoints', 'range'].includes(stat)) chRemoval(fight, caster, target, stat === 'actionPoints' ? 'ap' : stat === 'movementPoints' ? 'mp' : 'range')
     target.buffs.push(base)
     applyStat(target, stat, base.delta, 1)
@@ -2810,7 +2816,10 @@ function runTriggers(fight, f, list, source) {
       if (b.e.effectId === 1017 && source) { castSub(fight, f, source.cell, b.e.diceNum, b.e.diceSide || 1); continue }
       const wide = /^(A|a|C63)/.test(b.e.rawZone || '')
       if (b.e._retarget) { const e2 = { ...b.e, triggers: 'I' }; delete e2._retarget; applyEffect(fight, src, f.cell, e2, false, b.spellId); continue }
-      applyEffect(fight, src, f.cell, { ...b.e, triggers: 'I', ...(wide ? { _targets: [f] } : {}) }, false, b.spellId)
+      // caractéristique déclenchée à durée −1 (durée du déclencheur, pas de l'effet) : 1 tour, non cumulable (passif de Missiz Frizz :
+      // « +100 dommages pendant 1 tour s'ils sont touchés (non cumulable) », Papycha ; avant, permanent et cumulé à chaque coup)
+      const once = b.e.duration === -1 && STAT[b.e.effectId] ? { duration: 1, _noStack: true } : {}
+      applyEffect(fight, src, f.cell, { ...b.e, triggers: 'I', ...once, ...(wide ? { _targets: [f] } : {}) }, false, b.spellId)
     } finally { fight._depth--; fight._trigBy = trigBy }
     if (!f.alive) break
   }

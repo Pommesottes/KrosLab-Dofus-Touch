@@ -132,6 +132,18 @@ function setup(fighters) { const s = { send() {} }; const f = { id: 1, map, sess
     t('dommages de poussée : mort', !c.alive)
   }
 
+  { // Frizz : +100 dommages quand elle est touchée à distance, 1 tour, non cumulable (Papycha)
+    const a = pl(1, at(1, 3)), fr = mon(-1, 3391, at(6, 0), 'Frizz')
+    const f = setup([a, fr]); const d0 = fr.carac.damages
+    B.loseLife(f, a, fr, 100, 99); B.loseLife(f, a, fr, 100, 99)
+    const bs = fr.buffs.filter(b => b.kind === 'stat' && b.effectId === 112)
+    t('Frizz : +100 dommages après un coup à distance', fr.carac.damages - d0 === 100)
+    t('Frizz : pas de cumul sur deux coups', bs.length === 1)
+    t('Frizz : bonus d’un tour, pas permanent', bs.length === 1 && bs[0].turns === 1)
+    const r = pl(2, at(3, 0)); r.carac.reflect = 50; const f2 = setup([r, mon(-2, 3391, at(6, 0), 'Frizz')])
+    B.loseLife(f2, f2.fighters[1], r, 200, 99)
+    t('Frizz : ses dommages renvoyés ne déclenchent pas Glace de pic', rel(r.cell) === '3,0' && !B.hasState(r, 153))
+  }
   { // Sylargh : résurrection et zombies
     const a = pl(1, at(-6, 6)), s = mon(-1, 3409, at(0, 0), 'Sylargh'), m = mon(-2, 999, at(1, 0), 'Mob')
     const f = setup([a, s, m]); t('Sylargh invulnérable', B.hasState(s, 56))
