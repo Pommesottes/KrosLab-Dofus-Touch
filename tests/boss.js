@@ -137,9 +137,10 @@ function setup(fighters) { const s = { send() {} }; const f = { id: 1, map, sess
     const f = setup([a, fr]); const d0 = fr.carac.damages
     B.loseLife(f, a, fr, 100, 99); B.loseLife(f, a, fr, 100, 99)
     const bs = fr.buffs.filter(b => b.kind === 'stat' && b.effectId === 112)
-    t('Frizz : +100 dommages après un coup à distance', fr.carac.damages - d0 === 100)
-    t('Frizz : pas de cumul sur deux coups', bs.length === 1)
-    t('Frizz : bonus d’un tour, pas permanent', bs.length === 1 && bs[0].turns === 1)
+    t('Frizz : +100 dommages après deux coups, sans cumul', fr.carac.damages - d0 === 100 && bs.length === 1)
+    t('Frizz : bonus d’un tour, pas permanent', bs.every(b => b.turns === 1))
+    const fa = setup([pl(3, at(3, 0)), mon(-3, 3391, at(6, 0), 'Frizz')]); B.loseLife(fa, fa.fighters[0], fa.fighters[1], 100, 99)
+    t('Glace de pic nommée dans le journal', fa.log.some(l => /Glace de pic se déclenche/.test(l.t)))
     const r = pl(2, at(3, 0)); r.carac.reflect = 50; const f2 = setup([r, mon(-2, 3391, at(6, 0), 'Frizz')])
     B.loseLife(f2, f2.fighters[1], r, 200, 99)
     t('Frizz : ses dommages renvoyés ne déclenchent pas Glace de pic', rel(r.cell) === '3,0' && !B.hasState(r, 153))

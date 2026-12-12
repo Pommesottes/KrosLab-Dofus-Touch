@@ -35,7 +35,7 @@ const invisible = (f, x) => F._applyEffect(f, x, x, { effectId: 150, diceNum: 0,
     t('le monstre le trouve et le frappe', s.life < 5000)
   }
   { // 1 PM dépensé : sa case de départ ou une voisine
-    const s = pl(1, at(0, 0)), m = mon(-1, at(4, 0))
+    const s = pl(1, at(0, 0)), m = mon(-1, at(3, 0)) // à 3 PM de chaque case possible : la case supposée est toujours atteignable
     const f = setup([s, m]); invisible(f, s)
     F._moveFighter(f, s, [at(0, 0), at(0, 1)])
     const cand = F._invisCandidates(f, s)

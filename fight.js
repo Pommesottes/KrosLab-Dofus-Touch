@@ -2812,6 +2812,9 @@ function runTriggers(fight, f, list, source) {
     if (source) fight._trigBy = source.id // masque O : celui qui a provoqué le déclenchement
     try {
       fight.session.send('GameActionFightTriggerEffectMessage', { actionId: b.effectId, sourceId: src.id, targetId: f.id, effectId: b.effectId })
+      // sort lancé par un déclencheur (Glace de pic de Missiz Frizz…) : nommé dans le journal, sinon on ne voyait que ses effets
+      const subName = [792, 793, 1017].includes(b.e.effectId) && DATA && DATA.spells[b.e.diceNum] && DATA.spells[b.e.diceNum].nameId
+      if (subName) journal(fight, `  ${nameOf(f)} : ${subName} se déclenche`)
       // effet posé sur toute la carte : à chaque déclenchement, il ne vise que celui à qui c'est arrivé
       if (b.e.effectId === 1017 && source) { castSub(fight, f, source.cell, b.e.diceNum, b.e.diceSide || 1); continue }
       const wide = /^(A|a|C63)/.test(b.e.rawZone || '')
