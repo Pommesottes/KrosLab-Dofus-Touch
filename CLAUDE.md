@@ -89,7 +89,8 @@ Les fichiers sont à la racine de `dossier du projet`. Node.js, dépendances `pr
 - **`DT` n'est pas un déclencheur** : pour le client, c'est un effet direct, comme `I`.
 - **Masques de cible** : mêmes règles que le client (`verifySpellEffectMask`). `a` inclut le lanceur s'il est dans la zone, `g` l'exclut ; `P`/`p` = lié ou non par invocation.
 - **Poussées et attirances de sort** : comme le client (`_pullPushEffects`), dans `spellPushDir`. Référence : case visée pour les zones à taille minimale, sinon lanceur ; cible au centre : lanceur. `diceSide` n'est pas un dé mais un mode (1 à 4). Diagonale exacte : 2 de force par case ; sinon axe le plus proche.
-- **IA façon Araknemu.** Chaque lancer possible est simulé puis noté selon le profil du monstre. « Ramener un allié mort » passe en premier. Les ennemis invisibles sont ignorés.
+- **IA façon Araknemu.** Chaque lancer possible est simulé puis noté selon le profil du monstre. « Ramener un allié mort » passe en premier.
+- **Invisibilité** (12 décembre 2026, demandé par l'utilisateur) : les monstres connaissent la **dernière position** d'un invisible (`f.invis` : case où il disparaît, où il se révèle en lançant un sort, ou où il est touché) et les **PM qu'il dépense en marchant** (`moveFighter`), pas sa destination. Cases possibles (`invisCandidates`) : à portée de marche de cette position, sans les cases déjà frappées dans le vide (`miss`). Une poussée, une attirance ou une téléportation subie n'est pas comptée : les monstres ne l'anticipent pas. Pendant que l'IA réfléchit, l'invisible est posé sur une case supposée tirée au hasard parmi les possibles (`ghostsOn`/`ghostsOff`, gardée pour le tour du monstre), vraie case rendue avant chaque action ; un coup dans le vide écarte la case. Un sort lancé révèle sa case (`GameActionFightInvisibleDetectedMessage`), sauf s'il ne fait que poser des pièges (effet 400) ou si `hideCast` (`silentSpell`, lancé en `silentCast`) ; un coup d'arme révèle aussi. Être touché localise (hypothèse, à confirmer en jeu). Testé dans `tests/invisible.js`.
 - **Rechargement d'un état** : il passe d'abord par le mode hors combat. Ordre : `labRestore` → CurrentMap → MapInformationsRequest → `fight.restore`. Ensuite :
   - le message de reprise doit contenir `spellCasts: []` et `slavesInfo: []`, sinon le client plante (`_restoreSpellInfos`) ;
   - `TurnResume` est envoyé 1,5 s plus tard, sinon le joueur ne peut plus agir.
@@ -251,6 +252,7 @@ Les fichiers sont à la racine de `dossier du projet`. Node.js, dépendances `pr
   - `node tests/boss.js` : Klime, Frizz, Nileza, Sylargh, Cratère Minus, Dojo du Vent, Katamashii (signale ses `ÉCHEC` et renvoie 1) ;
   - `node tests/walls.js` : murs de bombes, poussées, masques ;
   - `node tests/sorts.js` : déclencheurs, effets à retardement, effets directs, téléportations, règles 1.75, Camaraderie, Aura du Bellaphone (lignées, Don d'Aura, Ire), Aura et Éclosion de Zabelle, effets 1104 et 1120, résistances (ordre fixes puis %, plafond de 50 %) ;
+  - `node tests/invisible.js` : invisibilité (cases possibles, poussée non anticipée, sorts qui révèlent, IA qui frappe au hasard) ;
   - `node tests/defis.js` : défis ajoutés le 29 novembre 2026, Acapella et score de l'Ascension (signale ses `ÉCHEC`) ;
   - `node tests/zones.js` : dessin des zones ;
   - `node tests/run.js "Nom du monstre" ["Monstre 2"]` : tour d'IA d'un monstre.

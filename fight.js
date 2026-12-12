@@ -1082,7 +1082,7 @@ function loseLife(fight, source, target, amount, effectId) {
   const shieldLoss = Math.min(target.shield || 0, amount)
   if (shieldLoss) { target.shield -= shieldLoss; amount -= shieldLoss }
   const loss = Math.min(target.life, amount)
-  if (loss > 0 || shieldLoss > 0) chHurt(fight, target)
+  if (loss > 0 || shieldLoss > 0) { chHurt(fight, target); if (target.invis) invisSeen(fight, target) } // un invisible touché est localisé
   target.life -= loss
   target.lastDamage = loss
   if (loss > 0) { fight._lastHit = loss; fight._lastHitEffect = effectId; fight._lastRaw = lastRaw || { v: loss, el: 'neutral' }; lastRaw = null }
@@ -1702,6 +1702,7 @@ async function castWeapon(fight, caster, cell) {
   const list = crit ? level.criticalEffect : level.effects
   const target = fight.fighters.find(f => f.alive && f.cell === cell)
   caster.dir = dirTo(caster.cell, cell, caster.dir)
+  if (isInvisible(caster)) invisSeen(fight, caster)
   sequence(s, caster.id, 1, 0, () => {
     s.send('GameActionFightCloseCombatMessage', { actionId: 300, sourceId: caster.id, targetId: target ? target.id : 0, destinationCellId: cell,
       critical: crit ? 2 : 1, silentCast: false, verboseCast: true, weaponGenericId: w.gid })
@@ -1741,9 +1742,11 @@ async function castSpell(fight, caster, spellId, cell) {
   const target = fight.fighters.find(f => f.alive && f.cell === cell)
   if (target) { caster.castsOn = caster.castsOn || {}; const k = spellId + ':' + target.id; caster.castsOn[k] = (caster.castsOn[k] || 0) + 1 }
   caster.dir = dirTo(caster.cell, cell, caster.dir)
+  const silent = isInvisible(caster) && silentSpell(level)
+  if (isInvisible(caster) && !silent) invisSeen(fight, caster)
   sequence(s, caster.id, 1, 0, () => {
     s.send('GameActionFightSpellCastMessage', { actionId: 300, sourceId: caster.id, targetId: target ? target.id : 0, destinationCellId: cell,
-      critical: crit ? 2 : 1, silentCast: false, verboseCast: true, spellId, spellLevel: grade, portalsIds: [], _scriptParams: scriptParams(spell, crit) })
+      critical: crit ? 2 : 1, silentCast: silent, verboseCast: true, spellId, spellLevel: grade, portalsIds: [], _scriptParams: scriptParams(spell, crit) })
     chCast(fight, caster, spellId)
     audit(fight, { k: 'cast', c: caster.id, sp: spellId, g: grade, cell, from: caster.cell, tg: target ? target.id : null, crit })
     const prevSpell = fight._castSpell; fight._castSpell = spellId
@@ -1846,6 +1849,60 @@ exports.castOnTarget = async function (s, spellId, targetId) {
 // d'une case d'où il peut frapper (ou au plus près), puis réessaie.
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 const MOVE_DIRS = [[1, 0], [0, -1], [-1, 0], [0, 1]] // en combat : pas de diagonale
+
+// =================================================================== INVISIBILITÉ : ce que savent les ennemis
+// Un invisible reste localisé à sa dernière position connue (devenir invisible, lancer un sort qui le révèle, être touché).
+// Les ennemis voient ensuite les PM qu'il dépense en marchant, pas où il va : les cases possibles sont celles à portée de
+// marche de cette position. Une poussée, une attirance ou une téléportation subie ne compte pas : ils ne l'anticipent pas.
+const isInvisible = x => (x.buffs || []).some(b => b.kind === 'invisible')
+// Sort qui ne révèle pas son lanceur : il ne fait que poser des pièges (400), ou les données le cachent (hideCast)
+function silentSpell(level) {
+  const fx = ((level && level.effects) || []).filter(e => !e.isPreview)
+  return !!level && (!!level.hideCast || (fx.length > 0 && fx.every(e => e.effectId === 400)))
+}
+function invisSeen(fight, x, show = true) {
+  if (!x.alive || !isInvisible(x)) return
+  x.invis = { cell: x.cell, mp: 0, miss: [] }
+  if (show) fight.session.send('GameActionFightInvisibleDetectedMessage', { actionId: 0, sourceId: x.id, targetId: x.id, cellId: x.cell })
+}
+function invisCandidates(fight, x) {
+  const k = x.invis
+  if (!k) return []
+  const blocked = new Set(fight.fighters.filter(y => y.alive && y !== x && !isInvisible(y)).map(y => y.cell))
+  const seen = new Set([k.cell])
+  let front = [k.cell]
+  for (let i = 0; i < k.mp && front.length; i++) {
+    const next = []
+    for (const c of front) {
+      const p = P(c)
+      for (const [dx, dy] of MOVE_DIRS) {
+        const n = cellAt(p.x + dx, p.y + dy)
+        if (n < 0 || seen.has(n) || !fightWalkable(fight.map, n) || blocked.has(n)) continue
+        seen.add(n); next.push(n)
+      }
+    }
+    front = next
+  }
+  return [...seen].filter(c => !blocked.has(c) && !k.miss.includes(c))
+}
+// Pendant que l'IA réfléchit, chaque ennemi invisible est mis sur une case supposée (tirée au hasard parmi les possibles,
+// gardée pour le tour du monstre tant qu'elle n'est pas écartée) ; ses vraies cases sont rendues avant d'agir.
+function ghostsOn(fight, f, ctx) {
+  const out = []
+  for (const x of fight.fighters.filter(x => x.alive && x.team !== f.team && isInvisible(x) && x.invis)) {
+    const cand = invisCandidates(fight, x)
+    if (!cand.length) continue
+    ctx.guess = ctx.guess || {}
+    if (!cand.includes(ctx.guess[x.id])) ctx.guess[x.id] = cand[Math.floor(Math.random() * cand.length)]
+    out.push([x, x.cell]); x.cell = ctx.guess[x.id]; x._ghost = true
+  }
+  return out
+}
+function ghostsOff(list) { for (const [x, cell] of list) { x.cell = cell; delete x._ghost } }
+const seenByAi = (x, f) => x.team === f.team || !isInvisible(x) || !!x._ghost
+exports._invisCandidates = invisCandidates
+exports._invisSeen = invisSeen
+exports._silentSpell = silentSpell
 
 function reachable(fight, f) {
   const out = new Map([[f.cell, [f.cell]]])
@@ -1978,6 +2035,7 @@ function moveFighter(fight, f, path) {
   sequence(s, f.id, SEQ_MOVE, 5, () => {
     s.send('GameMapMovementMessage', { keyMovements: path, actorId: f.id })
     f.mp -= cost
+    if (f.invis) f.invis.mp += cost
     painFor(fight, f, 'mp', cost)
     f.dir = dirTo(path[path.length - 2], path[path.length - 1], f.dir)
     f.prevCell = f.cell
@@ -2094,7 +2152,7 @@ function simulate(fight, caster, sp, from, cell, main) {
       }
       // un ennemi invisible n'est pas vu : l'IA ne compte pas sur lui
       const targets = targetsFor(fight, caster, zoneCells(fight, caster, cell, e.rawZone), e.targetMask)
-        .filter(t => t.team === caster.team || !(t.buffs || []).some(b => b.kind === 'invisible'))
+        .filter(t => seenByAi(t, caster))
       const trig = e.triggers || 'I'
       for (const t of targets) {
         if (ELEMENT[id] && trig === 'I' && !(e.duration > 0)) {
@@ -2158,7 +2216,7 @@ const AI_RATE = {
 // Meilleur lancer d'un type depuis une case
 function bestCast(fight, f, spells, from, kind, ctx) {
   let best = null
-  const alive = fight.fighters.filter(x => x.alive && (x.team === f.team || !(x.buffs || []).some(b => b.kind === 'invisible')))
+  const alive = fight.fighters.filter(x => x.alive && seenByAi(x, f))
   for (const sp of spells) {
     if (f.ap < sp.lvl.apCost) continue
     const isSummon = sp.lvl.effects.some(e => SUMMON_EFFECTS.has(e.effectId))
@@ -2182,7 +2240,7 @@ function bestCast(fight, f, spells, from, kind, ctx) {
 
 // Générateurs : chacun renvoie une action à faire maintenant, ou rien
 function aiGenerators(fight, f, spells, ctx) {
-  const visible = x => !(x.buffs || []).some(b => b.kind === 'invisible')
+  const visible = x => seenByAi(x, f)
   const enemies = () => fight.fighters.filter(x => x.alive && x.team !== f.team && visible(x))
   const allies = () => fight.fighters.filter(x => x.alive && x.team === f.team && x !== f)
   const nearest = (list, cell) => list.slice().sort((a, b) => G.dist(a.cell, cell) - G.dist(b.cell, cell))[0]
@@ -2335,8 +2393,9 @@ async function monsterTurn(fight, f) {
     (sp.lvl.statesRequired || []).every(st => hasState(f, st)) && !(sp.lvl.statesForbidden || []).some(st => hasState(f, st)))
   const reserve = ready.length ? Math.min(...ready.map(sp => effLevel(f, sp.lvl, sp.id).apCost || 0)) : 0
   for (let step = 0; step < 15 && alive(); step++) {
-    const enemies = fight.fighters.filter(x => x.alive && x.team !== f.team && !(x.buffs || []).some(b => b.kind === 'invisible'))
-    if (!enemies.length) break
+    const ghosts = ghostsOn(fight, f, ctx)
+    const enemies = fight.fighters.filter(x => x.alive && x.team !== f.team && seenByAi(x, f))
+    if (!enemies.length) { ghostsOff(ghosts); break }
     ctx.enemies = enemies.length
     ctx.avgEnemyLife = enemies.reduce((t, e) => t + e.maxLife, 0) / enemies.length
     // cible principale : proche et fragile, avec une préférence pour les soigneurs
@@ -2353,12 +2412,16 @@ async function monsterTurn(fight, f) {
         action = g[name]()
         if (action) break
       }
-    } finally { f.ap += held }
+    } finally { f.ap += held; ghostsOff(ghosts) }
     if (!action && !lastPhase && late.length) { lastPhase = true; spells = late; step--; continue }
     if (!action) { stop = step === 0 ? 'aucune action' : 'plus rien'; break }
     if (action.type === 'cast') {
       const ok = await castSpell(fight, f, action.sp.id, action.cell)
+      const blind = ghosts.find(([x]) => x.invis && ctx.guess[x.id] === action.cell && x.cell !== action.cell)
+      if (!ok && blind) { blind[0].invis.miss.push(action.cell); continue } // sort qui exige une case occupée, lancé sur une case supposée vide
       if (!ok) { stop = 'lancer refusé ' + action.sp.id; break }
+      // coup dans le vide sur une case supposée : elle est écartée (l'invisible touché, lui, est révélé)
+      for (const [x] of ghosts) if (x.invis && ctx.guess[x.id] === action.cell && x.cell !== action.cell) x.invis.miss.push(action.cell)
       ctx.casts++
       await sleep(1000)
     } else {
@@ -2459,6 +2522,7 @@ function addBuff(fight, caster, target, e, spellId) {
 
   if (id === 150) { // invisibilité
     base.kind = 'invisible'; target.buffs.push(base)
+    target.invis = { cell: target.cell, mp: 0, miss: [] } // les ennemis savent où il disparaît
     s.send('GameActionFightInvisibilityMessage', { actionId: 150, sourceId: caster.id, targetId: target.id, state: 1 })
     journal(fight, `  ${nameOf(target)} devient invisible (${turns} tour${turns > 1 ? 's' : ''})`)
     return
@@ -2760,6 +2824,7 @@ function removeBuff(f, b, fight) {
   if (b.kind === 'invisible' && fight && !f.buffs.some(x => x.kind === 'invisible')) {
     fight.session.send('GameActionFightInvisibilityMessage', { actionId: 150, sourceId: f.id, targetId: f.id, state: 3 })
     journal(fight, `  ${nameOf(f)} redevient visible`)
+    delete f.invis
   }
 }
 
