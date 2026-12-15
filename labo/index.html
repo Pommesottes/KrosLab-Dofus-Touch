@@ -80,6 +80,11 @@
         <p id="rosterEmpty" class="empty">Aucun adversaire pour l'instant. Cherche un monstre ci-dessus pour l'ajouter.</p>
         <button id="autoPlace" class="ghost wide">Placer automatiquement les combattants</button>
 
+        <h2>Ordre de jeu <small class="pts" id="orderMode"></small></h2>
+        <ol id="prepOrder" class="turn-order"></ol>
+        <button id="orderReset" class="ghost wide" hidden>Revenir à l'ordre d'initiative</button>
+        <p class="note">Calculé d'après l'initiative (caractéristiques et initiative, comme au lancement). ↑ ↓ pour imposer ton ordre.</p>
+
         <h2>Règles</h2>
         <label class="field">
           <span>Chrono des tours</span>
@@ -319,6 +324,7 @@
           <li><strong>Importer un stuff DofusBook</strong> : colle le lien du stuff, ouvre ses données, copie toute la page et colle-la. Niveau, caractéristiques, objets et forgemagie sont repris.</li>
           <li><strong>Importer un stuff DTStuff</strong> (application mobile) : partage le stuff dans DTStuff et colle le lien <code>dtstuff.app/s/…</code>. Le labo reconnaît les objets d'après les icônes de l'image du stuff : vérifie chaque case (les objets qui partagent une icône sont proposés), puis importe. DTStuff ne donne ni la forgemagie, ni les caractéristiques, ni les parchemins : règle-les ensuite.</li>
           <li><strong>Adversaires</strong> : cherche un monstre ou parcours le bestiaire par familles. Pour chacun : grade, niveau imposé, comportement (IA). Clique ensuite sur la carte pour le placer, ou utilise « Placer automatiquement ».</li>
+          <li><strong>Ordre de jeu</strong> : l'ordre des tours calculé d'après l'initiative de chacun (nombre affiché à droite), comme au lancement. Les flèches ↑ ↓ imposent ton propre ordre, gardé dans le scénario (par exemple pour jouer avant le boss) ; « Revenir à l'ordre d'initiative » l'annule.</li>
           <li><strong>Règles</strong> : chrono des tours (ou sans chrono), jusqu'à 6 défis, et les succès du donjon quand son boss est présent.</li>
         </ul>
         <h4>Onglet Terrain</h4>

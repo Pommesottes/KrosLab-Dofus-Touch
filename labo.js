@@ -517,6 +517,35 @@ async function preview(body) {
     res: Object.fromEntries(el.map(e => [e, { pct: t(`${e}ElementResistPercent`), fixed: t(`${e}ElementReduction`) }])) }
 }
 
+// clés valides de l'ordre de jeu, sans doublon ; les membres oubliés sont ajoutés à la fin
+function orderKeys(sc) {
+  const all = ['p', ...(sc.allies || []).slice(0, 7).map((_, i) => 'a' + i), ...(sc.monsters || []).map((_, i) => 'm' + i)]
+  const out = [...new Set((sc.order || []).map(String).filter(k => all.includes(k)))]
+  return [...out, ...all.filter(k => !out.includes(k))]
+}
+// ordre de jeu estimé d'après l'initiative (même calcul qu'au lancement), pour Préparer
+async function initiativePreview(sc) {
+  const F = require('./fight'), monsters = await X.getClass('Monsters')
+  const list = []
+  const add = async (key, who, def, name) => {
+    let ini = null // inconnue (jeu pas encore connecté) : la page redemandera
+    try { const p = await preview({ ...def, who }); if (!p.error) ini = p.initiative || 0 } catch {}
+    list.push({ key, name, team: 0, initiative: ini, isPlayer: true })
+  }
+  const s = currentSession()
+  if (s) await add('p', 'self', sc.self || {}, s.character.name)
+  else list.push({ key: 'p', name: 'Ton personnage', team: 0, initiative: null, isPlayer: true })
+  for (const [i, a] of (sc.allies || []).slice(0, 7).entries()) await add('a' + i, 'ally', a, a.name || 'Allié ' + (i + 1))
+  for (const [i, m] of (sc.monsters || []).entries()) {
+    const data = monsters[m.id]; if (!data) continue
+    const g = data.grades[(Number(m.grade) || 1) - 1] || data.grades[0] || {}
+    const k = Number(m.level) > 0 && g.level && Number(m.level) !== g.level ? Number(m.level) / g.level : 1
+    const st = F.monsterStats(g, data, k)
+    list.push({ key: 'm' + i, name: data.nameId, team: 1, initiative: st.strength + st.intelligence + st.chance + st.agility })
+  }
+  return F.initiativeOrder(list).map(x => ({ key: x.key, name: x.name, team: x.team, initiative: x.initiative }))
+}
+
 function clean(sc) {
   return { name: String(sc.name || 'Sans nom').slice(0, 60), mapId: Number(sc.mapId), terrain: sc.terrain || {},
     // durée d'un tour en secondes (0 = pas de chrono)
@@ -525,6 +554,8 @@ function clean(sc) {
     self: build(sc.self || {}),
     challenges: (sc.challenges || []).map(Number).filter(id => require('./fight').CHALLENGES[id]).slice(0, 6),
     achievements: [...new Set((sc.achievements || []).map(Number).filter(id => id > 0))].slice(0, 4),
+    // ordre de jeu choisi dans Préparer : p (ton personnage), a0…a6 (alliés), m0… (monstres) ; absent = initiative
+    ...(Array.isArray(sc.order) && sc.order.length ? { order: orderKeys(sc) } : {}),
     // étage de l'Ascension préparé (score estimé en fin de combat)
     ...(sc.ascension && Number(sc.ascension.floor) ? { ascension: { floor: Math.max(1, Math.min(100, Number(sc.ascension.floor))),
       ...(Number(sc.ascension.decor) > 0 ? { decor: Number(sc.ascension.decor) } : {}),
@@ -910,6 +941,7 @@ exports.api = async function (method, route, q, body) {
   if (head === 'peaux') return peauxReview(method, body || {})
   if (head === 'statkeys') return Object.entries(STAT_NAMES).map(([k, name]) => ({ k, name }))
   if (head === 'preview' && method === 'POST') return preview(body)
+  if (head === 'ordre' && method === 'POST') return { order: await initiativePreview(body || {}) }
   if (head === 'scenarios') {
     if (method === 'GET' && !arg) return listScenarios()
     const file = path.join(DIR(), `${slug(arg || body.name)}.json`)

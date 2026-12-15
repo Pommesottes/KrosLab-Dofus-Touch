@@ -725,3 +725,12 @@ mark.hl { background: rgba(232, 176, 74, .32); color: #FFE3A8; border-radius: 2p
 .dts-row { display: flex; align-items: center; gap: 8px; }
 .dts-row select { flex: 1; min-width: 0; background: var(--page); color: var(--text); border: 1px solid var(--line); border-radius: var(--radius); padding: 4px 6px; }
 .dts-row img { width: 44px; height: 44px; object-fit: contain; border-radius: 6px; background: #222328; }
+
+/* ordre de jeu dans Préparer (onglet Équipes) */
+#prepOrder { margin: 6px 0; padding-left: 22px }
+#prepOrder li { display: flex; align-items: center; gap: 6px; padding: 2px 0 }
+#prepOrder li span { flex: 1 }
+#prepOrder li.allies span { color: #7fc36b }
+#prepOrder li.enemies span { color: #e07b6b }
+#prepOrder li .ini { opacity: .65; min-width: 3.5em; text-align: right }
+#prepOrder button { padding: 0 7px; min-width: 0; line-height: 1.4 }

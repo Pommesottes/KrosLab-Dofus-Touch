@@ -1346,6 +1346,6 @@ async function startLabFight(s, scen) {
   await enrichGroup(group)
   s.labLast = { ...s.labLast, state: 'en cours' }
   await fight.start(s, group.id, { group, map, playerCells: scen.playerCells, allies: scen.allies || [], terrain: scen.terrain || {}, name: scen.name || '',
-    challenges: scen.challenges || [], achievements: await labAchievements(scen.achievements), ascension: scen.ascension || null,
+    challenges: scen.challenges || [], order: scen.order || null, achievements: await labAchievements(scen.achievements), ascension: scen.ascension || null,
     turnTime: scen.turnTime === undefined ? undefined : scen.turnTime * 1000 })
 }

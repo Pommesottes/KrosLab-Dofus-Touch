@@ -331,8 +331,44 @@ function renderTeams() {
   pc.classList.toggle('todo', !sc.playerCells.length)
   renderAllies()
   renderRoster()
+  renderPrepOrder()
   if (challengeList.length) renderChallenges()
   try { checkSoon() } catch {} // le scénario peut avoir été remplacé d'un bloc (chargement, restauration)
+}
+
+// ---- ordre de jeu (Préparer) : clés p (ton personnage), a<i> (allié), m<i> (monstre) ; sc.order absent = initiative
+const orderAll = () => ['p', ...sc.allies.map((_, i) => 'a' + i), ...sc.monsters.map((_, i) => 'm' + i)]
+function orderNorm(keys) { const all = orderAll(), out = [...new Set(keys.filter(k => all.includes(k)))]; return [...out, ...all.filter(k => !out.includes(k))] }
+// un membre retiré : sa clé disparaît, les suivants du même type reculent d'un rang
+function orderRemove(kind, i) {
+  if (!sc.order) return
+  sc.order = sc.order.filter(k => k !== kind + i).map(k => k[0] === kind && +k.slice(1) > i ? kind + (+k.slice(1) - 1) : k)
+}
+let orderEst = [], orderSig = '', orderTimer = null
+function renderPrepOrder() {
+  clearTimeout(orderTimer)
+  orderTimer = setTimeout(async () => {
+    const sig = JSON.stringify([sc.self, sc.allies, sc.monsters.map(m => [m.id, m.grade, m.level])])
+    if (sig !== orderSig) {
+      try { orderEst = (await api('ordre', { method: 'POST', body: payload(true) })).order || []; orderSig = orderEst.some(x => x.initiative == null) ? '' : sig } catch { orderEst = [] }
+    }
+    drawPrepOrder()
+  }, 250)
+}
+function drawPrepOrder() {
+  const ol = $('#prepOrder'); if (!ol) return
+  const info = k => orderEst.find(x => x.key === k) || {}
+  const name = k => k === 'p' ? (status && status.character ? status.character.name : 'Ton personnage') : k[0] === 'a' ? (sc.allies[+k.slice(1)] || {}).name : (sc.monsters[+k.slice(1)] || {}).name
+  const keys = sc.order ? orderNorm(sc.order) : orderNorm(orderEst.map(x => x.key))
+  $('#orderMode').textContent = sc.order ? 'imposé' : 'initiative'
+  $('#orderReset').hidden = !sc.order
+  ol.innerHTML = keys.map((k, i) => `<li class="${k[0] === 'm' ? 'enemies' : 'allies'}"><span>${esc(name(k) || '?')}</span><small class="ini" title="Initiative estimée">${info(k).initiative != null ? info(k).initiative : '?'}</small>
+      <button class="ghost" data-i="${i}" data-d="-1" title="Jouer plus tôt" ${i === 0 ? 'disabled' : ''}>↑</button><button class="ghost" data-i="${i}" data-d="1" title="Jouer plus tard" ${i === keys.length - 1 ? 'disabled' : ''}>↓</button></li>`).join('')
+  ol.querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
+    const i = +b.dataset.i, j = i + +b.dataset.d
+    ;[keys[i], keys[j]] = [keys[j], keys[i]]
+    sc.order = keys; changed(); drawPrepOrder()
+  }))
 }
 
 // prochain combattant sans case : d'abord les alliés, puis les adversaires
@@ -371,7 +407,7 @@ function renderAllies() {
     lv.addEventListener('change', () => { a.level = Math.max(1, Math.min(200, Number(lv.value) || 1)); renderTeams(); changed() })
     lv.addEventListener('click', e => e.stopPropagation()); nm.addEventListener('click', e => e.stopPropagation())
     li.querySelector('.remove').addEventListener('click', () => {
-      sc.allies.splice(i, 1)
+      sc.allies.splice(i, 1); orderRemove('a', i)
       if (armed && armed.kind === 'ally') armed = null
       renderTeams(); draw(); changed(); updateHint()
     })
@@ -867,6 +903,7 @@ $('#addAlly').addEventListener('click', () => {
 const AI_NAMES = [['', 'IA : auto (d\'après ses sorts)'], ['aggressive', 'IA : agressif'], ['tactical', 'IA : tactique (garde ses distances)'],
   ['support', 'IA : soutien'], ['runaway', 'IA : frappe puis fuit'], ['blocking', 'IA : bloqueur'], ['fixed', 'IA : immobile']]
 function renderRoster() {
+  renderPrepOrder()
   const ul = $('#roster')
   ul.innerHTML = ''
   $('#rosterEmpty').hidden = sc.monsters.length > 0
@@ -896,7 +933,7 @@ function renderRoster() {
     lvl.addEventListener('change', () => { const v = Math.round(Number(lvl.value)); m.level = v > 0 ? Math.min(325, v) : null; changed() })
     li.querySelectorAll('.grades button').forEach(b => b.addEventListener('click', () => { m.grade = Number(b.dataset.g); renderRoster(); changed(); updateHint() }))
     li.querySelector('.remove').addEventListener('click', () => {
-      sc.monsters.splice(i, 1)
+      sc.monsters.splice(i, 1); orderRemove('m', i)
       if (armed && armed.kind === 'monster') armed = null
       renderRoster(); draw(); changed(); updateHint()
     })
@@ -1001,7 +1038,7 @@ async function openBestiary() {
       ui.body.querySelectorAll('[data-add]').forEach(b => b.addEventListener('click', () => { addMonster(shown.find(m => m.id === Number(b.dataset.add))); paint() }))
       ui.body.querySelectorAll('[data-del]').forEach(b => b.addEventListener('click', () => {
         const i = sc.monsters.map(x => x.id).lastIndexOf(Number(b.dataset.del))
-        if (i >= 0) { sc.monsters.splice(i, 1); armed = null; renderRoster(); drawBoard(); changed(); updateHint() }
+        if (i >= 0) { sc.monsters.splice(i, 1); orderRemove('m', i); armed = null; renderRoster(); drawBoard(); changed(); updateHint() }
         paint()
       }))
     }
@@ -1014,6 +1051,7 @@ async function openBestiary() {
   drawFamilies()
 }
 $('#browseMonsters').addEventListener('click', openBestiary)
+$('#orderReset').addEventListener('click', () => { sc.order = null; changed(); drawPrepOrder() })
 $('#autoPlace').addEventListener('click', () => {
   if (!map) return toast('Choisis d\'abord une carte.', true)
   const red = (map.red || []).filter(walk), blue = (map.blue || []).filter(walk)
@@ -1092,6 +1130,7 @@ async function applyPreset(p) {
     // boss au grade 1 (PV du jeu : Comte Harebourg 13 000, d'après l'utilisateur), les autres au grade max ; Ascension : grade max (niveau imposé)
     grade: (m.boss && !p.ascension ? m.grades[0] : m.grades[m.grades.length - 1]).grade, cell: null, ai: null, level: m.level || null }))
   sc.monsters.forEach(portrait)
+  sc.order = null // nouvelle salle : ordre d'initiative
   sc.name = p.name; nameInput.value = p.name; sc.achievements = []
   // étage de l'Ascension : défis de la rotation (ceux que le labo suit) et données du score
   sc.ascension = p.ascension || null
@@ -1528,7 +1567,7 @@ document.addEventListener('click', e => { if (!openMenu.contains(e.target)) open
 async function hydrate(raw, meta) {
   sc = { name: raw.name, mapId: raw.mapId, terrain: raw.terrain || {}, playerCells: raw.playerCells || [], monsters: [],
     allies: (raw.allies || []).map(a => ({ ...a })), self: raw.self || {}, challenges: raw.challenges || [], achievements: raw.achievements || [], ascension: raw.ascension || null,
-    turnTime: raw.turnTime === undefined ? 30 : raw.turnTime }
+    turnTime: raw.turnTime === undefined ? 30 : raw.turnTime, order: Array.isArray(raw.order) && raw.order.length ? raw.order : null }
   nameInput.value = sc.name
   turnTimeSel.value = String(sc.turnTime)
   for (const [i, m] of (raw.monsters || []).entries()) {

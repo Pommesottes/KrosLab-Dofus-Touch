@@ -153,6 +153,11 @@ exports.start = async function (s, groupId, lab) {
   for (const m of monsters) m.initiative = ['strength', 'intelligence', 'chance', 'agility'].reduce((a, k) => a + Math.max(0, m.carac[k] || 0), 0)
 
   fight.fighters = [player, ...allies, ...monsters]
+  // ordre de jeu choisi dans Préparer (p = ton personnage, a<i> = allié, m<i> = monstre) : remplace l'initiative
+  if (lab && Array.isArray(lab.order) && lab.order.length) {
+    const byKey = k => k === 'p' ? player : k[0] === 'a' ? allies[+k.slice(1)] : k[0] === 'm' ? monsters[+k.slice(1)] : null
+    fight.labOrder = lab.order.map(byKey).filter(Boolean).map(x => x.id)
+  }
   fight.log = []
   s.labLog = fight.log
   s.fight = fight
@@ -341,6 +346,8 @@ exports.labOrder = function (s, ids) {
   return null
 }
 exports._initiativeOrder = initiativeOrder
+exports.initiativeOrder = initiativeOrder
+exports.monsterStats = monsterStats
 
 // ------------------------------------------------------------------ tours
 function nextTurn(fight) {

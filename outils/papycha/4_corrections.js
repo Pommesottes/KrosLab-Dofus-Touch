@@ -99,5 +99,9 @@ data.presets = out
 // (scan du 7 décembre 2026 : aussi Empaillé 4623 → 3382, 5 400 → 6 600 PV ; Boufmouth légendaire et Vigie pirate, mêmes PV)
 const SAME_NAME = { 4627: 3410, 4623: 3382, 4565: 2852, 4587: 2876 }
 for (const p of Object.values(data).flat()) if (p && Array.isArray(p.monsters)) p.monsters = p.monsters.map(id => SAME_NAME[id] || id)
+// ordre des monstres = ordre de jeu à initiative égale (Nocturlabe, Granduk et Cycloïde ont tous 3 200 d'initiative) :
+// relevé en jeu par l'utilisateur le 14 décembre 2026, Nocturlabe puis Granduk puis Cycloïde
+const ORDER = { 71: [3416, 3415, 3410, 3412] }
+for (const p of data.presets) if (ORDER[p.id]) p.monsters = ORDER[p.id]
 fs.writeFileSync(file, JSON.stringify(data, null, 1))
 console.log(`${n} corrections, ${out.length} préconfigurations`)
