@@ -260,6 +260,25 @@ function setup(fighters) { const s = { send() {} }; const f = { id: 1, map, sess
     B.kill(f, a, gm)
     t('Grasmera morte : Grozilla en état Division', B.hasState(gz, 104))
   }
+  { // Nocturlabe : toujours au contact, en contournant un mur ; Granduk : se cache après avoir frappé, sinon fuit
+    const wall = (f, cells) => { f.map = { cells: map.cells.map((c, i) => cells.includes(i) ? { l: 0 } : c) } }
+    const a = pl(1, at(0, 0)), n = mon(-1, 3415, at(0, 2), 'Nocturlabe'); n.monster.spells = [3637, 3638]
+    const f = setup([n, a]); f.timeline = [n, a]; f.turn = 0; n.ap = 12; n.maxAp = 12; n.mp = 3; n.maxMp = 3
+    wall(f, [at(0, 1), at(-1, 1), at(1, 1)]) // mur entre eux : passer par le côté
+    await F._monsterTurn(f, n)
+    const d0 = Math.abs(CELL_POS[n.cell].x - CELL_POS[a.cell].x) + Math.abs(CELL_POS[n.cell].y - CELL_POS[a.cell].y)
+    // de (0,2), mur en (-1..1, 1) : le contact est à 5 cases de marche ; avec 3 PM, il contourne et s'arrête en (±2,1)
+    t('Nocturlabe : contourne le mur vers le contact', rel(n.cell) === '2,1' || rel(n.cell) === '-2,1')
+    if (!['2,1', '-2,1'].includes(rel(n.cell))) console.log('  Nocturlabe fini en', rel(n.cell))
+    const b2 = pl(2, at(0, 0)), g = mon(-2, 3410, at(5, 0), 'Granduk'); g.monster.spells = [3622, 3623, 3624]
+    const f2 = setup([g, b2]); f2.timeline = [g, b2]; f2.turn = 0; g.ap = 12; g.maxAp = 12; g.mp = 8; g.maxMp = 8 // assez de PM pour atteindre la cachette
+    wall(f2, [at(6, -1), at(6, 0), at(6, 1)]) // un mur derrière lequel se cacher
+    await F._monsterTurn(f2, g)
+    const seen = (() => { const was = g.cell; return F._los ? F._los(f2, b2.cell, g.cell, b2) : null })()
+    t('Granduk : a frappé puis s’est déplacé', f2.log.some(l => /Granduk lance Hibougie/.test(l.t)) && g.cell !== at(5, 0))
+    t('Granduk : caché derrière le mur après avoir frappé', seen === false)
+    if (seen !== false) console.log('  Granduk fini en', rel(g.cell), f2.log.map(l => l.t).join(' | '))
+  }
   { // Dodox : Pligeon en début de tour s'il ne peut pas frapper en marchant, sinon marche, frappe, et bond en fin de tour
     const order = f => f.log.map(l => l.t).filter(x => /^Dodox (lance (Pligeon|Picorection)|se déplace)/.test(x)).map(x => /Pligeon/.test(x) ? 'bond' : /Picorection/.test(x) ? 'coup' : 'marche')
     const turn = async (dx) => {

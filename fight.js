@@ -346,6 +346,7 @@ exports.labOrder = function (s, ids) {
   return null
 }
 exports._initiativeOrder = initiativeOrder
+exports._los = (fight, a, b, c) => lineOfSight(fight, a, b, c)
 exports.initiativeOrder = initiativeOrder
 exports.monsterStats = monsterStats
 
@@ -1913,6 +1914,27 @@ exports._invisCandidates = invisCandidates
 exports._invisSeen = invisSeen
 exports._silentSpell = silentSpell
 
+// distance de marche réelle (obstacles et combattants contournés, sans limite de PM) jusqu'à une case au contact d'un ennemi
+function contactDistances(fight, f, enemies) {
+  const dist = new Map(), queue = []
+  for (const e of enemies) {
+    const p = P(e.cell)
+    for (const [dx, dy] of MOVE_DIRS) {
+      const n = cellAt(p.x + dx, p.y + dy)
+      if (n < 0 || dist.has(n) || !fightWalkable(fight.map, n) || occupied(fight, n, f)) continue
+      dist.set(n, 0); queue.push(n)
+    }
+  }
+  for (let i = 0; i < queue.length; i++) {
+    const c = queue[i], p = P(c)
+    for (const [dx, dy] of MOVE_DIRS) {
+      const n = cellAt(p.x + dx, p.y + dy)
+      if (n < 0 || dist.has(n) || !fightWalkable(fight.map, n) || occupied(fight, n, f)) continue
+      dist.set(n, dist.get(c) + 1); queue.push(n)
+    }
+  }
+  return dist
+}
 function reachable(fight, f) {
   const out = new Map([[f.cell, [f.cell]]])
   let frontier = [f.cell]
@@ -2062,8 +2084,12 @@ function moveFighter(fight, f, path) {
 // trouver d'utile. Profils : agressif, tactique (garde ses distances), soutien (soigne/boost ses alliés),
 // fuyard (frappe puis s'éloigne), bloqueur (colle l'ennemi le plus proche), immobile.
 const AI_PROFILES = ['aggressive', 'tactical', 'support', 'runaway', 'blocking', 'fixed']
-// frappe, puis va au corps à corps s'il a assez de PM, sinon s'éloigne (Granduk, retour de l'utilisateur)
+// s'approche pour frapper ; après avoir frappé, se cache derrière un obstacle (hors de vue de ses ennemis), sinon fuit
+// (Granduk, retours de l'utilisateur du 5 et du 14 décembre 2026)
 const MELEE_OR_FLEE = new Set([3410])
+// va toujours au corps à corps, par le chemin réel (obstacles contournés), puis frappe (Nocturlabe, retour du 14 décembre 2026 :
+// il se cachait quand il ne pouvait pas frapper)
+const MELEE_ALWAYS = new Set([3415, 3443])
 const BOOST_W = { actionPoints: 200, movementPoints: 120, range: 15, damagesBonusPercent: 2, allDamagesBonus: 8, criticalHit: 8,
   healBonus: 4, strength: 2, intelligence: 2, chance: 2, agility: 2, wisdom: 1, vitality: 1, lifePoints: 1, shieldPoints: 1,
   tackleBlock: 3, tackleEvade: 3, dodgePALostProbability: 3, dodgePMLostProbability: 3, initiative: 0.1, prospecting: 0 }
@@ -2101,6 +2127,7 @@ function aiProfile(fight, f, spells) {
   if (bossKind(f) === 'harebourg') return 'aggressive' // il frappe puis vient au corps à corps (retour de l'utilisateur)
   if (bossKind(f) === 'frizz') return 'aggressive' // elle reculait quand elle ne pouvait pas frapper : elle doit foncer (retour du 7 décembre 2026)
   if (f.monster && MELEE_OR_FLEE.has(f.monster.id)) return 'meleeOrFlee'
+  if (f.monster && MELEE_ALWAYS.has(f.monster.id)) return 'melee'
   const dmg = spells.filter(sp => sp.lvl.effects.some(e => ELEMENT[e.effectId] && !(e.duration > 0)))
   const helps = spells.some(sp => sp.lvl.range > 0 && sp.lvl.effects.some(e => e.effectId === 108 ||
     (e.duration > 0 && STAT[e.effectId] && STAT[e.effectId][1] && /a/.test(String(e.targetMask || '')))))
@@ -2358,15 +2385,24 @@ function aiGenerators(fight, f, spells, ctx) {
       ctx.moved.tp = true
       return { type: 'cast', sp: best.sp, cell: best.cell }
     },
-    // après avoir frappé : corps à corps si une case au contact d'un ennemi est accessible, sinon fuite
+    // pas encore frappé : il s'approche ; après avoir frappé : se cache (aucun ennemi ne le voit), sinon fuit
     meleeOrFlee: () => {
       const es = enemies()
       if (!es.length || f.mp <= 0) return null
-      if (es.some(e => G.dist(e.cell, f.cell) === 1)) return null
-      // pas encore frappé ce tour : il s'approche ; après avoir frappé : contact s'il l'atteint, sinon fuite
-      const contact = !ctx.casts || [...reachable(fight, f).keys()].some(c => es.some(e => G.dist(e.cell, c) === 1))
-      return contact ? moveTo(cell => { const e = nearest(es, cell); return -G.dist(e.cell, cell) }, 'near')()
-        : moveTo(cell => Math.min(...es.map(e => G.dist(e.cell, cell))) * 10 + es.reduce((t, e) => t + G.dist(e.cell, cell), 0), 'far')()
+      if (!ctx.casts) return moveTo(cell => { const e = nearest(es, cell); return -G.dist(e.cell, cell) }, 'near')()
+      const far = cell => Math.min(...es.map(e => G.dist(e.cell, cell))) * 10 + es.reduce((t, e) => t + G.dist(e.cell, cell), 0)
+      // vu depuis sa future case (sa case actuelle ne doit pas lui servir de cachette)
+      const hidden = cell => { const was = f.cell; f.cell = cell; try { return es.every(e => !lineOfSight(fight, e.cell, cell, e)) } finally { f.cell = was } }
+      const cells = [...reachable(fight, f).keys()]
+      if (cells.some(hidden)) return moveTo((cell, path) => hidden(cell) ? 1000 + far(cell) - path.length : null, 'far')()
+      return moveTo(far, 'far')()
+    },
+    // au contact par le chemin le plus court (obstacles contournés) ; s'il y est déjà, il reste
+    moveToContact: () => {
+      const es = enemies()
+      if (!es.length || f.mp <= 0 || es.some(e => G.dist(e.cell, f.cell) === 1)) return null
+      const d = contactDistances(fight, f, es)
+      return moveTo(cell => d.has(cell) ? -d.get(cell) : null, 'near')()
     },
     // sorts lancés sur soi (portée 0) que la notation ne sait pas évaluer (Glyphe musical, Cristallisation, Liqueur de Fée Ling,
     // Shushubalba, Hiboumerang…) : lancés en fin de tour avec les PA restants, dès qu’ils sont disponibles (batterie du 7 décembre 2026)
@@ -2407,6 +2443,7 @@ function aiPlanOf(profile, g) {
     case 'runaway': return ['boostSelf', 'attack', 'invoke', 'moveToAttack', 'boostAllies', g.castThisTurn() ? 'moveFarEnemies' : 'moveNearEnemy']
     case 'blocking': return ['teleportNearEnemy', 'blockNearestEnemy', 'debuff', 'boostSelf', 'attack']
     case 'meleeOrFlee': return ['boostSelf', 'moveToAttack', 'attack', 'debuff', 'invoke', 'boostAllies', 'meleeOrFlee']
+    case 'melee': return ['boostSelf', 'moveToContact', 'attack', 'debuff', 'invoke', 'boostAllies']
     case 'fixed': return ['boostSelf', 'attack', 'invoke', 'boostAllies', 'heal', 'debuff']
     default: return ['boostSelf', 'leapFirst', g.hasDistanceSpell() && 'moveToAttack', 'attack', 'debuff', 'attractEnemy', 'teleportNearEnemy', 'moveNearEnemy', 'invoke', 'boostAllies', 'heal']
   }
