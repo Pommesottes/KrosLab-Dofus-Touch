@@ -397,3 +397,40 @@ window.laboResetCasts = function (fighterId) {
   }
   window.addEventListener('storage', function (e) { if (e.key === 'labo:volume') window.laboSetVolume(Number(e.newValue)) })
 })()
+
+// Labo : ping de case (bouton à côté du chat). Un toucher sur une case pingue tout de suite (pas de roulette de choix),
+// et le numéro de la case s'affiche au-dessus d'elle pendant le pictogramme (5 s) : sert à relever les déplacements.
+;(function () {
+  var pings = [], layer = null, hooked = false
+  setInterval(function () {
+    var cm = window.dofus && window.dofus.connectionManager, ps = window.gui && window.gui.pingSystem
+    if (!hooked && cm && ps && ps._pingBox) {
+      hooked = true
+      cm.on('PingMessage', function (m) {
+        pings = pings.filter(function (p) { return p.cell !== m.cell })
+        pings.push({ cell: m.cell, until: Date.now() + 5000 })
+      })
+      ps.openPingBox = function (cell, context) {
+        window.dofus.sendMessage('PingRequestMessage', { cell: cell, type: 1, targetType: context || 1 })
+        try { this._pingBox.emit('actionSent') } catch (e) {} // efface la case mise en évidence, comme après un choix
+      }
+    }
+    try {
+      var ie = window.isoEngine, ms = ie && ie.mapScene, cv = ms && ms.canvas, mr = ie && ie.mapRenderer
+      if (!cv || !cv.parentElement || !mr) return
+      if (!layer || layer.parentElement !== cv.parentElement) {
+        if (layer) layer.remove()
+        layer = document.createElement('div'); layer.id = 'laboPing'
+        cv.parentElement.insertBefore(layer, cv.nextSibling)
+      }
+      var now = Date.now()
+      pings = pings.filter(function (p) { return p.until > now })
+      var r = cv.getBoundingClientRect(), pr = cv.parentElement.getBoundingClientRect(), kx = r.width / cv.width, ky = r.height / cv.height
+      layer.innerHTML = pings.map(function (p) {
+        var sc = mr.getCellSceneCoordinate(p.cell), c = ms.convertSceneToCanvasCoordinate(sc.x, sc.y)
+        var x = Math.round(r.left - pr.left + c.x * kx), y = Math.round(r.top - pr.top + c.y * ky + 14 * ms.camera.zoom * ky)
+        return '<div class="laboPingTag" style="left:' + x + 'px;top:' + y + 'px">Case ' + p.cell + '</div>'
+      }).join('')
+    } catch (e) {}
+  }, 200)
+})()

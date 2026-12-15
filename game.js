@@ -376,6 +376,17 @@ function serverInfo() {
 // ------------------------------------------------------------------ messages
 const HANDLERS = {
   BasicPingMessage(s, d) { s.send('BasicPongMessage', { quiet: !!d.quiet }) },
+  // bouton de ping (à côté du chat) : le jeu attend PingMessage pour poser le pictogramme et l'écrire dans le chat ;
+  // le labo ajoute le numéro de la case (et qui s'y trouve en combat) pour repérer les déplacements
+  PingRequestMessage(s, d) {
+    const cell = Number(d.cell)
+    s.send('PingMessage', { cell, type: d.type, targetType: d.targetType, sender: s.character.id })
+    if (!(cell >= 0 && cell < 560)) return
+    const f = s.fight
+    const who = f && (f.fighters || []).find(x => x.alive && x.cell === cell)
+    const name = who ? (who.monster ? who.monster.name : who.character ? who.character.name : '') : ''
+    info(s, `Case ${cell}${name ? ' : ' + name : ''}`)
+  },
   ClientKeyMessage() {},
 
   // ---- combat
