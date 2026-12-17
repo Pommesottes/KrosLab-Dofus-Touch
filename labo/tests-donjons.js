@@ -83,6 +83,8 @@ async function runOne(id, rounds) {
     r.reload = String(s0.error || 'pas de combat')
     gameFrame.src = '/?labo=1&t=' + Date.now()
     await sleep(5000); await T.ready()
+    // nouvelle session après le rechargement : l'audit est à rallumer, sinon le fichier d'audit reste vide
+    await api('states/audit', { method: 'POST', body: { on: true } })
     s0 = await T.start()
   }
   if (s0.error) return { ...r, error: s0.error }

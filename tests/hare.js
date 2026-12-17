@@ -72,6 +72,15 @@ const t = (n, ok) => { console.log(ok ? 'OK ' : 'ÉCHEC', n); if (!ok) process.e
     const f = setup([g, a], 1); f.timeline = [g, a]; f.turn = 0
     await F._monsterTurn(f, g)
     t('Granduk : Hibougie lancée à distance (érosion)', f.log.some(l => /Granduk lance Hibougie/.test(l.t || l))) }
+  // Comte : une bombe en ligne à côté, le joueur loin mais atteignable en marchant : il va s'aligner sur le joueur
+  // (retour du 16 décembre 2026 : il frappait la bombe)
+  { const a = pl(1, at(-5, 4)), bo = mk(5, 0, at(3, 0), { life: 300, maxLife: 300, summoner: 1, monster: { id: 3112, grade: 1, level: 1, name: 'Bombe', spells: [] } })
+    const h = hb(at(0, 0)); h.monster.spells = [3653]; h.ap = 20; h.maxAp = 20; h.mp = 7; h.maxMp = 7; h.life = h.maxLife = 13000
+    const f = setup([h, a, bo], 1); f.timeline = [h, a, bo]; f.turn = 0
+    await F._monsterTurn(f, h)
+    const L = f.log.map(l => l.t).join(' | ')
+    t('Comte : va frapper le joueur plutôt que la bombe', /Contretemps sur J1/.test(L) && !/Contretemps sur Bombe/.test(L))
+    if (!/Contretemps sur J1/.test(L)) console.log(L) }
   // ordre de jeu : équipes en alternance, en commençant par la plus haute initiative
   { const o = F._initiativeOrder([{ id: 1, team: 0, initiative: 500, isPlayer: true }, { id: 2, team: 0, initiative: 900, isPlayer: true }, { id: 3, team: 0, initiative: 100, isPlayer: true },
       { id: -1, team: 1, initiative: 1000 }, { id: -2, team: 1, initiative: 50 }]).map(f => f.id)

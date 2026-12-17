@@ -623,6 +623,7 @@ async function states(method, id, action, body) {
   }
   if (id === 'clear') { const keep = list.filter(x => x.pinned); list.splice(0, list.length, ...keep); return { ok: true } }
   if (id === 'edit') { const err = await F.labEdit(s, body || {}); return err ? fail(err) : { ok: true } }
+  if (id === 'ai') return F.labAiTry(s, body || {})
   if (id === 'god') { await F.labGod(s, !!(body && body.on)); return { ok: true, god: !!s.labGod } }
   if (id === 'order') { const err = F.labOrder(s, (body && body.ids) || []); return err ? fail(err) : { ok: true } }
   const snap = list.find(x => x.id === Number(id))

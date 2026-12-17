@@ -394,6 +394,7 @@ async function startTurn(fight, f) {
   glyphsAtTurnStart(fight, f)
   if (!f.alive || fight.phase !== 'fighting') { checkEnd(fight); if (fight.phase === 'fighting') endTurn(fight, f); return }
   snapshot(fight, `Tour ${fight.round} : début du tour de ${nameOf(f)}`, 'tour')
+  if (fight.sandbox) return
   playTurn(fight, f)
 }
 
@@ -427,7 +428,7 @@ function endTurn(fight, f) {
   s.send('GameFightTurnReadyRequestMessage', { id: f.id })
   // filet de sécurité : le client répond quand il a fini d'animer le tour. À 4 s, un client en retard (onglet en arrière-plan,
   // longues animations) recevait la suite trop tôt et pouvait se figer à la fin du combat (carte jamais rechargée)
-  fight.readyTimer = setTimeout(() => turnReady(s), 15000)
+  if (!fight.sandbox) fight.readyTimer = setTimeout(() => turnReady(s), 15000)
   checkEnd(fight)
 }
 
@@ -1794,10 +1795,13 @@ function canCast(fight, caster, level, from, cell, spellId) {
   if (level.castTestLos && d > 1 && !lineOfSight(fight, from, cell, caster)) return 'Pas de ligne de vue.'
   if (level.needFreeCell && occupied(fight, cell)) return 'La case doit être libre.'
   if (level.needTakenCell && !occupied(fight, cell)) return 'Il faut une cible.'
-  if (level.maxCastPerTurn && ((caster.casts || {})[spellId] || 0) >= level.maxCastPerTurn) return 'Plus de lancers possibles ce tour.'
+  // variantes d'un même sort chez un monstre (Jaquemart 3655 et 8305 du Comte) : limites communes, comme un seul sort
+  // (vidéo réelle : jamais deux Jaquemart dans le même tour)
+  const twins = homonyms(caster, spellId)
+  if (level.maxCastPerTurn && twins.reduce((n, id) => n + ((caster.casts || {})[id] || 0), 0) >= level.maxCastPerTurn) return 'Plus de lancers possibles ce tour.'
   if (level.maxCastPerTarget) {
     const target = fight.fighters.find(f => f.alive && f.cell === cell)
-    const done = target ? ((caster.castsOn || {})[spellId + ':' + target.id] || 0) : 0
+    const done = target ? twins.reduce((n, id) => n + ((caster.castsOn || {})[id + ':' + target.id] || 0), 0) : 0
     if (target && done >= level.maxCastPerTarget + ((caster.perTargetBonus || {})[spellId] || 0)) return 'Plus de lancers possibles sur cette cible ce tour.'
   }
   if (cooldownLeft(fight, caster, spellId, level) > 0) return 'Sort en cours de relance.'
@@ -1826,7 +1830,7 @@ function checkEnd(fight) {
   fight.phase = 'ending' // plus aucune action ni tour suivant
   clearTimeout(fight.timer); clearTimeout(fight.readyTimer)
   if (won) { chWin(fight); ascScore(fight) }
-  setTimeout(() => finish(fight, won), 300)
+  if (!fight.sandbox) setTimeout(() => finish(fight, won), 300)
 }
 
 exports.cast = async function (s, spellId, cell) {
@@ -1857,7 +1861,8 @@ exports.castOnTarget = async function (s, spellId, targetId) {
 // =================================================================== IA DES MONSTRES
 // Inspirée de Symbioz : à chaque tour, le monstre frappe s'il le peut, sinon il s'approche
 // d'une case d'où il peut frapper (ou au plus près), puis réessaie.
-const sleep = ms => new Promise(r => setTimeout(r, ms))
+let FAST = 0 // banc d'essai de l'IA : aucune attente
+const sleep = ms => FAST ? Promise.resolve() : new Promise(r => setTimeout(r, ms))
 const MOVE_DIRS = [[1, 0], [0, -1], [-1, 0], [0, 1]] // en combat : pas de diagonale
 
 // =================================================================== INVISIBILITÉ : ce que savent les ennemis
@@ -2105,6 +2110,12 @@ function monsterGrade(sp, grade, levelOf) {
   for (let g = Math.min(Math.max(1, grade), n); g >= 1; g--) if (!sub.has(g)) return g
   return Math.min(Math.max(1, grade), n)
 }
+// sorts du monstre qui portent le même nom que spellId (lui compris)
+function homonyms(f, spellId) {
+  const sp = DATA && DATA.spells[spellId]
+  if (!f.monster || !sp) return [spellId]
+  return [...new Set([spellId, ...(f.monster.spells || []).filter(id => DATA.spells[id] && DATA.spells[id].nameId === sp.nameId)])]
+}
 async function monsterSpells(f) {
   if (f._spells) return f._spells
   await loadData()
@@ -2152,17 +2163,24 @@ function damageRange(caster, target, e) {
 }
 
 // Simulation d'un lancer : ce que le sort ferait, en moyenne, à chaque camp
+let SUMMON_TARGET_W = 0.2
+// score d'attaque en ne comptant que les personnages (invocations ennemies ignorées)
+function charsOnly(fn) { const w = SUMMON_TARGET_W; SUMMON_TARGET_W = 0; try { return fn() } finally { SUMMON_TARGET_W = w } }
 function simulate(fight, caster, sp, from, cell, main) {
   const sim = { enemiesLife: 0, alliesLife: 0, selfLife: 0, killedEnemies: 0, killedAllies: 0, suicide: 0,
     enemiesBoost: 0, alliesBoost: 0, selfBoost: 0, invocation: 0, mainEnemyLife: 0, mainEnemyKill: 0, apGain: 0 }
   const side = t => t === caster ? 'self' : t.team === caster.team ? 'allies' : 'enemies'
   const life = (t, v, kill = 0) => {
     const k = side(t)
+    // une invocation ennemie (bombe, Chaferfu…) compte bien moins qu'un personnage : le Comte frappait une bombe
+    // à sa portée plutôt que d'aller frapper le joueur (retour de l'utilisateur du 16 décembre 2026)
+    if (k === 'enemies' && t.summoner && !t.controllable) { v *= SUMMON_TARGET_W; kill *= SUMMON_TARGET_W }
     sim[k + 'Life'] += v
     if (k === 'self') sim.suicide += kill; else if (k === 'allies') sim.killedAllies += kill; else sim.killedEnemies += kill
     if (t === main) { sim.mainEnemyLife += v; sim.mainEnemyKill += kill }
   }
-  const boost = (t, v) => { sim[side(t) + 'Boost'] += v }
+  // même poids réduit pour un affaiblissement : Hibougie du Granduk vise le joueur, pas la bombe (vidéo réelle)
+  const boost = (t, v) => { const k = side(t); sim[k + 'Boost'] += k === 'enemies' && t.summoner && !t.controllable ? v * SUMMON_TARGET_W : v }
   const damage = (t, [a, b]) => {
     const hp = t.life + (t.shield || 0)
     const kill = a >= hp ? 1 : b < hp ? 0 : (b - hp) / Math.max(1, b - a)
@@ -2304,8 +2322,14 @@ function aiGenerators(fight, f, spells, ctx) {
       const b = (walkOnly.length < spells.length && bestCast(fight, f, walkOnly, f.cell, 'attack', ctx)) || bestCast(fight, f, spells, f.cell, 'attack', ctx)
       return b && { type: 'cast', ...b }
     },
-    // se placer là où la meilleure attaque est possible (seulement si on ne peut pas déjà frapper d'ici)
-    moveToAttack: () => attackScoreFrom(f.cell) !== null ? null : moveTo((cell, path) => attackScoreFrom(cell), 'attack')(),
+    // se placer là où la meilleure attaque est possible, seulement s'il ne peut pas déjà frapper d'ici ; s'il ne peut
+    // frapper d'ici qu'une invocation (bombe…), il va frapper un personnage s'il en atteint un (le Comte frappait une bombe
+    // à sa portée au lieu d'aller s'aligner sur le joueur, retour du 16 décembre 2026)
+    moveToAttack: () => {
+      if (attackScoreFrom(f.cell) === null) return moveTo((cell, path) => attackScoreFrom(cell), 'attack')()
+      if (charsOnly(() => attackScoreFrom(f.cell)) !== null) return null
+      return charsOnly(() => moveTo((cell, path) => cell === f.cell ? null : attackScoreFrom(cell), 'attack')())
+    },
     // tactique : frapper depuis la case la plus sûre parmi les bonnes
     attackFromBestCell: () => moveTo((cell, path) => {
       const s = attackScoreFrom(cell)
@@ -2314,20 +2338,52 @@ function aiGenerators(fight, f, spells, ctx) {
       return s + (e ? Math.min(G.dist(e.cell, cell), 6) * 5 : 0) - path.length
     }, 'attack')(),
     moveNearEnemy: moveTo(cell => { const e = nearest(enemies(), cell); return e ? -G.dist(e.cell, cell) : null }, 'near'),
-    // attirer : un monstre de mêlée attire vers lui un ennemi éloigné (s'il peut ensuite le frapper)
+    // attirer : un monstre qui ne peut frapper personne d'ici attire vers lui un ennemi éloigné (s'il peut ensuite le frapper)
     attractEnemy: () => {
-      if (ctx.moved.pull || spells.some(sp => sp.lvl.range > 1 && sp.lvl.effects.some(e => ELEMENT[e.effectId]))) return null
-      const pulls = spells.filter(sp => sp.lvl.effects.some(e => e.effectId === 6 && !e.isPreview) && f.ap >= sp.lvl.apCost)
+      // pas s'il peut déjà frapper d'ici ; sinon d'ici, ou en marchant jusqu'à une case alignée (Gargantûl : Fil tracteur,
+      // relevé sur la vidéo du Dark Vlad du 16 décembre 2026 ; avant, refusé dès qu'il avait un sort de dégâts à distance)
+      if (ctx.moved.pull || attackScoreFrom(f.cell) !== null) return null
       const meleeCost = Math.min(...spells.filter(sp => sp.lvl.effects.some(e => ELEMENT[e.effectId])).map(sp => sp.lvl.apCost), 99)
-      for (const sp of pulls) {
-        if (f.ap - sp.lvl.apCost < meleeCost) continue
-        const t = enemies().filter(e => G.dist(e.cell, f.cell) > 1 && !UNMOVABLE.some(st => hasState(e, st)))
-          .sort((a, b) => G.dist(a.cell, f.cell) - G.dist(b.cell, f.cell)).find(e => !canCast(fight, f, sp.lvl, f.cell, e.cell, sp.id))
-        if (t) { ctx.moved.pull = true; return { type: 'cast', sp, cell: t.cell } }
+      const pulls = spells.filter(sp => sp.lvl.effects.some(e => e.effectId === 6 && !e.isPreview) && f.ap - sp.lvl.apCost >= meleeCost)
+      if (!pulls.length) return null
+      const pullFrom = cell => {
+        for (const sp of pulls) {
+          const t = enemies().filter(e => G.dist(e.cell, cell) > 1 && !UNMOVABLE.some(st => hasState(e, st)))
+            .sort((a, b) => G.dist(a.cell, cell) - G.dist(b.cell, cell)).find(e => !canCast(fight, f, sp.lvl, cell, e.cell, sp.id))
+          if (t) return { sp, t }
+        }
+        return null
       }
-      return null
+      const p = pullFrom(f.cell)
+      if (p) { ctx.moved.pull = true; return { type: 'cast', sp: p.sp, cell: p.t.cell } }
+      return moveTo((cell, path) => pullFrom(cell) ? -path.length : null, 'pullWalk')()
     },
     // bond / téléportation : vers une case d'où il pourra frapper (en gardant les PA pour frapper), sinon au plus près
+    // échange de place (effet 8) avec un allié ou un ennemi pour se rapprocher, comme un bond (Kaeneko : Surprise partie,
+    // lancée presque à chaque tour sur ses alliés dans la vidéo du Sanctuaire, 16 décembre 2026)
+    swapNearEnemy: () => {
+      if (ctx.moved.swap || UNTELEPORTABLE.some(st => hasState(f, st))) return null
+      const sws = spells.filter(sp => sp.lvl.effects.some(e => e.effectId === 8 && !e.isPreview) && f.ap >= sp.lvl.apCost)
+      if (!sws.length) return null
+      const e0 = nearest(enemies(), f.cell)
+      if (!e0) return null
+      const walkBest = Math.min(...[...reachable(fight, f).keys()].map(c => G.dist(e0.cell, c)))
+      let best = null
+      for (const sp of sws) for (const t of fight.fighters) {
+        if (!t.alive || t === f || UNTELEPORTABLE.some(st => hasState(t, st)) || canCast(fight, f, sp.lvl, f.cell, t.cell, sp.id)) continue
+        const others = enemies().filter(e => e !== t)
+        const ds = others.map(e => G.dist(e.cell, t.cell)); if (t.team !== f.team) ds.push(G.dist(f.cell, t.cell))
+        const d = Math.min(...ds)
+        if (!(d < walkBest)) continue
+        const apLeft = f.ap - sp.lvl.apCost
+        const canHit = spells.some(a => a.lvl.apCost <= apLeft && a.lvl.effects.some(x => ELEMENT[x.effectId]) && a.lvl.range >= d && (a.lvl.minRange || 0) <= d)
+        const score = (canHit ? 100 : 0) - d
+        if (!best || score > best.score) best = { sp, cell: t.cell, score }
+      }
+      if (!best) return null
+      ctx.moved.swap = true
+      return { type: 'cast', sp: best.sp, cell: best.cell }
+    },
     teleportNearEnemy: () => {
       if (ctx.moved.tp) return null
       const tps = spells.filter(sp => sp.lvl.effects.some(e => e.effectId === 4 && !e.isPreview) && f.ap >= sp.lvl.apCost)
@@ -2385,6 +2441,14 @@ function aiGenerators(fight, f, spells, ctx) {
       ctx.moved.tp = true
       return { type: 'cast', sp: best.sp, cell: best.cell }
     },
+    // Granduk (vidéo réelle du Comte) : va là où il fait le plus (coup au contact + affaiblissement à distance), puis se cache
+    moveToAttackBest: () => {
+      // le coup compte d'abord (au plus court, pour garder des PM et se cacher), l'affaiblissement seulement à défaut
+      const val = cell => { const a = bestCast(fight, f, spells, cell, 'attack', ctx); if (a) return a.score
+        const d = bestCast(fight, f, spells, cell, 'debuff', ctx); return d ? d.score / 1000 : null }
+      const here = val(f.cell)
+      return moveTo((cell, path) => { const v = val(cell); return v === null || (here !== null && v <= here) ? null : v * 1000 - path.length }, 'attack')()
+    },
     // pas encore frappé : il s'approche ; après avoir frappé : se cache (aucun ennemi ne le voit), sinon fuit
     meleeOrFlee: () => {
       const es = enemies()
@@ -2394,15 +2458,20 @@ function aiGenerators(fight, f, spells, ctx) {
       // vu depuis sa future case (sa case actuelle ne doit pas lui servir de cachette)
       const hidden = cell => { const was = f.cell; f.cell = cell; try { return es.every(e => !lineOfSight(fight, e.cell, cell, e)) } finally { f.cell = was } }
       const cells = [...reachable(fight, f).keys()]
-      if (cells.some(hidden)) return moveTo((cell, path) => hidden(cell) ? 1000 + far(cell) - path.length : null, 'far')()
+      // la cachette la plus proche (vidéo du Comte : 322 → 295, juste derrière l'obstacle), puis la plus éloignée des ennemis
+      if (cells.some(hidden)) return moveTo((cell, path) => hidden(cell) ? 1e6 - path.length * 1e4 + far(cell) : null, 'far')()
       return moveTo(far, 'far')()
     },
     // au contact par le chemin le plus court (obstacles contournés) ; s'il y est déjà, il reste
     moveToContact: () => {
       const es = enemies()
       if (!es.length || f.mp <= 0 || es.some(e => G.dist(e.cell, f.cell) === 1)) return null
-      const d = contactDistances(fight, f, es)
-      return moveTo(cell => d.has(cell) ? -d.get(cell) : null, 'near')()
+      // vers les personnages d'abord : une bombe à côté ne l'attire pas (vrai combat du 16 décembre 2026)
+      const chars = es.filter(e => !e.summoner || e.controllable)
+      const d = contactDistances(fight, f, chars.length ? chars : es)
+      // à égalité de marche, la case la plus proche à vol d'oiseau (vrai combat : 468 → 426 plutôt que 481)
+      const eu = cell => Math.min(...(chars.length ? chars : es).map(e => Math.hypot(P(e.cell).x - P(cell).x, P(e.cell).y - P(cell).y)))
+      return moveTo(cell => d.has(cell) ? -d.get(cell) * 100 - eu(cell) : null, 'near')()
     },
     // sorts lancés sur soi (portée 0) que la notation ne sait pas évaluer (Glyphe musical, Cristallisation, Liqueur de Fée Ling,
     // Shushubalba, Hiboumerang…) : lancés en fin de tour avec les PA restants, dès qu’ils sont disponibles (batterie du 7 décembre 2026)
@@ -2442,10 +2511,10 @@ function aiPlanOf(profile, g) {
       : aiPlanOf('tactical', g)
     case 'runaway': return ['boostSelf', 'attack', 'invoke', 'moveToAttack', 'boostAllies', g.castThisTurn() ? 'moveFarEnemies' : 'moveNearEnemy']
     case 'blocking': return ['teleportNearEnemy', 'blockNearestEnemy', 'debuff', 'boostSelf', 'attack']
-    case 'meleeOrFlee': return ['boostSelf', 'moveToAttack', 'attack', 'debuff', 'invoke', 'boostAllies', 'meleeOrFlee']
+    case 'meleeOrFlee': return ['boostSelf', 'moveToAttackBest', 'attack', 'debuff', 'invoke', 'boostAllies', 'meleeOrFlee']
     case 'melee': return ['boostSelf', 'moveToContact', 'attack', 'debuff', 'invoke', 'boostAllies']
     case 'fixed': return ['boostSelf', 'attack', 'invoke', 'boostAllies', 'heal', 'debuff']
-    default: return ['boostSelf', 'leapFirst', g.hasDistanceSpell() && 'moveToAttack', 'attack', 'debuff', 'attractEnemy', 'teleportNearEnemy', 'moveNearEnemy', 'invoke', 'boostAllies', 'heal']
+    default: return ['boostSelf', 'leapFirst', g.hasDistanceSpell() && 'moveToAttack', 'attack', 'debuff', 'attractEnemy', 'teleportNearEnemy', 'swapNearEnemy', 'moveNearEnemy', 'invoke', 'boostAllies', 'heal']
   }
 }
 
@@ -2514,6 +2583,7 @@ async function monsterTurn(fight, f) {
     }
   }
   audit(fight, { k: 'turn', f: f.id, profile, ap0: t0.ap, ap: f.ap, mp0: t0.mp, mp: f.mp, cell0: t0.cell, cell: f.cell, casts: ctx.casts, stop, alive: f.alive })
+  if (fight.sandbox) return
   if (fight.phase === 'fighting' && fight.timeline[fight.turn] === f) endTurn(fight, f)
 }
 
@@ -3088,7 +3158,8 @@ function addMark(fight, caster, cell, e, castSpellId) {
 
 function removeMark(fight, m) {
   fight.marks = (fight.marks || []).filter(x => x !== m)
-  fight.session.send('GameActionFightUnmarkCellsMessage', { actionId: 310, sourceId: m.author, markId: m.id })
+  for (const id of m.cellMarks ? Object.values(m.cellMarks) : [m.id])
+    fight.session.send('GameActionFightUnmarkCellsMessage', { actionId: 310, sourceId: m.author, markId: id })
 }
 
 // le masque de l'effet de pose dit qui le glyphe/piège concerne (A : ennemis, a : alliés)
@@ -3115,7 +3186,7 @@ function fireMark(fight, m, f, unmark) {
   const combo = m.wall ? wallCombo(fight, m) : 0
   if (m.wall) journal(fight, `  ${nameOf(f)} déclenche ${sp.nameId}${combo ? ` (combo +${combo} %)` : ''}`)
   sequence(s, author.id, 1, 0, () => {
-    s.send('GameActionFightTriggerGlyphTrapMessage', { actionId: m.trap ? 306 : 307, sourceId: author.id, markId: m.id,
+    s.send('GameActionFightTriggerGlyphTrapMessage', { actionId: m.trap ? 306 : 307, sourceId: author.id, markId: (m.cellMarks && m.cellMarks[f.cell]) || m.id,
       triggeringCharacterId: f.id, triggeredSpellId: m.spellId })
     // retrait du dessin dans la séquence : hors séquence, le client gardait le piège affiché (pièges de Frizz)
     if (unmark) s.send('GameActionFightUnmarkCellsMessage', { actionId: 310, sourceId: m.author, markId: m.id })
@@ -3473,10 +3544,21 @@ function updateWalls(fight) {
     const m = { id: nextMarkId++, wall: true, key, author: owner.id, team: owner.team, spellId: w.spellId, grade: w.a.monster.grade || 1,
       castSpellId: w.spellId, trap: false, mask: 'a,A', center: w.cells[0], cells: w.cells, turns: 9999 }
     ;(fight.marks = fight.marks || []).push(m)
-    if (wallEffect()) fight.session.send('GameActionFightMarkCellsMessage', { actionId: 401, sourceId: owner.id,
-      mark: m.msg = G.T('GameActionMark', { markAuthorId: owner.id, markTeamId: owner.team, markSpellId: w.spellId, markSpellLevel: m.grade,
-        markId: m.id, markType: 3, markimpactCell: m.center, targetedCell: m.center, active: true, effectId: wallEffect(),
-        cells: w.cells.map(c => G.T('GameActionMarkedCell', { cellId: c, zoneSize: 0, cellColor: WALL_COLORS[w.spellId] || 0xE0401E, cellsType: 0 })) }) })
+    // comme le vrai jeu (vidéo du Comte) : une marque par case, chacune avec son cadre et le symbole du mur
+    // (glyphGfxId du sort : 1568 feu, 1569 air, 1567 eau ; le client ne dessine ce symbole qu'au centre d'une marque)
+    if (wallEffect()) {
+      const gfx = Number((/glyphGfxId:(\d+)/.exec((DATA.spells[w.spellId] || {}).scriptParams || '') || [])[1]) || 0
+      m.cellMarks = {}; m.msgs = []
+      for (const c of w.cells) {
+        const id = m.cellMarks[c] = c === w.cells[0] ? m.id : nextMarkId++
+        const msg = G.T('GameActionMark', { markAuthorId: owner.id, markTeamId: owner.team, markSpellId: w.spellId, markSpellLevel: m.grade,
+          markId: id, markType: 3, markimpactCell: c, targetedCell: c, active: true, effectId: wallEffect(),
+          cells: [G.T('GameActionMarkedCell', { cellId: c, zoneSize: 0, cellColor: WALL_COLORS[w.spellId] || 0xE0401E, cellsType: 0 })] })
+        if (gfx) msg._glyphGfxId = gfx
+        m.msgs.push(msg)
+        fight.session.send('GameActionFightMarkCellsMessage', { actionId: 401, sourceId: owner.id, mark: msg })
+      }
+    }
     journal(fight, `  mur ${DATA.spells[w.spellId] ? DATA.spells[w.spellId].nameId : ''} : ${w.cells.length} case${w.cells.length > 1 ? 's' : ''}`)
     born.push(m)
   }
@@ -3940,15 +4022,18 @@ const MAX_STATES = 400
 let nextStateId = 1
 const nameOf = f => f.isPlayer ? f.character.name : (f.monster && f.monster.name) || 'Monstre'
 
-function snapshot(fight, label, kind = 'manuel') {
-  const s = fight.session
-  const state = {
+function stateOf(fight) {
+  return {
     mapId: fight.mapId, terrain: fight.labTerrain || {}, turnTime: fight.turnTime, group: fight.group, cells: fight.cells,
     round: fight.round, turn: fight.turn, elapsed: Date.now() - fight.started, summonCount: fight.summonCount || 0, log: (fight.log || []).slice(-150),
     ch: fight.ch || [], chs: fight.chs || null, deaths: fight.deaths || [], teamDeaths: fight.teamDeaths || 0, ascension: fight.ascension || null,
     marks: fight.marks || [], auras: fight.auras || {}, timeline: fight.timeline.map(f => f.id),
     fighters: fight.fighters.map(f => ({ ...f, _spells: undefined, character: f.ally ? f.character : undefined, charId: f.isPlayer && !f.ally ? f.character.id : undefined })),
   }
+}
+function snapshot(fight, label, kind = 'manuel') {
+  const s = fight.session
+  const state = stateOf(fight)
   const cur = fight.timeline[fight.turn]
   s.labStates = s.labStates || []
   s.labStateSeq = Math.max(s.labStateSeq || 0, nextStateId++, ...(s.labStates.length ? [s.labStates[s.labStates.length - 1].id] : [])) + 1
@@ -3967,6 +4052,44 @@ function trimStates(list, max) {
   for (let i = 0; i < list.length && extra > 0;) { if (!list[i].pinned) { list.splice(i, 1); extra-- } else i++ }
 }
 exports.trimStates = trimStates
+
+// Banc d'essai de l'IA (comparaison avec des vidéos réelles) : rejoue n fois le tour d'un monstre depuis l'état du combat
+// en cours (ou d'un état sauvegardé), dans une copie sans client ; place = {id: case}, life = {id: PV} ajustent la copie.
+// Renvoie, par essai, la case d'arrivée et les lignes du journal du tour, puis le décompte des issues.
+exports.labAiTry = async function (s, { id, n = 10, place = {}, life = {}, state } = {}) {
+  await loadData()
+  const snap = state ? (s.labStates || []).find(x => x.id === Number(state)) : null
+  const src = snap ? snap.state : s.fight && stateOf(s.fight)
+  if (!src) return { error: 'Aucun combat ni état.' }
+  const json = JSON.stringify(src), base = await G.getMap(src.mapId), runs = []
+  for (let i = 0; i < Math.min(50, n); i++) {
+    const st = JSON.parse(json)
+    const stub = { send() {}, character: JSON.parse(JSON.stringify(s.character || {})), labStates: [] }
+    const fight = { id: -1 - i, sandbox: true, mapId: st.mapId, map: G.applyTerrain(base, st.terrain), group: st.group, session: stub,
+      phase: 'fighting', lab: true, labTerrain: st.terrain, turnTime: 0, started: Date.now() - st.elapsed, round: st.round, turn: st.turn,
+      marks: st.marks, cells: st.cells, summonCount: st.summonCount, log: [], ch: st.ch || [], deaths: st.deaths || [],
+      chs: st.chs ? { hitRound: {}, lastEl: {}, turnKills: {}, contam: {}, ...st.chs } : null, teamDeaths: st.teamDeaths || 0, ascension: st.ascension || null, auras: st.auras || {} }
+    fight.fighters = st.fighters.map(f => f.charId !== undefined ? { ...f, character: stub.character } : f)
+    fight.timeline = st.timeline.map(x => fight.fighters.find(f => f.id === x))
+    stub.fight = fight
+    for (const [k, c] of Object.entries(place)) { const x = byId(fight, Number(k)); if (x) x.cell = Number(c) }
+    for (const [k, v] of Object.entries(life)) { const x = byId(fight, Number(k)); if (x) x.life = Math.min(x.maxLife, Number(v)) }
+    const m = byId(fight, Number(id))
+    if (!m || !m.alive) return { error: 'Combattant introuvable ou mort.' }
+    fight.turn = fight.timeline.indexOf(m)
+    const from = m.cell
+    FAST++
+    try {
+      await startTurn(fight, m)
+      if (fight.phase === 'fighting' && m.alive && !m.isPlayer && !m.controllable && fight.timeline[fight.turn] === m) await monsterTurn(fight, m)
+    } catch (e) { runs.push({ error: String(e.stack || e).slice(0, 300) }); continue } finally { FAST-- }
+    runs.push({ from, to: m.cell, life: m.life, log: fight.log.map(l => l.t).filter(t => !/^— Tour/.test(t)),
+      others: fight.fighters.filter(x => x !== m).map(x => [x.id, x.alive ? x.cell : 'mort', x.life]) })
+  }
+  const tally = {}
+  for (const r of runs) if (!r.error) { const k = r.to + ' | ' + r.log.filter(t => / lance /.test(t)).map(t => t.replace(/^.* lance /, '')).join(', '); tally[k] = (tally[k] || 0) + 1 }
+  return { tally, runs }
+}
 exports.snapshot = (s, label) => s.fight && s.fight.phase === 'fighting' ? snapshot(s.fight, label || `Tour ${s.fight.round} : sauvegarde manuelle`, 'manuel') : null
 
 // Recharge un instantané : le combat en cours est abandonné sans écran de fin, puis le client est remis dans le combat
@@ -4008,7 +4131,7 @@ exports.restore = async function (s, snap) {
     const left = lvl && lvl.minCastInterval ? lvl.minCastInterval - (fight.round - last) : 0
     if (left > 0) cooldowns.push(G.T('GameFightSpellCooldown', { spellId: Number(spellId), cooldown: left }))
   }
-  s.send('GameFightResumeMessage', { effects, marks: [...fight.marks.filter(m => m.msg).map(m => m.msg), ...Object.values(fight.auras || {}).map(a => auraMsg(fight, a))], gameTurn: fight.round,
+  s.send('GameFightResumeMessage', { effects, marks: [...fight.marks.flatMap(m => m.msgs || (m.msg ? [m.msg] : [])), ...Object.values(fight.auras || {}).map(a => auraMsg(fight, a))], gameTurn: fight.round,
     fightStart: Math.floor(fight.started / 1000), idols: [], spellCooldowns: cooldowns, spellCasts: [], slavesInfo: [],
     summonCount: fight.fighters.filter(f => f.alive && f.summoner === p.id && !(f.monster && DATA.bombs[f.monster.id])).length,
     bombCount: fight.fighters.filter(f => f.alive && f.summoner === p.id && f.monster && DATA.bombs[f.monster.id]).length })
