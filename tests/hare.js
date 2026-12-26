@@ -29,6 +29,11 @@ const t = (n, ok) => { console.log(ok ? 'OK ' : 'ÉCHEC', n); if (!ok) process.e
   { t('rotation π/2 de (2,0) autour de (0,0)', rel(B.rotateCell(at(0, 0), at(2, 0), 2)) === '0,-2' || rel(B.rotateCell(at(0, 0), at(2, 0), 2)) === '0,2')
     t('rotation π de (2,0)', rel(B.rotateCell(at(0, 0), at(2, 0), 4)) === '-2,0') }
   { const a = pl(1, at(0, 0)), h = hb(at(5, 0)); const f = setup([a, h], 1); B.bossTurnStart(f, a); t('confusion appliquée', a.buffs.some(b => b.kind === 'confusion')); console.log(f.log.map(l => l.t).join('\n')) }
+  // Dernier Souffle finit à ce tour : PV rendus (21 % → 49 %), mais la confusion suit le % d'avant (−3π/2 et non −π)
+  { const a = pl(1, at(0, 0), { life: 466, maxLife: 2197 }), h = hb(at(5, 0)); const f = setup([a, h], 5); f.sandbox = true
+    a.buffs.push({ uid: 1, sourceId: 1, targetId: 1, turns: 1, spellId: 2810, effectId: 153, kind: 'stat', stat: 'vitality', delta: -1108 })
+    await F._startTurn(f, a); const c = a.buffs.find(b => b.kind === 'confusion')
+    t('confusion d’après les PV avant la fin de Dernier Souffle', a.maxLife === 3305 && a.life === 1574 && c && c.eighths === -6) }
   // invocation contrôlable (Roublabot) apparue en combat : Carillon ne l'a pas visée au début, pas de confusion
   { const a = pl(1, at(0, 0)), h = hb(at(5, 0)), r = pl(-30, at(1, 0)); r.isPlayer = false; r.summoner = 1; r.controllable = true
     const f = setup([a, h, r], 1); B.bossTurnStart(f, r); t('Roublabot : pas de confusion du Comte', !(r.buffs || []).some(b => b.kind === 'confusion')) }

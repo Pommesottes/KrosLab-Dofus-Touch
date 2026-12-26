@@ -79,6 +79,17 @@ function minimalStats(f) {
   })
 }
 
+// Ce que les données permettent à un monstre (Monsters.json, lu aussi par le client) : tacler (canTackle), être poussé ou attiré
+// (canBePushed), porté (canBeCarried), téléporté ou échangé (canSwitchPos). Roublabot : rien de tout ça ; bombes : ne taclent pas.
+function can(f, what) {
+  const d = f.monster && DATA && DATA.monsters && DATA.monsters[f.monster.id]
+  return !d || d[what] !== false
+}
+// Cases quittées, comme le client (cellHistory) : la « position précédente » (effet 1100, Stratagème) est la dernière de la liste.
+// Marche : chaque case du chemin ; poussée, attirance, bond, téléportation, échange : la case de départ ; un retour enlève la dernière.
+const historyOf = f => f.hist || (f.prevCell != null ? [f.prevCell] : []) // prevCell : états enregistrés avant le 26 décembre 2026
+function leaveCells(f, ...cells) { f.hist = [...historyOf(f), ...cells].slice(-60) }
+
 function fighterInfos(f) {
   const base = {
     contextualId: f.id, look: G.T('EntityLook', f.look),
@@ -94,7 +105,7 @@ function fighterInfos(f) {
   const m = f.monster
   return G.T('GameFightMonsterInformations', { ...base, creatureGenericId: m.id, creatureGrade: m.grade, creatureLevel: m.level,
     monsterLevel: m.level, _name: m.name, _isBoss: false, _isBomb: !!(DATA && DATA.bombs && DATA.bombs[m.id]), _isCreature: !!f.summoner,
-    _canTackle: true, _canBePushed: true, _canBeCarried: true, _canSwitchPos: true, staticInfos: m.staticInfos,
+    _canTackle: can(f, 'canTackle'), _canBePushed: can(f, 'canBePushed'), _canBeCarried: can(f, 'canBeCarried'), _canSwitchPos: can(f, 'canSwitchPos'), staticInfos: m.staticInfos,
     _noTackle: m.id === 3120 })  // Roublabot jamais taclé, lu par le client (correctif de server.js)
 }
 
@@ -403,11 +414,12 @@ async function startTurn(fight, f) {
   f.mp = Math.max(0, f.maxMp)
   for (const x of fight.fighters.filter(x => x.alive && x.illusion && x.summoner === f.id)) kill(fight, f, x)
   // buffs : décompte (ceux lancés par ce combattant), puis poisons du combattant qui commence
+  const pctBefore = f.life / f.maxLife * 100 // Comtoise (Comte) : % de vie avant la fin des effets (PV rendus par Dernier Souffle)
   tickBuffs(fight, f)
   journal(fight, `— Tour ${fight.round} : ${nameOf(f)} (${f.life}/${f.maxLife} PV) —`)
   auraTurnStart(fight, f)
   // dans une séquence : les invocations de début de tour (Ul'Khan) arrivent au client avant la frise qui les cite
-  sequence(s, f.id, 1, 0, () => bossTurnStart(fight, f))
+  sequence(s, f.id, 1, 0, () => bossTurnStart(fight, f, pctBefore))
   chTurnStart(fight, f)
   const skip = (f.buffs || []).find(b => b.kind === 'skipTurn')
   // tour sauté : les déclencheurs de début de tour partent quand même (zombie de Sylargh : Zombigre ramène le mort suivant)
@@ -1221,11 +1233,11 @@ function explodeBomb(fight, by, bomb) {
 
 // ------------------------------------------------------------------ porter / lancer (Pandawa)
 function carry(fight, carrier, t) {
-  if (carrier === t || carrier.carrying || t.carriedBy || UNMOVABLE.some(st => hasState(t, st))) return
+  if (carrier === t || carrier.carrying || t.carriedBy || !can(t, 'canBeCarried') || UNMOVABLE.some(st => hasState(t, st))) return
   if (G.dist(carrier.cell, t.cell) !== 1) return
   carrier.carrying = t.id; t.carriedBy = carrier.id
   fight.session.send('GameActionFightCarryCharacterMessage', { actionId: 50, sourceId: carrier.id, targetId: t.id, cellId: carrier.cell })
-  t.prevCell = t.cell; t.cell = carrier.cell
+  leaveCells(t, t.cell); t.cell = carrier.cell
   addState(fight, carrier, carrier, { value: 3, duration: -1 }, 0)
   addState(fight, carrier, t, { value: 8, duration: -1 }, 0)
   journal(fight, `  ${nameOf(carrier)} porte ${nameOf(t)}`)
@@ -1293,21 +1305,21 @@ function painFor(fight, f, on, used) {
 }
 
 // Téléportation d'un combattant sur une case (si elle est libre et qu'il peut être déplacé)
-function teleport(fight, source, f, cell, why) {
+function teleport(fight, source, f, cell, why, back) {
   if (cell == null || cell < 0 || cell === f.cell || occupied(fight, cell) || !fightWalkable(fight.map, cell)) return
-  if (UNTELEPORTABLE.some(st => hasState(f, st))) return
+  if (UNTELEPORTABLE.some(st => hasState(f, st)) || (source !== f && !can(f, 'canSwitchPos'))) return
   fight.session.send('GameActionFightTeleportOnSameMapMessage', { actionId: 4, sourceId: source.id, targetId: f.id, cellId: cell })
   journal(fight, `  ${nameOf(f)} ${why} : case ${f.cell} → ${cell}`)
-  f.prevCell = f.cell
+  if (back) f.hist = historyOf(f).slice(0, -1); else leaveCells(f, f.cell)
   f.cell = cell
   ;(fight._tp = fight._tp || new Set()).add(f.id)
   fireTriggers(fight, f, { kind: 'teleport' })
 }
 // téléportation sur une case prise : les deux échangent leur place, c'est un téléfrag
-function teleportOrSwap(fight, source, f, cell, why) {
+function teleportOrSwap(fight, source, f, cell, why, back) {
   const other = cell >= 0 && fight.fighters.find(x => x.alive && x.cell === cell && x !== f && !x.carriedBy)
-  if (!other) return teleport(fight, source, f, cell, why)
-  swapPositions(fight, f, other)
+  if (!other) return teleport(fight, source, f, cell, why, back)
+  if (!swapPositions(fight, f, other, back)) return
   for (const x of fight.fighters.filter(x => x.alive)) fireTriggers(fight, x, { kind: 'telefrag' })
 }
 // Durée des effets d'une cible : +/− n tours (les effets qui tombent à 0 disparaissent).
@@ -1358,15 +1370,17 @@ function effLevel(caster, level, spellId) {
 }
 
 // Échange de positions (Osamodas : Substitution)
-function swapPositions(fight, a, b) {
-  if (a === b || UNTELEPORTABLE.some(st => hasState(a, st) || hasState(b, st))) return
+function swapPositions(fight, a, b, back) {
+  if (a === b || UNTELEPORTABLE.some(st => hasState(a, st) || hasState(b, st)) || !can(a, 'canSwitchPos') || !can(b, 'canSwitchPos')) return false
   const ca = a.cell, cb = b.cell
   fight.session.send('GameActionFightExchangePositionsMessage', { actionId: 8, sourceId: a.id, targetId: b.id, casterCellId: cb, targetCellId: ca })
-  a.prevCell = ca; b.prevCell = cb
+  if (back) a.hist = historyOf(a).slice(0, -1); else leaveCells(a, ca)
+  leaveCells(b, cb)
   a.cell = cb; b.cell = ca
   fight._tp = fight._tp || new Set(); fight._tp.add(a.id); fight._tp.add(b.id)
   journal(fight, `  ${nameOf(a)} et ${nameOf(b)} échangent leurs places`)
   fireTriggers(fight, a, { kind: 'teleport' }); fireTriggers(fight, b, { kind: 'teleport' })
+  return true
 }
 // Avance le lanceur de n cases en ligne droite vers la case visée (Iop : Poursuite, Concentration)
 function advance(fight, f, cell, n) {
@@ -1387,6 +1401,7 @@ function advance(fight, f, cell, n) {
   if (cur === f.cell) return
   fight.session.send('GameActionFightSlideMessage', { actionId: 1042, sourceId: f.id, targetId: f.id, startCellId: f.cell, endCellId: cur })
   journal(fight, `  ${nameOf(f)} avance : case ${f.cell} → ${cur}`)
+  leaveCells(f, f.cell)
   f.cell = cur
   if (mark) { triggerTrap(fight, f, mark); if (!fight.session._seqDepth) checkEnd(fight) }
 }
@@ -1461,7 +1476,7 @@ function pushTarget(fight, source, target, cells, towardSource, o = {}) {
   // déplacements : bonus de celui qui pousse (2909/2911, Dofus Tâcheté…) moins la résistance de la cible (2913/2915)
   if (!o.force) cells += ((source && source.carac && source.carac.pushForce) || 0) - (target.carac.moveResist || 0)
   if (cells <= 0) return
-  if (!o.force && UNMOVABLE.some(st => hasState(target, st))) return
+  if (!o.force && (UNMOVABLE.some(st => hasState(target, st)) || !can(target, 'canBePushed'))) return
   const S = P(source.cell), T = P(target.cell)
   const dir = o.dir || (towardSource ? dirBetween(T, S) : dirBetween(S, T))
   if (!dir) return
@@ -1483,6 +1498,7 @@ function pushTarget(fight, source, target, cells, towardSource, o = {}) {
   }
   if (cur !== target.cell) {
     fight.session.send('GameActionFightSlideMessage', { actionId: towardSource ? 6 : 5, sourceId: source.id, targetId: target.id, startCellId: target.cell, endCellId: cur })
+    leaveCells(target, target.cell)
     target.cell = cur
     fireTriggers(fight, target, { kind: 'moved', direct: !fight._depth, enemy: source.team !== target.team }) // combo d'Aimantation, poussée en chaîne de Frizz…
     if (o.noDamage) fireTriggers(fight, target, { kind: 'pushed' })
@@ -1655,7 +1671,7 @@ function applyEffect(fight, caster, cell, e, crit, spellId) {
       t.cd[e.diceNum] = id === 1045 ? fight.round + n : Math.max(t.cd[e.diceNum] || fight.round, fight.round) + n
       fight.session.send('GameActionFightSpellCooldownVariationMessage', { actionId: id, sourceId: caster.id, targetId: t.id, spellId: e.diceNum, value: n })
     }
-    else if (id === 1100 && t.prevCell != null) teleport(fight, caster, t, t.prevCell, 'revient à sa position précédente')
+    else if (id === 1100 && historyOf(t).length) teleportOrSwap(fight, caster, t, historyOf(t).at(-1), 'revient à sa position précédente', true)
     else if (id === 1099 && t.turnStartCell != null) teleport(fight, caster, t, t.turnStartCell, 'revient à sa position de début de tour')
     else if (id === 1105) { const a = P(caster.cell), b = P(t.cell); teleportOrSwap(fight, caster, t, cellAt(2 * a.x - b.x, 2 * a.y - b.y), 'est téléporté (symétrie)') }
     else if (id === 1009) explodeBomb(fight, caster, t)
@@ -1751,6 +1767,7 @@ function applyEffect(fight, caster, cell, e, crit, spellId) {
   }
   if (id === 4 && !occupied(fight, cell) && fightWalkable(fight.map, cell) && !hasState(caster, 7) && !hasState(caster, 6)) { // bond / téléportation
     fight.session.send('GameActionFightTeleportOnSameMapMessage', { actionId: 4, sourceId: caster.id, targetId: caster.id, cellId: cell })
+    leaveCells(caster, caster.cell)
     caster.cell = cell
   }
 }
@@ -2086,7 +2103,7 @@ const enemiesAround = (fight, f, cell) => fight.fighters.filter(x => x.alive && 
 function tackleLoss(fight, f, cell, mp, ap) {
   if (hasState(f, 96)) return null // intaclable
   if (f.monster && f.monster.id === 3120) return null // Roublabot : jamais taclé (retour de l'utilisateur, rien dans les données)
-  const tacklers = enemiesAround(fight, f, cell).filter(x => !hasState(x, 95)) // intacleur : ne tacle pas
+  const tacklers = enemiesAround(fight, f, cell).filter(x => !hasState(x, 95) && can(x, 'canTackle')) // intacleur, bombe, Roublabot… : ne tacle pas
   if (!tacklers.length) return null
   let ratio = 1
   for (const t of tacklers) ratio *= Math.max(0, Math.min(1, (evadeOf(f) + 2) / (2 * (tackleOf(t) + 2))))
@@ -2139,7 +2156,7 @@ function moveFighter(fight, f, path) {
     if (f.invis) f.invis.mp += cost
     painFor(fight, f, 'mp', cost)
     f.dir = dirTo(path[path.length - 2], path[path.length - 1], f.dir)
-    f.prevCell = f.cell
+    leaveCells(f, ...path.slice(0, -1))
     f.cell = path[path.length - 1]
     const held = f.carrying && byId(fight, f.carrying)
     if (held && held.alive) held.cell = f.cell
@@ -2489,7 +2506,7 @@ function aiGenerators(fight, f, spells, ctx) {
       if (!pulls.length) return null
       const pullFrom = cell => {
         for (const sp of pulls) {
-          const t = enemies().filter(e => G.dist(e.cell, cell) > 1 && !UNMOVABLE.some(st => hasState(e, st)))
+          const t = enemies().filter(e => G.dist(e.cell, cell) > 1 && can(e, 'canBePushed') && !UNMOVABLE.some(st => hasState(e, st)))
             .sort((a, b) => G.dist(a.cell, cell) - G.dist(b.cell, cell)).find(e => !canCast(fight, f, sp.lvl, cell, e.cell, sp.id))
           if (t) return { sp, t }
         }
@@ -2511,7 +2528,7 @@ function aiGenerators(fight, f, spells, ctx) {
       const walkBest = Math.min(...[...reachable(fight, f).keys()].map(c => G.dist(e0.cell, c)))
       let best = null
       for (const sp of sws) for (const t of fight.fighters) {
-        if (!t.alive || t === f || UNTELEPORTABLE.some(st => hasState(t, st)) || canCast(fight, f, sp.lvl, f.cell, t.cell, sp.id)) continue
+        if (!t.alive || t === f || !can(t, 'canSwitchPos') || UNTELEPORTABLE.some(st => hasState(t, st)) || canCast(fight, f, sp.lvl, f.cell, t.cell, sp.id)) continue
         const others = enemies().filter(e => e !== t)
         const ds = others.map(e => G.dist(e.cell, t.cell)); if (t.team !== f.team) ds.push(G.dist(f.cell, t.cell))
         const d = Math.min(...ds)
@@ -3519,9 +3536,9 @@ function castPassives(fight, f) {
   for (const id of passivesOf(f)) castSub(fight, f, f.cell, id, 1)
   for (const x of fight.fighters) for (const b of (x.buffs || []).filter(b => b.kind === 'delayed' && b.sourceId === f.id)) b.left++
 }
-function bossTurnStart(fight, f) {
+function bossTurnStart(fight, f, pctBefore) {
   if (bossKind(f) === 'ulkhan' && !f.passivesCast) castPassives(fight, f)
-  hareTurnStart(fight, f)
+  hareTurnStart(fight, f, pctBefore)
   // Dark Vlad : les 10 coups doivent tomber dans le même tour
   const vlad = fight.fighters.find(x => x.alive && bossKind(x) === 'vlad')
   if (vlad && f.team !== vlad.team) for (let st = 1037; st <= 1046; st++) removeState(fight, vlad, vlad, st)
@@ -3572,12 +3589,12 @@ function hareMove(fight, count, mover, center, kind) {
   const other = fight.fighters.find(f => f.alive && f.cell === to && f !== mover)
   if (!other) {
     s.send('GameActionFightTeleportOnSameMapMessage', { actionId: 1105, sourceId: count.id, targetId: mover.id, cellId: to })
-    mover.prevCell = start; mover.cell = to
+    leaveCells(mover, start); mover.cell = to
     journal(fight, `  ${kind} : ${nameOf(mover)} tourne de π autour de ${nameOf(center)} (case ${start} → ${to})`)
     return null
   }
   s.send('GameActionFightExchangePositionsMessage', { actionId: 1105, sourceId: mover.id, targetId: other.id, casterCellId: to, targetCellId: start })
-  mover.prevCell = start; other.prevCell = to; mover.cell = to; other.cell = start
+  leaveCells(mover, start); leaveCells(other, to); mover.cell = to; other.cell = start
   journal(fight, `  ${kind} : ${nameOf(mover)} tourne de π et échange sa place avec ${nameOf(other)} (téléfrag)`)
   return other
 }
@@ -3612,7 +3629,7 @@ function bossOnHit(fight, source, target) {
         }
       }
     } else { // Fuseau : l'attaquant tourne autour du Comte
-      if (UNMOVABLE.some(st => hasState(source, st))) return
+      if (UNMOVABLE.some(st => hasState(source, st)) || !can(source, 'canSwitchPos')) return
       const other = hareMove(fight, target, source, target, 'Fuseau')
       if (other) for (const f of [source, other]) if (f.alive) loseLife(fight, target, f, 81 + Math.floor(Math.random() * 20), 99)
     }
@@ -3620,7 +3637,7 @@ function bossOnHit(fight, source, target) {
 }
 // Pas d'Indéplaçable ni de Rapprochement (attirance des alignés) : ils viennent du sort Confusion 4338, rattaché à aucun monstre,
 // absent de Papycha et démenti en jeu par l'utilisateur (5 décembre 2026). Le passif du Comte classique est Carillon 3642.
-function hareTurnStart(fight, f) {
+function hareTurnStart(fight, f, pctBefore) {
   const count = fight.fighters.find(x => x.alive && bossKind(x) === 'harebourg')
   if (!count) return
   if (f === count) journal(fight, `  ${nameOf(count)} : ${fight.round % 2 === 0 ? 'tour pair — frappé, c\'est lui qui tourne autour de l\'attaquant (Gousset)' : 'tour impair — frappé, c\'est l\'attaquant qui tourne autour de lui (Fuseau)'}`)
@@ -3631,7 +3648,8 @@ function hareTurnStart(fight, f) {
   if (f.summoner) { if ((f.buffs || []).some(b => b.kind === 'confusion')) for (const b of f.buffs.filter(b => b.kind === 'confusion')) removeBuff(f, b, fight); return }
   // Comtoise : confusion selon le % de vie, comptée en huitièmes de tour (positif : sens horaire)
   f.buffs = (f.buffs || []).filter(b => b.kind !== 'confusion')
-  const pct = f.life / f.maxLife * 100
+  // au tout début du tour : l'effet qui se termine ce tour-ci compte encore (retour de l'utilisateur du 26 décembre 2026)
+  const pct = pctBefore != null ? pctBefore : f.life / f.maxLife * 100
   const pick = pct >= 90 ? { e: 771, n: 1, eighths: 2, txt: 'π/2' } : pct >= 75 ? { e: 774, n: 1, eighths: -2, txt: 'π/2 contre horaire' }
     : pct >= 60 ? { e: 771, n: 2, eighths: 4, txt: 'π' } : pct >= 45 ? { e: 774, n: 2, eighths: -4, txt: 'π contre horaire' }
     : pct >= 30 ? { e: 771, n: 3, eighths: 6, txt: '3π/2' } : { e: 774, n: 3, eighths: -6, txt: '3π/2 contre horaire' }
@@ -4381,6 +4399,7 @@ exports._monsterStats = monsterStats
 exports._castSub = castSub
 exports._zoneEfficiency = zoneEfficiency
 exports._fireTriggers = fireTriggers
+exports._startTurn = startTurn
 exports._startOfTurn = (fight, f) => triggerTurnStart(fight, f)
 exports._canCast = canCast
 exports._delayedEffects = delayedEffects

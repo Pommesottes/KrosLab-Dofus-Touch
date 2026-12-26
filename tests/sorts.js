@@ -426,6 +426,17 @@ const t = (name, ok) => { console.log(ok ? 'OK ' : 'ÉCHEC', name); if (!ok) pro
     r.maxLife -= 500; r.eroded = 500 // érosion
     t('Bombes : PV max de début de combat retrouvés sur un ancien état', fight._startLifeOf(r) === 3845)
     r.startMaxLife = 3609; t('Bombes : PV max de début de combat gardés', fight._startLifeOf(r) === 3609) }
+  // ---- Roublabot (données : ni poussé, ni porté, ni échangé) ; une bombe, elle, est attirée
+  { const { f, r, e } = scene(); e.monster = { id: 3120, name: 'Roublabot' }; e.cell = at(3, 0)
+    fight._pushTarget(f, r, e, 2, true); const tire = rel(e.cell); fight._pushTarget(f, r, e, 2, false); const pousse = rel(e.cell)
+    fight._applyEffect(f, r, e.cell, fx(8, 0, { targetMask: 'a,A' }), false, 1)
+    t('Roublabot : ni attiré, ni poussé, ni échangé', tire === '3,0' && pousse === '3,0' && rel(e.cell) === '3,0') }
+  // ---- Stratagème (1100) : la bombe revient à la case d'avant l'attirance, puis encore avant ; case prise = échange
+  { const { f, r, e } = scene(); e.monster = { id: 3112, name: 'Explobombe' }; e.cell = at(5, 0)
+    fight._pushTarget(f, r, e, 1, true); fight._pushTarget(f, r, e, 2, true); const loin = rel(e.cell)
+    const retour = () => { fight._applyEffect(f, r, e.cell, fx(1100, 0, { targetMask: 'a,A' }), false, 8577); return rel(e.cell) }
+    const un = retour(), deux = retour(), trois = retour()
+    t('Stratagème : retour à la position précédente après une attirance', loin === '2,0' && un === '4,0' && deux === '5,0' && trois === '5,0') }
   // ---- mort pendant son propre tour (Roublabot) : la main passe sans « Fin du tour », une seule fois
   { const { f, r, e } = scene(); f.phase = 'fighting'; f.timeline = [r, e]; f.turn = 0; f.sandbox = true
     const vivant = fight._endIfDead(f, r); r.alive = false; r.summoner = 99
