@@ -734,3 +734,13 @@ mark.hl { background: rgba(232, 176, 74, .32); color: #FFE3A8; border-radius: 2p
 #prepOrder li.enemies span { color: #e07b6b }
 #prepOrder li .ini { opacity: .65; min-width: 3.5em; text-align: right }
 #prepOrder button { padding: 0 7px; min-width: 0; line-height: 1.4 }
+
+/* retouches avant le combat (monstres, alliés, personnage) */
+.prep-edit { margin-top: 6px; font-size: 13px; }
+.prep-edit summary { cursor: pointer; color: var(--muted); }
+.prep-edit summary b { color: var(--accent); }
+.prep-edit .pe-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 4px 8px; margin: 6px 0; }
+.prep-edit label { display: flex; flex-direction: column; gap: 1px; }
+.prep-edit label span { color: var(--muted); font-size: 12px; }
+.prep-edit input { width: 100%; background: var(--raised); border: 1px solid var(--line); border-radius: 4px; padding: 2px 4px; color: var(--text); font-size: 13px; }
+#memberEdit .prep-edit { margin: 10px 0 4px; }

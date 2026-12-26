@@ -30,6 +30,22 @@ function statTable() {
   } catch (e) {}
   return STAT_TABLE
 }
+// retouches d'un combattant faites dans Préparer, avant le combat (champs absents = valeurs normales)
+function prepEdit(f, e) {
+  if (!f || !e || typeof e !== 'object') return
+  if (e.maxLife > 0) { f.maxLife = e.maxLife; f.life = e.maxLife }
+  if (e.life > 0) f.life = Math.min(f.maxLife, e.life)
+  if (e.ap != null) f.ap = f.maxAp = e.ap
+  if (e.mp != null) f.mp = f.maxMp = e.mp
+  for (const k of ['neutral', 'earth', 'water', 'air', 'fire']) if (e.res && e.res[k] != null) f.res[k] = e.res[k]
+  for (const k of ['strength', 'intelligence', 'chance', 'agility', 'power', 'damages']) if (e.carac && e.carac[k] != null) f.carac[k] = e.carac[k]
+  f.prepEdited = true
+}
+// PV max de début de combat (PV des bombes) : ni l'érosion ni un bonus ou malus de Vitalité du combat ne comptent.
+// État enregistré avant ce champ : retrouvés à partir des PV max actuels
+const startLifeOf = f => f.startMaxLife || Math.max(1, (f._godSave ? f._godSave.maxLife : f.maxLife || 0) + (f.eroded || 0) -
+  (f.buffs || []).reduce((t, b) => t + (b.kind === 'stat' && b.stat === 'vitality' ? b.delta || 0 : 0), 0))
+const vitalityOf = f => f.character ? Math.max(0, f.maxLife - (50 + 5 * ((f.character.level || 1) - 1))) : f.maxLife
 function monsterStats(g, data, boost = 1) {
   const row = statTable()[data.id]
   const known = row && row.g[Math.max(0, Math.min(row.g.length, g.grade || 1) - 1)]
@@ -78,7 +94,8 @@ function fighterInfos(f) {
   const m = f.monster
   return G.T('GameFightMonsterInformations', { ...base, creatureGenericId: m.id, creatureGrade: m.grade, creatureLevel: m.level,
     monsterLevel: m.level, _name: m.name, _isBoss: false, _isBomb: !!(DATA && DATA.bombs && DATA.bombs[m.id]), _isCreature: !!f.summoner,
-    _canTackle: true, _canBePushed: true, _canBeCarried: true, _canSwitchPos: true, staticInfos: m.staticInfos })
+    _canTackle: true, _canBePushed: true, _canBeCarried: true, _canSwitchPos: true, staticInfos: m.staticInfos,
+    _noTackle: m.id === 3120 })  // Roublabot jamais taclé, lu par le client (correctif de server.js)
 }
 
 const disposition = f => G.T('IdentifiedEntityDispositionInformations', { cellId: f.cell, direction: f.dir, id: f.id })
@@ -149,6 +166,11 @@ exports.start = async function (s, groupId, lab) {
       carac: { ...monsterStats(g, data, k), wisdom: Math.floor((g.wisdom || 0) * k), heal: 0, crit: 0, range: 0 },
       monster: { id: m.id, grade: m.grade, level: m.level, scaled: k !== 1, xp: g.gradeXp || 0, name: data.nameId, staticInfos: m.staticInfos, spells: data.spells || [] } }
   })
+  // retouches de Préparer (PV, PA, PM, résistances, caractéristiques) : remplacent les valeurs calculées
+  prepEdit(player, lab && lab.selfEdit)
+  for (const [i, a] of allies.entries()) prepEdit(a, (lab.allies[i] || {}).edit)
+  for (const x of [player, ...allies]) x.startMaxLife = x.maxLife
+  for (const [i, m] of monsters.entries()) prepEdit(m, group.members[i].edit)
   // initiative d'un monstre : somme de ses caractéristiques, comme un personnage (Touch n'en donne pas)
   for (const m of monsters) m.initiative = ['strength', 'intelligence', 'chance', 'agility'].reduce((a, k) => a + Math.max(0, m.carac[k] || 0), 0)
 
@@ -173,6 +195,11 @@ exports.start = async function (s, groupId, lab) {
     fightStartTime: fight.startAt, fightType: FIGHT_TYPE_PVM, isSpectator: false })
   fight.timer = setTimeout(() => fight.phase === 'placement' && startFighting(fight), PLACEMENT_TIME)
   s.send('GameFightPlacementPossiblePositionsMessage', { positionsForChallengers: fight.cells[0], positionsForDefenders: fight.cells[1], teamNumber: TEAM_CHALLENGER })
+  if (player.prepEdited) { // retouches de Préparer : la fiche du client suit (PV max, PA, PM)
+    const stats = (await G.statsMessage(c)).stats
+    s.send('CharacterStatsListMessage', { stats: { ...stats, lifePoints: player.life, maxLifePoints: player.maxLife, effectiveMaxLifePoints: player.maxLife,
+      actionPointsCurrent: player.ap, movementPointsCurrent: player.mp } })
+  }
   for (const f of fight.fighters) s.send('GameFightShowFighterMessage', { informations: fighterInfos(f) })
 }
 
@@ -243,7 +270,7 @@ async function slaveSwitch(fight, f) {
   if (f.character && !ids.includes(0)) spells.push(G.T('SpellItem', { spellId: 0, spellLevel: 1, position: 63 }))
   s.send('SlaveSwitchContextMessage', { summonerId: playerOf(fight).id, slaveId: f.id, slaveSpells: spells, slaveStats: await allyStats(f, fight) })
   // barre de sorts de l'allié (le client la range sur le personnage contrôlé)
-  s.send('ShortcutBarContentMessage', { barType: 1, shortcuts: G.spellBar(ids.filter(id => id !== initial)) })
+  s.send('ShortcutBarContentMessage', { barType: 1, shortcuts: G.spellBar(ids.filter(id => id !== initial), !!f.character) })
 }
 // barre de sorts du personnage principal (entityType 0 : même si le client contrôlait un allié juste avant)
 async function mainBar(fight) {
@@ -432,6 +459,16 @@ function endTurn(fight, f) {
   checkEnd(fight)
 }
 
+// le combattant joué (Roublabot qui explose, personnage tué dans un mur ou par un renvoi…) est mort pendant son tour :
+// la main passe aussitôt, sans attendre « Fin du tour »
+function endIfDead(fight, f) {
+  if (f.alive || fight.phase !== 'fighting' || fight.waitingReady || fight.timeline[fight.turn] !== f) return false
+  checkEnd(fight)
+  if (fight.phase === 'fighting') endTurn(fight, f)
+  return true
+}
+exports._endIfDead = endIfDead
+
 function turnReady(s) {
   const fight = s.fight
   if (!fight || !fight.waitingReady) return
@@ -460,6 +497,7 @@ exports.move = function (s, keys) {
   const blocked = path.slice(1).some(c => !fightWalkable(fight.map, c) || occupied(fight, c, p))
   if (cost <= 0 || cost > p.mp || blocked) return s.send('GameMapNoMovementMessage', { cellX: 0, cellY: 0 })
   walkPath(fight, p, path)
+  if (endIfDead(fight, p)) return
   refreshAlly(fight, p).catch(() => {})
   if (fight.phase === 'fighting') snapshot(fight, `Tour ${fight.round} : ${nameOf(p)} se déplace (${p.mp} PM restants)`, 'action')
 }
@@ -1049,7 +1087,7 @@ function loseLife(fight, source, target, amount, effectId) {
   }
   // dommages indirects (glyphe, piège, poison de début ou de fin de tour) : bonus du lanceur (Dofus Ébène) et de la cible
   const ctx = fight._ctx || {}
-  if (amount > 0 && (ctx.glyph || ctx.trap || ctx.phase)) {
+  if (amount > 0 && (ctx.glyph || ctx.trap || ctx.wall || ctx.phase)) {
     const author = source && source.summoner ? byId(fight, source.summoner) || source : source
     const pct = ((author && author.carac && author.carac.indirectPct) || 0) + ((target.carac && target.carac.indirectResist) || 0)
     if (pct) amount = Math.max(0, Math.floor(amount * (100 + pct) / 100))
@@ -1107,7 +1145,7 @@ function loseLife(fight, source, target, amount, effectId) {
   if (eroded > 0) { target.maxLife -= eroded; target.eroded = (target.eroded || 0) + eroded }
   if (shieldLoss) s.send('GameActionFightLifeAndShieldPointsLostMessage', { actionId: effectId, effectId, sourceId: source.id, targetId: target.id, loss, permanentDamages: eroded, elementId: 0, shieldLoss })
   else s.send('GameActionFightLifePointsLostMessage', { actionId: effectId, effectId, sourceId: source.id, targetId: target.id, loss, permanentDamages: eroded, elementId: 0 })
-  audit(fight, { k: 'hit', src: source && source.id, tg: target.id, loss, shield: shieldLoss, amt: amount0, raw: raw0 ? raw0.v : null, el: raw0 ? raw0.el : null, jet: raw0 ? raw0.jet : null, crit: raw0 ? raw0.crit : null, pw: raw0 ? raw0.pw : null, fx: raw0 ? raw0.fx : null, eff: effectId, sp: fight._castSpell == null ? null : fight._castSpell, ind: !!(fight._ctx && (fight._ctx.glyph || fight._ctx.trap || fight._ctx.phase)) })
+  audit(fight, { k: 'hit', src: source && source.id, tg: target.id, loss, shield: shieldLoss, amt: amount0, raw: raw0 ? raw0.v : null, el: raw0 ? raw0.el : null, jet: raw0 ? raw0.jet : null, crit: raw0 ? raw0.crit : null, pw: raw0 ? raw0.pw : null, fx: raw0 ? raw0.fx : null, eff: effectId, sp: fight._castSpell == null ? null : fight._castSpell, ind: !!(fight._ctx && (fight._ctx.glyph || fight._ctx.trap || fight._ctx.wall || fight._ctx.phase)) })
   journal(fight, `  ${nameOf(target)} : −${loss} PV${shieldLoss ? ` (−${shieldLoss} bouclier)` : ''}${eroded ? ` (−${eroded} PV max)` : ''} → ${target.life}/${target.maxLife}`)
   if (target.life > 0 && loss > 0) for (const b of (target.buffs || []).filter(b => b.kind === 'punish')) {
     const gain = b.cap ? Math.min(loss, b.cap - b.gained) : loss
@@ -1335,16 +1373,22 @@ function advance(fight, f, cell, n) {
   const a = P(f.cell), b = P(cell)
   const sx = Math.sign(b.x - a.x), sy = Math.sign(b.y - a.y)
   if (sx && sy) return
-  let cur = f.cell
+  let cur = f.cell, mark = null
   for (let i = 0; i < n; i++) {
     const p = P(cur), nxt = cellAt(p.x + sx, p.y + sy)
     if (nxt < 0 || nxt === cell || !fightWalkable(fight.map, nxt) || occupied(fight, nxt)) break
     cur = nxt
+    // un piège ou un mur de bombes l'arrête sur sa case et se déclenche, même s'il partait déjà du mur (vrai combat du
+    // Comte, tour 2 : le Nocturlabe s'arrête dans le mur de feu en chargeant le joueur, puis n'avance que d'une case
+    // en chargeant la bombe, repris par le mur)
+    const m = trapOn(fight, cur, f)
+    if (m && !(m.wall && isWallBomb(fight, m, f))) { mark = m; break }
   }
   if (cur === f.cell) return
   fight.session.send('GameActionFightSlideMessage', { actionId: 1042, sourceId: f.id, targetId: f.id, startCellId: f.cell, endCellId: cur })
   journal(fight, `  ${nameOf(f)} avance : case ${f.cell} → ${cur}`)
   f.cell = cur
+  if (mark) { triggerTrap(fight, f, mark); if (!fight.session._seqDepth) checkEnd(fight) }
 }
 
 // direction de a vers b : diagonale si elle est exacte (2 de force par case), sinon l'axe le plus proche
@@ -1493,6 +1537,21 @@ function applyEffect(fight, caster, cell, e, crit, spellId) {
     return
   }
   if (AURA_EFFECTS.has(id) && trig === 'I') return auraEffect(fight, caster, cell, e, targets, spellId)
+  // 1043 « Attire jusqu'à la case visée » (Aspirateur du Roublabot, Attirance pour la boisson) : la case visée est libre,
+  // le premier combattant aligné derrière elle (dans l'axe lanceur → case) est attiré jusqu'à elle ; un obstacle arrête la recherche
+  if (id === 1043 && trig === 'I' && cell !== caster.cell) {
+    const d = dirBetween(P(caster.cell), P(cell))
+    if (!d) return
+    let c = cell, t = null
+    for (let i = 0; i < 40 && !t; i++) {
+      const p = P(c); c = cellAt(p.x + d.sx, p.y + d.sy)
+      if (c < 0 || !fightWalkable(fight.map, c)) break
+      t = fight.fighters.find(f => f.alive && f.cell === c) || null
+    }
+    if (t && targetsFor(fight, caster, [t.cell], e.targetMask).includes(t))
+      pushTarget(fight, caster, t, G.dist(t.cell, cell) * d.step, true, { dir: { sx: -d.sx, sy: -d.sy, step: d.step }, stopAt: cell })
+    return
+  }
   // 3023 : la cible lance le sort #1 (niveau #2) sur la case du lanceur (« La cible booste le lanceur », Éclosion de Zabelle…)
   if (id === 3023 && trig === 'I') { for (const t of targets) if (t.alive && e.diceNum) castSub(fight, t, caster.cell, e.diceNum, e.diceSide || 1); return }
   if ((id === 950 || id === 951 || id === 952) && trig === 'I') {
@@ -1527,6 +1586,9 @@ function applyEffect(fight, caster, cell, e, crit, spellId) {
     const born = fight.fighters.length > count && fight.fighters[fight.fighters.length - 1]
     if (born) fight._revived = born.id // masque U : la dernière entité apparue
     if (born && born.monster && SUMMON_PASSIVES[born.monster.id]) castSub(fight, born, born.cell, SUMMON_PASSIVES[born.monster.id], 1)
+    // bombes du Roublard : Allumage 8403 (rattaché à rien dans les données) = un palier de combo au début de chacun de leurs tours.
+    // Vidéo du Comte : les deux Explobombes passent de Combo II à Combo III à leur tour, d'où un mur de Feu à ~1 400 sur le Nocturlabe
+    if (born && born.monster && ROGUE_BOMBS.has(born.monster.id)) castSub(fight, born, born.cell, 8403, 1)
     return
   }
   if (id === 401 || id === 1091 || id === 400 || id === 402) return addMark(fight, caster, cell, e, spellId)
@@ -1837,6 +1899,7 @@ exports.cast = async function (s, spellId, cell) {
   const fight = s.fight
   if (!fight || fight.phase !== 'fighting') return
   const p = controlled(fight)
+  if (spellId === 0 && !p.character) return fight.session.send('GameActionFightNoSpellCastMessage', { spellLevelId: 0 }) // invocation contrôlable : pas d'arme
   const conf = (p.buffs || []).find(b => b.kind === 'confusion')
   if (conf && cell !== p.cell && fight.timeline[fight.turn] === p) {
     const to = rotateCell(p.cell, cell, conf.eighths)
@@ -1845,6 +1908,7 @@ exports.cast = async function (s, spellId, cell) {
     cell = to
   }
   const ok = await castSpell(fight, p, spellId, cell)
+  if (ok && endIfDead(fight, p)) return
   if (ok) await refreshAlly(fight, p)
   if (ok && fight.phase === 'fighting') {
     const sp = DATA && DATA.spells[spellId]
@@ -2021,6 +2085,7 @@ const enemiesAround = (fight, f, cell) => fight.fighters.filter(x => x.alive && 
 // PA et PM perdus en quittant cette case avec ces PM et PA (rien si personne ne tacle ou si la fuite suffit)
 function tackleLoss(fight, f, cell, mp, ap) {
   if (hasState(f, 96)) return null // intaclable
+  if (f.monster && f.monster.id === 3120) return null // Roublabot : jamais taclé (retour de l'utilisateur, rien dans les données)
   const tacklers = enemiesAround(fight, f, cell).filter(x => !hasState(x, 95)) // intacleur : ne tacle pas
   if (!tacklers.length) return null
   let ratio = 1
@@ -2157,6 +2222,9 @@ function damageRange(caster, target, e) {
   const one = v => {
     v = Math.floor(v * (100 + Math.max(0, caster.carac[stat] || 0) + (caster.carac.power || 0) + (caster.carac.spellPower || 0)) / 100) + (caster.carac.damages || 0)
     v = resist(target, el, v)
+    // armures (Rémission sur une bombe, Féca…), comme armorReduce : l'IA en tient compte pour choisir sa cible
+    // (vrai combat du Comte, tour 2 : le Nocturlabe charge la bombe sans Rémission)
+    for (const b of (target.buffs || [])) if (b.kind === 'armor' && (!b.only || (b.only === 'melee') === melee)) v -= b.value
     return Math.max(0, v)
   }
   return [one(e.diceNum || 0), one(Math.max(e.diceNum || 0, e.diceSide || 0))]
@@ -2211,7 +2279,8 @@ function simulate(fight, caster, sp, from, cell, main) {
       for (const t of targets) {
         if (ELEMENT[id] && trig === 'I' && !(e.duration > 0)) {
           const v = damage(t, damageRange(caster, t, e))
-          if (id <= 95) life(caster, Math.min(caster.maxLife - caster.life, v / 2))
+          // vol de vie : sur une invocation ennemie, il compte aussi pour moins (Surchauffense du Nocturlabe visait la bombe)
+          if (id <= 95) life(caster, Math.min(caster.maxLife - caster.life, v / 2) * (t.team !== caster.team && t.summoner && !t.controllable ? SUMMON_TARGET_W : 1))
         } else if (ELEMENT[id] && e.duration > 0) {
           const [a, b] = damageRange(caster, t, e)
           life(t, -Math.min(t.life, (a + b) / 2 * e.duration) * 0.75)
@@ -2314,6 +2383,52 @@ function aiGenerators(fight, f, spells, ctx) {
     return { type: 'move', path: best.path }
   }
   const attackScoreFrom = cell => { const b = bestCast(fight, f, spells, cell, 'attack', ctx); return b ? b.score : null }
+  // meilleur coup d'une case sur un ennemi précis (sort et coût)
+  const castOn = (from, e) => {
+    let best = null
+    for (const sp of spells) {
+      if (f.ap < sp.lvl.apCost || sp.lvl.effects.some(x => SUMMON_EFFECTS.has(x.effectId))) continue
+      if (canCast(fight, f, sp.lvl, from, e.cell, sp.id)) continue
+      const raw = AI_RATE.attack(simulate(fight, f, sp, from, e.cell, ctx.main), ctx)
+      if (raw !== null && raw > 0 && (!best || raw > best.score)) best = { score: raw, ap: sp.lvl.apCost, sp }
+    }
+    return best
+  }
+  // deux cibles dans le tour : à dégâts égaux, l'ordre qui coûte le moins de PM, pour garder de quoi se rapprocher ensuite
+  // (vrai combat du Comte, tour 2 : la bombe d'abord, 1 PM, puis le joueur, 2 PM, puis il avance ; le labo frappait le
+  // joueur, revenait sur ses pas vers la bombe et finissait sans PM)
+  const attackPair = () => {
+    const key = 'pair' + ctx.casts
+    if (f.mp <= 0 || ctx.moved[key] || (ctx.pairPlan && ctx.casts)) return null // paire en cours : le plan ne change plus
+    const es = enemies()
+    if (es.length < 2) return null
+    const reach = [...reachable(fight, f)]
+    const hits = es.map(e => reach.map(([cell, path]) => ({ cell, pm: path.length - 1, c: castOn(cell, e) })).filter(h => h.c))
+    let best = null
+    es.forEach((e1, i) => {
+      const firsts = hits[i].sort((a, b) => a.pm - b.pm).slice(0, 6)
+      for (const a of firsts) {
+        const from = reachable(fight, { ...f, cell: a.cell, mp: f.mp - a.pm })
+        es.forEach((e2, j) => {
+          if (j === i) return
+          for (const [cell, path] of from) {
+            const c = castOn(cell, e2)
+            if (!c || a.c.ap + c.ap > f.ap || (c.sp === a.c.sp && c.sp.lvl.maxCastPerTurn === 1)) continue
+            const pm = a.pm + path.length - 1, s = (a.c.score + c.score) * (1 - 0.02 * pm) // chaque PM gardé vaut 2 % (de quoi avancer ensuite)
+            if (!best || s > best.s * 1.01 || (s >= best.s * 0.99 && pm < best.pm)) best = { s, pm, a, raw: a.c.score + c.score, first: es[i], second: e2 }
+          }
+        })
+      }
+    })
+    if (!best) return null
+    const single = Math.max(...hits.flat().map(h => h.c.score))
+    if (best.raw <= single) return null
+    // second coup prévu : après le premier, il ira le porter (son déplacement « pour attaquer » est déjà pris)
+    ctx.pairPlan = { first: best.first, second: best.second }
+    if (best.a.cell === f.cell) return null
+    ctx.moved[key] = true
+    return { type: 'move', path: reach.find(([c]) => c === best.a.cell)[1] }
+  }
   return {
     revive: cast('revive'), boostSelf: cast('boostSelf'), boostAllies: cast('boostAllies'), heal: cast('heal'), debuff: cast('debuff'), invoke: cast('invoke'),
     // un bond qui frappe (Pligeon) passe après les autres attaques : il éloigne souvent du corps à corps
@@ -2326,6 +2441,18 @@ function aiGenerators(fight, f, spells, ctx) {
     // frapper d'ici qu'une invocation (bombe…), il va frapper un personnage s'il en atteint un (le Comte frappait une bombe
     // à sa portée au lieu d'aller s'aligner sur le joueur, retour du 16 décembre 2026)
     moveToAttack: () => {
+      const p = attackPair()
+      if (p) return p
+      // premier coup de la paire porté : il va frapper la seconde cible (vidéo du Comte, tour 2 : le joueur puis la bombe 394)
+      const pp = ctx.pairPlan
+      if (pp && ctx.casts && !pp.done && pp.second.alive) {
+        const here = castOn(f.cell, pp.second)
+        if (here) { pp.done = true; return { type: 'cast', sp: here.sp, cell: pp.second.cell } }
+        const to = f.mp > 0 && !ctx.moved.pair2 && [...reachable(fight, f)].filter(([c]) => castOn(c, pp.second)).sort((x, y) => x[1].length - y[1].length)[0]
+        if (to && to[1].length > 1) { ctx.moved.pair2 = true; return { type: 'move', path: to[1] } }
+      }
+      // sur la case du premier coup prévu (arrivé ou déjà dessus) : il frappe d'ici, même si ce n'est qu'une invocation
+      if ((ctx.moved['pair' + ctx.casts] || (pp && !ctx.casts && pp.first.alive && castOn(f.cell, pp.first))) && attackScoreFrom(f.cell) !== null) return null
       if (attackScoreFrom(f.cell) === null) return moveTo((cell, path) => attackScoreFrom(cell), 'attack')()
       if (charsOnly(() => attackScoreFrom(f.cell)) !== null) return null
       return charsOnly(() => moveTo((cell, path) => cell === f.cell ? null : attackScoreFrom(cell), 'attack')())
@@ -2337,7 +2464,21 @@ function aiGenerators(fight, f, spells, ctx) {
       const e = nearest(enemies(), cell)
       return s + (e ? Math.min(G.dist(e.cell, cell), 6) * 5 : 0) - path.length
     }, 'attack')(),
-    moveNearEnemy: moveTo(cell => { const e = nearest(enemies(), cell); return e ? -G.dist(e.cell, cell) : null }, 'near'),
+    // vers les personnages d'abord, pas vers une bombe plus proche (vrai combat du Comte, tour 2 : 301 → 356, vers le joueur)
+    // distance par le vrai chemin ; à égalité, la case la plus proche de la ligne droite vers la cible
+    // (vidéo du Comte, tour 1 : de 204, 258 à 261 sont à 11 pas du joueur, il va en 259, sur la ligne)
+    moveNearEnemy: () => {
+      const es = enemies(), ch = es.filter(e => !e.summoner || e.controllable), tg = ch.length ? ch : es
+      const aim = nearest(tg, f.cell); if (!aim) return null
+      const any = tg === es ? null : contactDistances(fight, f, es)
+      const walk = contactDistances(fight, f, tg), s = P(f.cell), t = P(aim.cell), dx = t.x - s.x, dy = t.y - s.y, len2 = dx * dx + dy * dy || 1
+      return moveTo(cell => { const e = nearest(tg, cell), p = P(cell), q = P(e.cell)
+        const w = walk.has(cell) ? walk.get(cell) : 99 + G.dist(e.cell, cell)
+        const off = ((p.x - s.x) * dy - (p.y - s.y) * dx) ** 2 / len2 // écart à la ligne, au carré
+        const near = any && any.has(cell) ? any.get(cell) : 0 // à égalité, plus près d'un ennemi quelconque (invocations comprises)
+        // à égalité de pas : la case exactement sur la ligne droite vers lui (Comte, tour 1 : 259), sinon la plus proche à vol
+        // d'oiseau (vidéo du Comte : 410 plutôt que 409 au tour 4 ; Cycloïde 373 au tour 1, 426 au tour 2)
+        return -w * 1e6 - near * 1e4 - (off < 1e-9 ? 0 : 1e3) - ((p.x - q.x) ** 2 + (p.y - q.y) ** 2) }, 'near')() },
     // attirer : un monstre qui ne peut frapper personne d'ici attire vers lui un ennemi éloigné (s'il peut ensuite le frapper)
     attractEnemy: () => {
       // pas s'il peut déjà frapper d'ici ; sinon d'ici, ou en marchant jusqu'à une case alignée (Gargantûl : Fil tracteur,
@@ -2458,9 +2599,34 @@ function aiGenerators(fight, f, spells, ctx) {
       // vu depuis sa future case (sa case actuelle ne doit pas lui servir de cachette)
       const hidden = cell => { const was = f.cell; f.cell = cell; try { return es.every(e => !lineOfSight(fight, e.cell, cell, e)) } finally { f.cell = was } }
       const cells = [...reachable(fight, f).keys()]
-      // la cachette la plus proche (vidéo du Comte : 322 → 295, juste derrière l'obstacle), puis la plus éloignée des ennemis
-      if (cells.some(hidden)) return moveTo((cell, path) => hidden(cell) ? 1e6 - path.length * 1e4 + far(cell) : null, 'far')()
-      return moveTo(far, 'far')()
+      // la cachette la plus sûre, puis la plus proche, puis la plus éloignée des ennemis (vidéo du Comte : 322 → 295, que
+      // le joueur ne revoit qu'après 7 pas ; la plus proche, 309, se revoit plus vite, la plus lointaine, 266, après 4)
+      // sûreté d'une cachette : nombre de pas qu'un personnage ennemi doit faire pour la revoir
+      const chars = es.filter(e => !e.summoner || e.controllable)
+      const around = (chars.length ? chars : es).map(e => [e, [...reachable(fight, { ...e, mp: 8 }).values()]])
+      const safety = cell => { const was = f.cell; f.cell = cell
+        try { return Math.min(...around.map(([e, ps]) => Math.min(99, ...ps.filter(p => lineOfSight(fight, p[p.length - 1], cell, e)).map(p => p.length - 1)))) } finally { f.cell = was } }
+      // une cachette ne sert que si aucun personnage ne peut la revoir avec ses PM ; sinon il reste où il a frappé
+      // (vidéo du Comte, tour 2 : 295 → 336, il frappe et reste en 336 ; la seule cachette, 309, se revoit en 2 pas)
+      const reachMp = Math.max(0, ...(chars.length ? chars : es).map(e => Math.max(e.mp || 0, e.maxMp || 0)))
+      const safe = cell => hidden(cell) && safety(cell) > reachMp
+      if (cells.some(safe)) return moveTo((cell, path) => safe(cell) ? safety(cell) * 1e5 - path.length * 1000 + far(cell) : null, 'far')()
+      // pas de cachette, mais un personnage à son contact : il s'éloigne au plus loin, à égalité là où ce personnage le
+      // verra depuis le moins de cases (vidéo du Comte, fin du tour 3 : 365 → 322, contre le rocher, plutôt que 380 ou 408)
+      if (!(chars.length ? chars : []).some(e => G.dist(e.cell, f.cell) === 1)) return null
+      const seen = cell => { const was = f.cell; f.cell = cell
+        try { return around.reduce((t, [e, ps]) => t + ps.filter(p => p.length - 1 <= Math.max(e.mp || 0, e.maxMp || 0) && lineOfSight(fight, p[p.length - 1], cell, e)).length, 0) } finally { f.cell = was } }
+      const near = cell => Math.min(...chars.map(e => G.dist(e.cell, cell)))
+      return moveTo(cell => near(cell) > 1 ? near(cell) * 1000 - seen(cell) : null, 'far')()
+    },
+    // affaiblir un personnage d'où il est avant d'aller au contact, où Hibougie (portée 3 minimum) ne part plus, en gardant
+    // de quoi frapper (vidéo du Comte, fin du tour 3 : Hibougie depuis 336, puis Hibouffonnerie en 365)
+    debuffFirst: () => {
+      if (ctx.casts) return null
+      const hits = spells.filter(sp => sp.lvl.effects.some(e => ELEMENT[e.effectId] && !e.isPreview))
+      const keep = Math.min(...hits.map(sp => sp.lvl.apCost))
+      return charsOnly(() => { const d = bestCast(fight, f, spells.filter(sp => f.ap - sp.lvl.apCost >= keep), f.cell, 'debuff', ctx)
+        return d ? { type: 'cast', sp: d.sp, cell: d.cell } : null })
     },
     // au contact par le chemin le plus court (obstacles contournés) ; s'il y est déjà, il reste
     moveToContact: () => {
@@ -2471,6 +2637,13 @@ function aiGenerators(fight, f, spells, ctx) {
       const d = contactDistances(fight, f, chars.length ? chars : es)
       // à égalité de marche, la case la plus proche à vol d'oiseau (vrai combat : 468 → 426 plutôt que 481)
       const eu = cell => Math.min(...(chars.length ? chars : es).map(e => Math.hypot(P(e.cell).x - P(cell).x, P(e.cell).y - P(cell).y)))
+      // contact hors d'atteinte ce tour : il va s'aligner pour frapper un personnage à distance, ce qui le rapproche
+      // (Tonnerre mécanique le fait avancer vers sa cible ; vrai combat du Comte, tour 2 : 426 → 450 aligné sur le joueur)
+      const reach = [...reachable(fight, f).keys()]
+      if (chars.length && !reach.some(c => d.get(c) === 0) && charsOnly(() => attackScoreFrom(f.cell)) === null) {
+        const m = charsOnly(() => moveTo((cell, path) => { const s = attackScoreFrom(cell); return s === null ? null : s * 100 - path.length }, 'charge')())
+        if (m) return m
+      }
       return moveTo(cell => d.has(cell) ? -d.get(cell) * 100 - eu(cell) : null, 'near')()
     },
     // sorts lancés sur soi (portée 0) que la notation ne sait pas évaluer (Glyphe musical, Cristallisation, Liqueur de Fée Ling,
@@ -2511,7 +2684,7 @@ function aiPlanOf(profile, g) {
       : aiPlanOf('tactical', g)
     case 'runaway': return ['boostSelf', 'attack', 'invoke', 'moveToAttack', 'boostAllies', g.castThisTurn() ? 'moveFarEnemies' : 'moveNearEnemy']
     case 'blocking': return ['teleportNearEnemy', 'blockNearestEnemy', 'debuff', 'boostSelf', 'attack']
-    case 'meleeOrFlee': return ['boostSelf', 'moveToAttackBest', 'attack', 'debuff', 'invoke', 'boostAllies', 'meleeOrFlee']
+    case 'meleeOrFlee': return ['boostSelf', 'debuffFirst', 'moveToAttackBest', 'attack', 'debuff', 'invoke', 'boostAllies', 'meleeOrFlee']
     case 'melee': return ['boostSelf', 'moveToContact', 'attack', 'debuff', 'invoke', 'boostAllies']
     case 'fixed': return ['boostSelf', 'attack', 'invoke', 'boostAllies', 'heal', 'debuff']
     default: return ['boostSelf', 'leapFirst', g.hasDistanceSpell() && 'moveToAttack', 'attack', 'debuff', 'attractEnemy', 'teleportNearEnemy', 'swapNearEnemy', 'moveNearEnemy', 'invoke', 'boostAllies', 'heal']
@@ -2554,7 +2727,9 @@ async function monsterTurn(fight, f) {
     // cible principale : proche et fragile, avec une préférence pour les soigneurs
     const healer = x => x.isPlayer && Object.keys(x.spells || {}).some(id => DATA.spells[id] && (DATA.levels[DATA.spells[id].spellLevels[0]] || { effects: [] }).effects.some(e => e.effectId === 108))
     const weight = x => G.dist(x.cell, f.cell) * 10 + 60 * (x.life + (x.shield || 0)) / Math.max(1, x.maxLife) - (healer(x) ? 25 : 0)
-    ctx.main = enemies.slice().sort((a, b) => weight(a) - weight(b))[0]
+    // un personnage plutôt qu'une invocation (bombe proche et fragile : le Nocturlabe en faisait sa cible principale)
+    const mains = enemies.filter(x => !x.summoner || x.controllable)
+    ctx.main = (mains.length ? mains : enemies).slice().sort((a, b) => weight(a) - weight(b))[0]
     const held = !lastPhase && f.ap >= reserve ? reserve : 0
     f.ap -= held
     let action = null
@@ -2730,7 +2905,9 @@ function addBuff(fight, caster, target, e, spellId) {
       journal(fight, `  ${nameOf(target)} : ${base.value} % des dommages infligés en bouclier`)
       return triggered(base.value, 0, 0)
     }
-    if (id === 1078 || id === 1033) { base.value = Math.floor(target.maxLife * roll(e) / 100); id = id === 1078 ? 125 : 153; base.effectId = id } // % vitalité
+    // % de Vitalité : de la caractéristique Vitalité d'un personnage (PV max moins ses PV de base 50 + 5 par niveau), comme
+    // le jeu (vidéo du Comte : Dernier Souffle −40 % = −1094 PV à ~3800 PV, pas −1500) ; un monstre : de ses PV max
+    if (id === 1078 || id === 1033) { base.value = Math.floor(vitalityOf(target) * roll(e) / 100); id = id === 1078 ? 125 : 153; base.effectId = id }
     if (id === 2812) { // % dommages aux sorts
       base.kind = 'stat'; base.stat = 'spellPct'; base.delta = roll(e)
       target.buffs.push(base); applyStat(target, 'spellPct', base.delta, 1)
@@ -2939,6 +3116,8 @@ const trigMatches = (trig, ev) => String(trig).split('|').some(alt => alt.split(
 // contexte du coup en cours : arme, glyphe, piège, début ou fin de tour
 function damageEvent(fight, source, target, effectId) {
   const c = fight._ctx || {}
+  // mur de bombes, glyphe, piège : corps à corps ou distance d'après la case de l'auteur (Nileza attirée dans un mur,
+  // le Roublard à son contact : pas d'échange, qui ne part qu'à distance ; confirmé par l'utilisateur le 20 décembre 2026)
   return { kind: 'damage', el: (ELEMENT[effectId] || [])[0], ally: source.team === target.team, melee: G.dist(source.cell, target.cell) <= 1,
     weapon: !!fight._weaponHit, glyph: !!c.glyph, trap: !!c.trap, phase: c.phase, summon: !!source.summoner, push: effectId === 80 }
 }
@@ -3102,11 +3281,11 @@ function summon(fight, caster, cell, e) {
   const lvl = levelOf(caster)
   const boost = 1 + lvl / 100 // les invocations profitent du niveau de l'invocateur
   fight.summonCount = (fight.summonCount || 0) + 1
-  // bombes du Roublard : % des PV max du lanceur au-delà d'un seuil (≈ ses PV de base, donc % de sa vitalité) + PV du grade.
+  // bombes du Roublard : % des PV max du lanceur en début de combat (startLifeOf), au-delà d'un seuil (≈ ses PV de base, donc % de sa vitalité) + PV du grade.
   // Calé sur deux relevés en jeu (Touch, 6 décembre 2026) : Roublard à 3609 PV -> Feu niv. 6 : 718, Air niv. 1 : 701, Eau niv. 6 : 923 ;
   // à 2718 PV -> 478, 461, 611 ; à 1153 PV -> 55, 38, 64 (formule vérifiée sur les trois). La Bombe à Eau, « résistante », a plus de PV (particularité confirmée par l'utilisateur).
   const water = isBomb && /eau/i.test(data.nameId)
-  const life = isBomb ? Math.max(1, Math.max(0, Math.round((water ? 0.35 : 0.27) * ((caster.maxLife || 0) - (water ? 1023 : 1015)))) + (g.lifePoints || 0))
+  const life = isBomb ? Math.max(1, Math.max(0, Math.round((water ? 0.35 : 0.27) * (startLifeOf(caster) - (water ? 1023 : 1015)))) + (g.lifePoints || 0))
     : Math.max(1, Math.floor((g.lifePoints || 10) * boost))
   const f = { id: -(fight.id * 100 + 50 + fight.summonCount), team: caster.team, isPlayer: false, summoner: caster.id,
     look: G.parseLook(data.look), cell, dir: caster.dir, alive: true,
@@ -3192,7 +3371,7 @@ function fireMark(fight, m, f, unmark) {
     if (unmark) s.send('GameActionFightUnmarkCellsMessage', { actionId: 310, sourceId: m.author, markId: m.id })
     const uids = effectUids(lvl.id, false)
     const before = m.endTurn && new Set(f.buffs || []), skip = randomSkip(lvl.effects)
-    withCtx(fight, m.trap ? { trap: true } : { glyph: !m.wall }, () =>
+    withCtx(fight, m.trap ? { trap: true } : m.wall ? { wall: true } : { glyph: true }, () =>
       lvl.effects.forEach((e, i) => skip.has(i) || applyEffect(fight, author, m.trap ? m.center : f.cell, { ...e, _uid: uids[i], _grade: m.grade, _combo: combo, ...(m.trap || m.wall ? {} : { _pushRef: m.center, _targets: targetsFor(fight, author, [f.cell], e.targetMask) }) }, false, m.spellId)))
     // glyphe de fin de tour (Klime) : ce qu'il donne dure jusqu'au prochain tour de celui qui a fini dessus,
     // pas jusqu'au tour de l'auteur du glyphe (sinon l'état protecteur tombait avant la vague de mort)
@@ -3305,6 +3484,7 @@ const GLOURS_PASSIVES = { 2864: 2511, 4347: 8285, 4745: 9617 }
 const passivesOf = f => { const k = bossKind(f); return k === 'glourseleste' ? [GLOURS_PASSIVES[f.monster.id]] : BOSS_PASSIVES[k] || null }
 // passif de chaque cœur élémentaire, lancé quand il apparaît : attire l'âme s'il est frappé dans son élément,
 // échange sa place à des tours précis, lève l'invulnérabilité de l'âme à 2 cases à son tour
+const ROGUE_BOMBS = new Set([3112, 3113, 3114]) // Explobombe, Tornabombe, Bombe à eau
 const SUMMON_PASSIVES = { 4072: 6146, 4074: 6142, 4076: 6148, 4078: 6150,
   3656: 4228, 3659: 4228, 3660: 4228, // Shushbouls d'Ul'Khan (Démon Doline : Offrande dans leur élément, au début de leur tour)
   3551: 4007, // Groulme Serviss, invoqué par le Délégoule : Goulala comme les autres goules
@@ -3446,6 +3626,9 @@ function hareTurnStart(fight, f) {
   if (f === count) journal(fight, `  ${nameOf(count)} : ${fight.round % 2 === 0 ? 'tour pair — frappé, c\'est lui qui tourne autour de l\'attaquant (Gousset)' : 'tour impair — frappé, c\'est l\'attaquant qui tourne autour de lui (Fuseau)'}`)
   if (f.team === count.team) return
   for (const x of fight.fighters) x._pendultimatum = 0
+  // Carillon pose Comtoise (déclencheur TB) au début du combat sur les ennemis présents : une invocation apparue ensuite
+  // (Roublabot et autres invocations contrôlables, bombes) n'est jamais confuse (retour de l'utilisateur du 20 décembre 2026)
+  if (f.summoner) { if ((f.buffs || []).some(b => b.kind === 'confusion')) for (const b of f.buffs.filter(b => b.kind === 'confusion')) removeBuff(f, b, fight); return }
   // Comtoise : confusion selon le % de vie, comptée en huitièmes de tour (positif : sens horaire)
   f.buffs = (f.buffs || []).filter(b => b.kind !== 'confusion')
   const pct = f.life / f.maxLife * 100
@@ -3533,10 +3716,12 @@ function updateWalls(fight) {
       }
     }
   }
+  // cases déjà couvertes par un mur du même sort qui disparaît (bombe du même élément posée au milieu : le mur est coupé en deux)
+  const covered = new Set()
   for (const m of [...(fight.marks || [])].filter(m => m.wall)) {
     const w = want.get(m.key)
     if (w && w.cells.join() === m.cells.join()) want.delete(m.key)
-    else removeMark(fight, m)
+    else { for (const c of m.cells) covered.add(m.author + ':' + m.spellId + ':' + c); removeMark(fight, m) }
   }
   const born = []
   for (const [key, w] of want) {
@@ -3562,8 +3747,9 @@ function updateWalls(fight) {
     journal(fight, `  mur ${DATA.spells[w.spellId] ? DATA.spells[w.spellId].nameId : ''} : ${w.cells.length} case${w.cells.length > 1 ? 's' : ''}`)
     born.push(m)
   }
-  // qui se trouve sur les cases d'un mur qui apparaît le subit tout de suite
-  for (const m of born) for (const f of fight.fighters.filter(f => f.alive && m.cells.includes(f.cell) && concerns(m, f) && !isWallBomb(fight, m, f)))
+  // qui se trouve sur les cases d'un mur qui apparaît le subit tout de suite, sauf s'il était déjà dans un mur du même sort
+  // (un mur recoupé par une bombe du même élément ne frappe pas ceux qui y étaient : retour de l'utilisateur du 20 décembre 2026)
+  for (const m of born) for (const f of fight.fighters.filter(f => f.alive && m.cells.includes(f.cell) && concerns(m, f) && !isWallBomb(fight, m, f) && !covered.has(m.author + ':' + m.spellId + ':' + f.cell)))
     if (f.alive) fireMark(fight, m, f)
   if (born.length) checkEnd(fight)
 }
@@ -3604,7 +3790,7 @@ exports.labEdit = async function (s, b) {
     s.send('GameActionFightDispellMessage', { actionId: 132, sourceId: f.id, targetId: f.id })
     changes.push('effets retirés')
   }
-  if (b.maxLife != null && Number(b.maxLife) > 0) { f.maxLife = Math.floor(Number(b.maxLife)); changes.push(`PV max ${f.maxLife}`) }
+  if (b.maxLife != null && Number(b.maxLife) > 0) { f.maxLife = Math.floor(Number(b.maxLife)); if (f.startMaxLife) f.startMaxLife = f.maxLife; changes.push(`PV max ${f.maxLife}`) }
   if (b.life != null) {
     const v = Math.max(1, Math.min(f.maxLife, Math.floor(Number(b.life) || 1)))
     const d = v - f.life
@@ -3654,6 +3840,7 @@ exports.labEdit = async function (s, b) {
   journal(fight, `✎ ${nameOf(f)} modifié : ${changes.join(', ')}`)
   checkEnd(fight)
   if (fight.phase === 'fighting') snapshot(fight, `Tour ${fight.round} : ${nameOf(f)} modifié (${changes.join(', ')})`, 'manuel')
+  if (f.isPlayer || f.controllable) endIfDead(fight, f)
   return null
 }
 // ------------------------------------------------------------------ mode test (bouton « Mode test » du panneau de combat)
@@ -4093,6 +4280,11 @@ exports.labAiTry = async function (s, { id, n = 10, place = {}, life = {}, state
 exports.snapshot = (s, label) => s.fight && s.fight.phase === 'fighting' ? snapshot(s.fight, label || `Tour ${s.fight.round} : sauvegarde manuelle`, 'manuel') : null
 
 // Recharge un instantané : le combat en cours est abandonné sans écran de fin, puis le client est remis dans le combat
+// reprise : le client reçoit les tours restants, pas la durée d'origine (sinon il garde l'effet trop longtemps :
+// Dernier Souffle lancé au tour 3, état du tour 4 rechargé, PV max encore réduits au tour 5)
+const leftMsg = b => b.msg.effect && b.msg.effect.turnDuration > 0 && b.turns > 0 && b.turns < 500
+  ? { ...b.msg, effect: { ...b.msg.effect, turnDuration: b.turns } } : b.msg
+exports._leftMsg = leftMsg
 exports.restore = async function (s, snap) {
   s.labHead = snap.id // la suite du combat repart de cet état (les essais abandonnés deviennent des branches mortes)
   const old = s.fight
@@ -4114,7 +4306,15 @@ exports.restore = async function (s, snap) {
   { const me = fight.fighters.find(f => f.isPlayer && !f.ally); if (me && s.character.spells) me.spells = { ...s.character.spells, ...(me.spells || {}) } }
   fight.timeline = st.timeline.map(id => fight.fighters.find(f => f.id === id))
   s.fight = fight
+  // état d'avant Allumage : les bombes vivantes le reçoivent (palier de combo au début de leur tour)
+  // (messages retenus : le client reçoit le buff avec les autres effets de la reprise)
+  for (const b of fight.fighters) if (b.alive && b.monster && ROGUE_BOMBS.has(b.monster.id) && !(b.buffs || []).some(x => x.spellId === 8403)) {
+    const send = s.send; s.send = () => {}
+    try { castSub(fight, b, b.cell, 8403, 1) } finally { s.send = send } }
   const p = playerOf(fight)
+  // le client remet PA et PM au maximum à la fin d'un tour, le serveur au début du suivant : un état pris pendant le tour d'un
+  // autre gardait les PA déjà dépensés, et le personnage commençait son tour à 0 PA à l'écran
+  for (const f of fight.fighters) if (f !== fight.timeline[fight.turn]) { f.ap = Math.max(0, f.maxAp); f.mp = Math.max(0, f.maxMp) }
 
   // le client repart d'un contexte de combat neuf, reçoit tous les combattants puis l'état (buffs, glyphes, tour)
   s.send('GameContextDestroyMessage')
@@ -4124,7 +4324,7 @@ exports.restore = async function (s, snap) {
     timeMaxBeforeFightStart: 0, timeLeftBeforeFight: 0, waitTimeForPlacement: 0, fightStartTime: fight.started,
     fightType: FIGHT_TYPE_PVM, isSpectator: false })
   for (const f of fight.fighters) s.send('GameFightShowFighterMessage', { informations: fighterInfos(f) })
-  const effects = fight.fighters.flatMap(f => (f.buffs || []).filter(b => b.msg).map(b => G.T('FightDispellableEffectExtendedInformations', b.msg)))
+  const effects = fight.fighters.flatMap(f => (f.buffs || []).filter(b => b.msg).map(b => G.T('FightDispellableEffectExtendedInformations', leftMsg(b))))
   const cooldowns = []
   for (const [spellId, last] of Object.entries(p.lastCast || {})) {
     const sp = DATA.spells[spellId], lvl = sp && DATA.levels[sp.spellLevels[Math.max(0, Math.min(sp.spellLevels.length, p.spells[spellId] || 1) - 1)]]
@@ -4147,6 +4347,8 @@ exports.restore = async function (s, snap) {
   for (const a of fight.fighters.filter(f => (f.ally || f.controllable) && f.alive && f !== cur0)) await slaveSwitch(fight, a)
   if (cur0 && (cur0.ally || cur0.controllable) && cur0.alive) await slaveSwitch(fight, cur0)
   const stats = (await G.statsMessage(s.character)).stats
+  // le rechargement passe par le mode hors combat, où le client lance sa régénération de PV (cœur) : on l'arrête
+  s.send('LifePointsRegenEndMessage', { characterId: p.id, lifePoints: p.life, maxLifePoints: p.maxLife, effectiveMaxLifePoints: p.maxLife, lifePointsGained: 0 })
   s.send('CharacterStatsListMessage', { stats: { ...stats, lifePoints: p.life, maxLifePoints: p.maxLife, effectiveMaxLifePoints: p.maxLife,
     actionPointsCurrent: p.ap, movementPointsCurrent: p.mp } })
   const cur = fight.timeline[fight.turn]
@@ -4161,6 +4363,7 @@ exports.restore = async function (s, snap) {
 }
 exports._monsterTurn = monsterTurn // tests
 exports._aiProfile = (fight, f) => monsterSpells(f).then(sp => aiProfile(fight, f, sp)) // tests
+exports._startLifeOf = startLifeOf
 exports._zoneCells = zoneCells
 exports._updateWalls = updateWalls
 exports._glyphsAtTurnStart = glyphsAtTurnStart

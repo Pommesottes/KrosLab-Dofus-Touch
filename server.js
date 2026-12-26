@@ -172,6 +172,19 @@ async function patchedScript() {
     // barre de sorts : 33 emplacements par page au lieu de 30 (la grille en montre 11 × 3) : 22 sorts de classe, 9 sorts
     // communs et l'arme tiennent sur la première page
     [/(=\w\.SHORTCUT_ICON_SIZE,\w)=30,(\w=3,\w=\w\.WEAPON_SPELL_ID)/g, '$1=33,$2'],
+    // options cochées par défaut (demandé par l'utilisateur) : confirmation par double tap en combat, grille toujours
+    // affichée en combat, PA/PM utilisés, ordre des tours des combattants. Un choix fait dans les options reste prioritaire.
+    [/confirmBoxAllowDoubleTap:\{init:!1\}/g, 'confirmBoxAllowDoubleTap:{init:!0}'],
+    [/fightAlwaysShowGrid:\{init:!1\}/g, 'fightAlwaysShowGrid:{init:!0}'],
+    [/orderFighters:\{init:!1\}/g, 'orderFighters:{init:!0}'],
+    [/showApMpUsed:\{init:!1\}/g, 'showApMpUsed:{init:!0}'],
+    // le Roublabot n'est jamais taclé : `_noTackle` (fight.js) gardé sur le combattant du client et lu par son test
+    // « peut être taclé », sinon l'aperçu de marche compte le tacle et affiche ses PM en rouge (inutilisables)
+    [/this\.canTackle=(\w)\._canTackle,/g, 'this.canTackle=$1._canTackle,this.laboNoTackle=!!$1._noTackle,'],
+    [/\(!(\w)\.hasState\((\w)\.STATE_CANNOT_BE_TACKLED\)/g, '(!$1.laboNoTackle&&!$1.hasState($2.STATE_CANNOT_BE_TACKLED)'],
+    // état rechargé : effets rendus en mode « reprise », sinon le client les rattache tous au dernier combattant actif (et non à
+    // leur lanceur) et les décompte au mauvais tour (Dernier Souffle encore actif au tour où il doit finir)
+    [/var n=this,a=\{\};(\w)\.eachSeries\(e,function\(e,t\)\{return i\(e,t\)\},function\(e\)\{if\(n\.isInReconnection=!1/g, 'var n=this,a={};n.isInReconnection=!0;$1.eachSeries(e,function(e,t){return i(e,t)},function(e){if(n.isInReconnection=!1'],
     // barre de menu : seulement ce qui sert au labo (caractéristiques, sorts, inventaire, bestiaire)
     [/(\w)=\["Carac","Spell","Bag","Book","Map","Help","BidHouse"[^\]]*"Labyrinth"\]/g, '$1=["Carac","Spell","Bag","Bestiary"]'],
   ]

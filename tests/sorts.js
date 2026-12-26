@@ -416,5 +416,32 @@ const t = (name, ok) => { console.log(ok ? 'OK ' : 'ÉCHEC', name); if (!ok) pro
     t('Résistances : monstre jusqu’à 100 %', R({ res: { fire: 100 }, fixedRes: {} }, 'fire', 1000) === 0 && R({ res: { fire: 70 }, fixedRes: {} }, 'fire', 1000) === 300)
     t('Résistances : négatives sans plancher, résistance critique avec les fixes', R({ res: { air: -50 }, fixedRes: { air: 10 } }, 'air', 100, 10) === 120) }
 
+  // ---- 1033 % de Vitalité (Dernier Souffle −40 %) : de la caractéristique Vitalité, pas des PV max
+  { const { f, r } = scene(); r.maxLife = r.life = 3845 // niveau 200 : 1045 PV de base + 2800 Vitalité
+    fight._applyEffect(f, r, r.cell, fx(1033, 40, { duration: 2, targetMask: 'C' }), false, 2810)
+    t('Dernier Souffle : −40 % de la Vitalité (−1120), pas des PV max', r.maxLife === 3845 - 1120) }
+  // ---- PV des bombes : PV max de début de combat, malgré l'érosion et Dernier Souffle
+  { const { f, r } = scene(); r.maxLife = r.life = 3845; r.eroded = 0
+    fight._applyEffect(f, r, r.cell, fx(1033, 40, { duration: 2, targetMask: 'C' }), false, 2810)
+    r.maxLife -= 500; r.eroded = 500 // érosion
+    t('Bombes : PV max de début de combat retrouvés sur un ancien état', fight._startLifeOf(r) === 3845)
+    r.startMaxLife = 3609; t('Bombes : PV max de début de combat gardés', fight._startLifeOf(r) === 3609) }
+  // ---- mort pendant son propre tour (Roublabot) : la main passe sans « Fin du tour », une seule fois
+  { const { f, r, e } = scene(); f.phase = 'fighting'; f.timeline = [r, e]; f.turn = 0; f.sandbox = true
+    const vivant = fight._endIfDead(f, r); r.alive = false; r.summoner = 99
+    f.fighters.push({ ...r, id: 99, alive: true, summoner: undefined, buffs: [] })
+    const mort = fight._endIfDead(f, r), encore = fight._endIfDead(f, r)
+    t('Mort pendant son tour : la main passe, une seule fois', vivant === false && mort === true && f.waitingReady === true && encore === false) }
+  // ---- état rechargé : le client reçoit les tours restants d'un effet, une durée permanente (-1) reste telle quelle
+  { const m = d => ({ actionId: 153, effect: { turnDuration: d } }), L = (d, turns) => fight._leftMsg({ msg: m(d), turns }).effect.turnDuration
+    t('Reprise : tours restants envoyés au client', L(2, 1) === 1 && L(2, 2) === 2 && L(-1, 999) === -1) }
+  // ---- 1043 Aspirateur (Roublabot) : case visée libre, le premier combattant aligné derrière elle est attiré jusqu'à elle
+  { const { f, r, e } = scene(); e.cell = at(5, 0)
+    fight._applyEffect(f, r, at(2, 0), fx(1043, 0), false, 2819)
+    t('Aspirateur : cible derrière la case visée attirée jusqu’à elle', rel(e.cell) === '2,0') }
+  { const { f, r, e } = scene(); e.cell = at(5, 0); f.map = { cells: map.cells.map((c, i) => i === at(4, 0) ? { l: 0 } : c) }
+    fight._applyEffect(f, r, at(2, 0), fx(1043, 0), false, 2819)
+    t('Aspirateur : un obstacle entre les deux, rien ne bouge', rel(e.cell) === '5,0') }
+
   process.exit(process.exitCode || 0)
 })().catch(e => { console.error(e); process.exit(1) })

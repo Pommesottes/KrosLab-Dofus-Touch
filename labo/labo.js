@@ -595,6 +595,7 @@ function renderMember() {
     .filter(([w]) => Object.keys((memberDef(w) || {}).items || {}).length)
   $('#copyRow').hidden = !others.length
   $('#copyFrom').innerHTML = others.map(([w, n]) => `<option value="${w}">${esc(n)}</option>`).join('')
+  $('#memberEdit').replaceChildren(editBox(m, 'member:' + member, { maxLife: 'd\'après le stuff', life: 'plein', ap: 'stuff', mp: 'stuff' }))
   renderSlots()
 }
 $('#copyGear').addEventListener('click', async () => {
@@ -902,6 +903,39 @@ $('#addAlly').addEventListener('click', () => {
 })
 const AI_NAMES = [['', 'IA : auto (d\'après ses sorts)'], ['aggressive', 'IA : agressif'], ['tactical', 'IA : tactique (garde ses distances)'],
   ['support', 'IA : soutien'], ['runaway', 'IA : frappe puis fuit'], ['blocking', 'IA : bloqueur'], ['fixed', 'IA : immobile']]
+// ------------------------------------------------------------------ retouches avant le combat (monstres, alliés, ton personnage)
+// valeurs absolues qui remplacent celles du combattant au lancement ; champ vide = valeur normale
+const EDIT_FIELDS = [['maxLife', 'PV max'], ['life', 'PV au départ'], ['ap', 'PA'], ['mp', 'PM'],
+  ['res.neutral', 'Rés. Neutre %'], ['res.earth', 'Rés. Terre %'], ['res.fire', 'Rés. Feu %'], ['res.water', 'Rés. Eau %'], ['res.air', 'Rés. Air %'],
+  ['carac.strength', 'Force'], ['carac.intelligence', 'Intelligence'], ['carac.chance', 'Chance'], ['carac.agility', 'Agilité'], ['carac.power', 'Puissance'], ['carac.damages', 'Dommages']]
+const editCount = e => !e ? 0 : ['maxLife', 'life', 'ap', 'mp'].filter(k => e[k] != null).length + Object.keys(e.res || {}).length + Object.keys(e.carac || {}).length
+const prepOpen = new Set()
+function editBox(owner, key, hint = {}) {
+  const d = document.createElement('details')
+  d.className = 'prep-edit'
+  d.open = prepOpen.has(key)
+  d.addEventListener('toggle', () => { d.open ? prepOpen.add(key) : prepOpen.delete(key) })
+  const n = editCount(owner.edit)
+  d.innerHTML = `<summary>Retoucher avant le combat${n ? ` <b>(${n})</b>` : ''}</summary>
+    <div class="pe-grid">${EDIT_FIELDS.map(([k, name]) => { const [g, s] = k.split('.'), v = s ? ((owner.edit || {})[g] || {})[s] : (owner.edit || {})[g]
+      return `<label><span>${name}</span><input type="number" data-k="${k}" value="${v ?? ''}" placeholder="${hint[k] ?? 'normal'}"></label>` }).join('')}</div>
+    <button class="ghost danger pe-clear" ${n ? '' : 'hidden'}>Effacer les retouches</button>`
+  d.addEventListener('click', e => e.stopPropagation())
+  d.addEventListener('keydown', e => e.stopPropagation())
+  d.querySelectorAll('input').forEach(inp => inp.addEventListener('change', () => {
+    const [g, s] = inp.dataset.k.split('.'), v = inp.value === '' ? null : Math.round(Number(inp.value))
+    const e = owner.edit = owner.edit || {}
+    if (s) { e[g] = e[g] || {}; if (v == null || !isFinite(v)) delete e[g][s]; else e[g][s] = v; if (!Object.keys(e[g]).length) delete e[g] }
+    else if (v == null || !isFinite(v)) delete e[g]; else e[g] = v
+    if (!editCount(e)) delete owner.edit
+    const c = editCount(owner.edit)
+    d.querySelector('summary').innerHTML = 'Retoucher avant le combat' + (c ? ` <b>(${c})</b>` : '')
+    d.querySelector('.pe-clear').hidden = !c
+    changed()
+  }))
+  d.querySelector('.pe-clear').addEventListener('click', () => { delete owner.edit; d.querySelectorAll('input').forEach(i => { i.value = '' }); d.querySelector('summary').textContent = 'Retoucher avant le combat'; d.querySelector('.pe-clear').hidden = true; changed() })
+  return d
+}
 function renderRoster() {
   renderPrepOrder()
   const ul = $('#roster')
@@ -921,9 +955,12 @@ function renderRoster() {
           <select class="ai" aria-label="Comportement de ${esc(m.name)}">${AI_NAMES.map(([k, n]) => `<option value="${k}" ${k === (m.ai || '') ? 'selected' : ''}>${n}</option>`).join('')}</select>
         </span></div>
       <button class="remove" aria-label="Retirer ${esc(m.name)}">×</button>`
+    const g = (m.grades || []).find(x => x.grade === m.grade) || {}
+    const k = m.level && g.level ? m.level / g.level : 1
+    li.querySelector('.who').append(editBox(m, 'm' + i + ':' + m.id, { maxLife: g.life ? Math.round(g.life * k) : undefined, life: 'plein', ap: g.ap, mp: g.mp }))
     const slot = li.querySelector('.slot')
     const arm = () => { armed = isArmed ? null : { kind: 'monster', i }; renderRoster(); updateHint() }
-    slot.addEventListener('click', e => { if (!e.target.closest('.grades') && !e.target.closest('.ai')) arm() })
+    slot.addEventListener('click', e => { if (!e.target.closest('.grades') && !e.target.closest('.ai') && !e.target.closest('.prep-edit')) arm() })
     slot.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); arm() } })
     const aiSel = li.querySelector('.ai')
     aiSel.addEventListener('click', e => e.stopPropagation())
@@ -1525,7 +1562,7 @@ document.addEventListener('keydown', e => {
 const turnTimeSel = $('#turnTime')
 turnTimeSel.value = '30'
 turnTimeSel.addEventListener('change', () => { sc.turnTime = Number(turnTimeSel.value); changed() })
-const payload = (draft = false) => ({ ...sc, name: nameInput.value.trim() || 'Sans nom', monsters: sc.monsters.map(m => ({ id: m.id, grade: m.grade, cell: m.cell, ai: m.ai || null, ...(m.level ? { level: m.level } : {}) })), draft })
+const payload = (draft = false) => ({ ...sc, name: nameInput.value.trim() || 'Sans nom', monsters: sc.monsters.map(m => ({ id: m.id, grade: m.grade, cell: m.cell, ai: m.ai || null, ...(m.level ? { level: m.level } : {}), ...(m.edit ? { edit: m.edit } : {}) })), draft })
 
 $('#saveBtn').addEventListener('click', async () => {
   try { await api('scenarios', { method: 'POST', body: payload(true) }); toast(`Scénario « ${nameInput.value.trim() || 'Sans nom'} » enregistré.`) }
@@ -1577,7 +1614,7 @@ async function hydrate(raw, meta) {
       info = found || info
     }
     if (!info) continue
-    sc.monsters.push({ id: m.id, name: info.name, image: info.image, grades: info.grades, grade: m.grade, cell: m.cell, ai: m.ai || null, level: m.level || null })
+    sc.monsters.push({ id: m.id, name: info.name, image: info.image, grades: info.grades, grade: m.grade, cell: m.cell, ai: m.ai || null, level: m.level || null, ...(m.edit ? { edit: m.edit } : {}) })
     portrait({ id: m.id, image: info.image })
   }
   if (sc.mapId) await selectMap(sc.mapId, true)

@@ -225,7 +225,20 @@ function build(m) {
     out.items[Number(pos)] = it
   }
   if (m.level) out.level = Math.max(1, Math.min(200, Number(m.level) || 1))
+  const e = editOf(m.edit); if (e) out.edit = e
   return out
+}
+// retouches de Préparer (PV, PA, PM, résistances %, caractéristiques) : valeurs absolues, champ vide = valeur normale
+function editOf(e) {
+  if (!e || typeof e !== 'object') return null
+  const n = (v, lo, hi) => v === '' || v == null || !isFinite(Number(v)) ? null : Math.max(lo, Math.min(hi, Math.round(Number(v))))
+  const out = {}
+  for (const [k, lo, hi] of [['maxLife', 1, 999999], ['life', 1, 999999], ['ap', 0, 99], ['mp', 0, 99]]) { const v = n(e[k], lo, hi); if (v != null) out[k] = v }
+  for (const [g, keys, lo, hi] of [['res', ['neutral', 'earth', 'water', 'air', 'fire'], -100, 100], ['carac', ['strength', 'intelligence', 'chance', 'agility', 'power', 'damages'], -5000, 50000]]) {
+    const o = {}; for (const k of keys) { const v = n((e[g] || {})[k], lo, hi); if (v != null) o[k] = v }
+    if (Object.keys(o).length) out[g] = o
+  }
+  return Object.keys(out).length ? out : null
 }
 
 // ------------------------------------------------------------------ équipement
@@ -565,6 +578,7 @@ function clean(sc) {
       level: Math.max(1, Math.min(200, Number(a.level) || 1)), cell: a.cell == null ? null : Number(a.cell), ...build(a) })),
     monsters: sc.monsters.map(m => ({ id: Number(m.id), grade: Number(m.grade) || 1, cell: Number(m.cell),
       ...(Number(m.level) > 0 ? { level: Math.min(325, Math.round(Number(m.level))) } : {}),
+      ...(editOf(m.edit) ? { edit: editOf(m.edit) } : {}),
       ai: ['aggressive', 'tactical', 'support', 'runaway', 'blocking', 'fixed'].includes(m.ai) ? m.ai : null })) }
 }
 

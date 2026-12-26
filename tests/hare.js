@@ -29,6 +29,9 @@ const t = (n, ok) => { console.log(ok ? 'OK ' : 'ÉCHEC', n); if (!ok) process.e
   { t('rotation π/2 de (2,0) autour de (0,0)', rel(B.rotateCell(at(0, 0), at(2, 0), 2)) === '0,-2' || rel(B.rotateCell(at(0, 0), at(2, 0), 2)) === '0,2')
     t('rotation π de (2,0)', rel(B.rotateCell(at(0, 0), at(2, 0), 4)) === '-2,0') }
   { const a = pl(1, at(0, 0)), h = hb(at(5, 0)); const f = setup([a, h], 1); B.bossTurnStart(f, a); t('confusion appliquée', a.buffs.some(b => b.kind === 'confusion')); console.log(f.log.map(l => l.t).join('\n')) }
+  // invocation contrôlable (Roublabot) apparue en combat : Carillon ne l'a pas visée au début, pas de confusion
+  { const a = pl(1, at(0, 0)), h = hb(at(5, 0)), r = pl(-30, at(1, 0)); r.isPlayer = false; r.summoner = 1; r.controllable = true
+    const f = setup([a, h, r], 1); B.bossTurnStart(f, r); t('Roublabot : pas de confusion du Comte', !(r.buffs || []).some(b => b.kind === 'confusion')) }
   // Carillon : glyphe en croix de 3, centre sûr
   { const a = pl(1, at(0, 2)), b = pl(2, at(0, 0)), c = pl(3, at(5, 5)), h = hb(at(0, 0)), o = pl(4, at(0, 1)); b.cell = at(4, 4)
     const f = setup([a, c, o, h], 1); f.id = 1
@@ -79,7 +82,8 @@ const t = (n, ok) => { console.log(ok ? 'OK ' : 'ÉCHEC', n); if (!ok) process.e
     const f = setup([h, a, bo], 1); f.timeline = [h, a, bo]; f.turn = 0
     await F._monsterTurn(f, h)
     const L = f.log.map(l => l.t).join(' | ')
-    t('Comte : va frapper le joueur plutôt que la bombe', /Contretemps sur J1/.test(L) && !/Contretemps sur Bombe/.test(L))
+    // vidéo du Comte, tour 2 (20 décembre 2026) : la bombe en ligne d'abord, puis il marche frapper le joueur
+    t('Comte : frappe la bombe en ligne puis va frapper le joueur', /Contretemps sur Bombe.*Contretemps sur J1/.test(L))
     if (!/Contretemps sur J1/.test(L)) console.log(L) }
   // ordre de jeu : équipes en alternance, en commençant par la plus haute initiative
   { const o = F._initiativeOrder([{ id: 1, team: 0, initiative: 500, isPlayer: true }, { id: 2, team: 0, initiative: 900, isPlayer: true }, { id: 3, team: 0, initiative: 100, isPlayer: true },

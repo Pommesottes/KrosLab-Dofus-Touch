@@ -151,6 +151,11 @@ const t = (name, ok) => { console.log(ok ? 'OK ' : 'ÉCHEC', name); if (!ok) pro
     x.sent.length = 0; C.walkPath(x.f, x.r, path)
     const moves = x.sent.filter(m => m[0] === 'GameMapMovementMessage').length
     t('Tacle : taclé, le chemin est coupé au contact', moves >= 1 && x.sent.some(m => m[0] === 'GameActionFightTackledMessage') && x.r.cell !== path[4]) }
+  { const x = scene([]); x.r.mp = 6; x.r.monster = { id: 3120, name: 'Roublabot' }
+    x.e.cell = at(2, 1); x.e.carac.agility = 500 // tacle 50, mais le Roublabot n'est jamais taclé
+    const path = [0, 1, 2, 3, 4].map(i => at(i, 0))
+    x.sent.length = 0; C.walkPath(x.f, x.r, path)
+    t('Tacle : le Roublabot n’est jamais taclé', !x.sent.some(m => m[0] === 'GameActionFightTackledMessage') && x.r.cell === path[4]) }
 
   process.exit()
 })()

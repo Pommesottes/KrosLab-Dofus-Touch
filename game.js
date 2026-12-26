@@ -996,10 +996,10 @@ async function reward(s, xp, loot) {
   startRegen(s)
 }
 // barre de sorts : les sorts puis l'arme ou le coup de poing (sort 0, que le client crée tout seul)
-function spellBar(ids) {
+function spellBar(ids, weapon = true) {
   // 33 emplacements par page (correctif du client dans server.js), 3 pages : la suite passe sur la page 2
   const list = ids.slice(0, 98).map((id, i) => T('ShortcutSpell', { slot: i, spellId: id }))
-  list.push(T('ShortcutSpell', { slot: Math.min(ids.length, 98), spellId: 0 }))
+  if (weapon) list.push(T('ShortcutSpell', { slot: Math.min(ids.length, 98), spellId: 0 })) // pas d'arme pour une invocation (Roublabot)
   return list
 }
 // Le client remet tous les sorts à « indisponible » à chaque SpellListMessage et ne rend utilisables que ceux de la liste :
@@ -1177,7 +1177,7 @@ fight.init({
   labEnded: (s, won) => { s.labLast = { ...(s.labLast || {}), state: won ? 'victoire' : 'défaite', at: Date.now() } },
   getClass: (...a) => exports.getClass(...a),
   breedSpells: (...a) => breedSpells(...a),
-  spellBar: ids => spellBar(ids),
+  spellBar: (ids, weapon) => spellBar(ids, weapon),
   log: (...a) => log(...a),
   sendMap: (s, id) => sendMap(s, id),
 })
@@ -1351,12 +1351,12 @@ async function startLabFight(s, scen) {
   const members = scen.monsters.map(x => {
     const m = monsters[x.id]
     const grade = Math.max(1, Math.min(m.grades.length, x.grade || 1))
-    return { id: m.id, grade, look: parseLook(m.look), level: Number(x.level) > 0 ? Math.min(325, Math.round(Number(x.level))) : m.grades[grade - 1].level, xp: 0, cell: x.cell, ai: x.ai || null }
+    return { id: m.id, grade, look: parseLook(m.look), level: Number(x.level) > 0 ? Math.min(325, Math.round(Number(x.level))) : m.grades[grade - 1].level, xp: 0, cell: x.cell, ai: x.ai || null, edit: x.edit || null }
   })
   const group = { id: nextGroupId--, cell: members[0].cell, direction: 1, members }
   await enrichGroup(group)
   s.labLast = { ...s.labLast, state: 'en cours' }
-  await fight.start(s, group.id, { group, map, playerCells: scen.playerCells, allies: scen.allies || [], terrain: scen.terrain || {}, name: scen.name || '',
+  await fight.start(s, group.id, { group, map, playerCells: scen.playerCells, allies: scen.allies || [], selfEdit: scen.self && scen.self.edit || null, terrain: scen.terrain || {}, name: scen.name || '',
     challenges: scen.challenges || [], order: scen.order || null, achievements: await labAchievements(scen.achievements), ascension: scen.ascension || null,
     turnTime: scen.turnTime === undefined ? undefined : scen.turnTime * 1000 })
 }

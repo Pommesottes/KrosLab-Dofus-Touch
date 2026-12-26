@@ -190,6 +190,25 @@ const mk = (id, team, cell, extra) => ({ id, team, cell, dir: 1, alive: true, li
     t('masque sans cible : personne', who(r, 'e92') === '')
   }
 
+  { // bombe du même élément posée au milieu d'un mur : il est recoupé, la cible déjà dedans n'est pas frappée de nouveau
+    const { ff, e, formed } = scene(1, 0)
+    ff.fighters.push(bomb(-12, 2, 0, 3112))
+    fight._updateWalls(ff)
+    t(`mur recoupé par une bombe du même élément : pas de nouveaux dégâts (${formed} à la formation, puis ${500 - e.life})`, formed > 0 && e.life === 500 && ff.marks.filter(m => m.wall).length === 2)
+  }
+
+  { // Allumage : une bombe invoquée gagne un palier de combo au début de chacun de ses tours (vidéo du Comte)
+    const r = mk(1, 0, 300, { isPlayer: true, character: { name: 'Roub', level: 200 } })
+    const s = { send() {}, character: r.character }
+    const ff = { id: 9, map, session: s, phase: 'fighting', lab: true, fighters: [r], timeline: [r], turn: 0, round: 1, cells: [[], []], marks: [], log: [] }
+    s.fight = ff
+    fight._castSub(ff, r, 302, 2808, 6)
+    const b = ff.fighters.find(x => x.summoner === 1)
+    fight._startOfTurn(ff, b); const c1 = b.carac.spellPct
+    fight._startOfTurn(ff, b)
+    t(`Allumage : Combo I puis II aux tours de la bombe (${c1}, ${b.carac.spellPct})`, c1 === 20 && b.carac.spellPct === 40)
+  }
+
   { // rechargement à chaud : un mur se déclenche sans repasser par loadData
     const { ff, e } = scene(2, 0)
     delete require.cache[require.resolve('../fight.js')]
