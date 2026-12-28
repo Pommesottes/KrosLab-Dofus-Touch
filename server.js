@@ -240,7 +240,7 @@ game.getClass = getClass
 async function loadMapFile(mapId) {
   const version = (await getUpstreamConfig()).assetsUrl.split('/assets/')[1]
   const rel = `${version}/maps/${mapId}.json`
-  return JSON.parse(await cached(path.join(CACHE, 'assets', rel), `https://dofustouch.cdn.ankama.com/assets/${rel}`))
+  return JSON.parse(await cached(path.join(CACHE, 'assets', assetFile(rel)), `https://dofustouch.cdn.ankama.com/assets/${encodeURI(rel)}`))
 }
 game.loadMapFile = loadMapFile
 
