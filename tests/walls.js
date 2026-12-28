@@ -53,7 +53,7 @@ const mk = (id, team, cell, extra) => ({ id, team, cell, dir: 1, alive: true, li
     ss.fight = ff
     fight._updateWalls(ff)
     const formed = 500 - e.life // dégâts reçus à la formation du mur
-    e.life = 500
+    e.life = 500; e.wallHits = []
     return { ff, a, b, e, r, formed }
   }
   const hitBy = (combo1, combo2, extra) => { // PV perdus en commençant son tour dans le mur
@@ -77,7 +77,11 @@ const mk = (id, team, cell, extra) => ({ id, team, cell, dir: 1, alive: true, li
     t('entrer en marchant : arrêt et dégâts', rel(e.cell) === '2,0' && 500 - e.life === base)
     e.life = 500; e.mp = 6
     fight._moveFighter(ff, e, [at(2, 0), at(3, 0)])
-    t('marcher dans le mur : pas de nouveau déclenchement', rel(e.cell) === '3,0' && e.life === 500)
+    t('marcher dans le mur : hors de son tour, déjà touché', rel(e.cell) === '3,0' && e.life === 500)
+    ff.turn = 1; e.mp = 6; fight._moveFighter(ff, e, [at(3, 0), at(2, 0), at(1, 0)])
+    t('marcher dans le mur pendant son tour : chaque PM déclenche', rel(e.cell) === '2,0' && 500 - e.life === base)
+    e.life = 500; fight._moveFighter(ff, e, [at(2, 0), at(1, 0)])
+    t('marcher dans le mur : le PM suivant aussi', rel(e.cell) === '1,0' && 500 - e.life === base)
   }
   { // poussée de l'extérieur : arrêt sur le mur, dégâts du mur, pas de dommages de poussée
     const { ff, e, r } = scene(2, 2)
@@ -104,6 +108,48 @@ const mk = (id, team, cell, extra) => ({ id, team, cell, dir: 1, alive: true, li
     fight._pushTarget(ff, r, own, 3, false)
     t('bombe du même type : traverse le mur', rel(own.cell) === '2,-1' && own.life === 500)
   }
+  { // une bombe d'un autre type ne coupe pas le mur et le subit comme un allié
+    const eau = bomb(-12, 2, 0, 3114), { ff } = scene(9, 9, 0, 0, [eau])
+    t('bombe Eau au milieu : mur de Feu entier', ff.marks.filter(m => m.wall).map(m => m.cells.length).join() === '3')
+    t('bombe Eau dans le mur de Feu : dégâts à la formation', 500 - eau.life === base)
+    fight._glyphsAtTurnStart(ff, eau); t('bombe Eau : pas deux fois hors de son tour', 500 - eau.life === base)
+    // pas de tour de jeu : au passage de la frise, ni mur ni annonce, seul Allumage part ; le mur la refrappe au cycle suivant du Roublard
+    const msgs = []; ff.session.send = (n, d) => msgs.push([n, d]); ff.sandbox = true
+    eau.life = 500; ff.timeline.splice(1, 0, eau); ff.turn = 0; fight._castSub(ff, eau, eau.cell, 8403, 1); fight._nextTurn(ff); await new Promise(r => setTimeout(r, 30))
+    t('bombe Eau : pas de tour, le mur ne la refrappe pas', eau.life === 500 && ff.timeline[ff.turn].id === -1 && !msgs.some(([n, d]) => n === 'GameFightTurnStartMessage' && d.id === eau.id))
+    t('bombe Eau : gagne quand même son palier de combo', eau.carac.spellPct === 20)
+    t('frise : la bombe est une créature sans tour', fight._turnList(ff).fighters.map(x => x.staticCharacter).join() === 'false,true,false')
+    const k = bomb(-12, 2, 0, 3114); k.buffs.push({ kind: 'state', state: 92, turns: 2 }); scene(9, 9, 0, 0, [k]); t('bombe Eau avec Kaboom : rien', k.life === 500)
+    const same = bomb(-12, 2, 0), s2 = scene(9, 9, 0, 0, [same]); t('bombe Feu au milieu : deux murs', s2.ff.marks.filter(m => m.wall).length === 2 && same.life === 500) }
+  { // bombe Eau posée dans un mur de Feu déjà formé : elle y entre
+    const { ff, r } = scene(9, 9); r.cell = at(2, 3); r.ap = 12
+    const put = (dx, dy, id) => { const n = ff.fighters.length; fight._applyEffect(ff, r, at(dx, dy), { effectId: id === 556 || id === 3120 ? 181 : 1008, diceNum: id, diceSide: 6, duration: 0, targetMask: 'a,A', triggers: 'I', rawZone: 'P' }, false, 0); return ff.fighters.length > n && ff.fighters[ff.fighters.length - 1] }
+    const eau = put(2, 0, 3114)
+    t(`bombe Eau posée dans le mur de Feu : dégâts une fois (${ff.log.filter(l => /déclenche Mur/.test(l.t)).length})`, !!eau && ff.log.filter(l => /déclenche Mur/.test(l.t)).length === 1)
+    ff.fighters = ff.fighters.filter(x => x !== eau); ff.timeline = ff.timeline.filter(x => x !== eau); ff.log = []
+    t('bombe Eau posée à côté du mur : rien', !!put(2, 1, 3114) && !ff.log.some(l => /déclenche Mur/.test(l.t)))
+    // Kaboom lancé sur une bombe : +1 Combo, et le mur d'un autre type ne la blesse plus
+    ff.fighters = ff.fighters.filter(x => x.monster?.id !== 3114); ff.timeline = ff.timeline.filter(x => x.monster?.id !== 3114)
+    const kb = put(2, 1, 3114); fight._castSub(ff, r, kb.cell, 2815, 6)
+    t('Kaboom sur une bombe : état et Combo I', kb.buffs.some(b => b.state === 92) && kb.buffs.some(b => b.state === 839))
+    ff.log = []; const kv = kb.life; fight._pushTarget(ff, r, kb, 1, false, { dir: { sx: 0, sy: -1, step: 1 } })
+    t('bombe Eau sous Kaboom poussée dans le mur de Feu : aucun dégât', kb.cell === at(2, 0) && kb.life === kv)
+    ff.fighters = ff.fighters.filter(x => x !== kb); ff.timeline = ff.timeline.filter(x => x !== kb)
+    // Cawotte : touchée quand on la pose dans le mur, puis plus jamais (ni tour, ni déplacement)
+    ff.log = []; const caw = put(2, 0, 556), hits = () => ff.log.filter(l => /Cawotte déclenche Mur/.test(l.t)).length
+    t('Cawotte posée dans le mur : dégâts une fois', !!caw && hits() === 1 && caw.life < caw.maxLife)
+    if (caw.alive) { const v = caw.life; ff.sandbox = true
+      for (let i = 0; i < 3; i++) { ff.turn = 0; fight._nextTurn(ff); await new Promise(r => setTimeout(r, 20)) }
+      t('Cawotte qui survit : le mur ne la refrappe plus', caw.life === v && hits() === 1)
+      // mur détruit puis reformé sur elle : rien dans le même cycle, dégâts à partir du tour suivant du Roublard (confirmé par l'utilisateur)
+      const b = ff.fighters.find(x => x.monster?.id === 3112), home = b.cell
+      const reform = () => { b.cell = at(1, 4); fight._updateWalls(ff); b.cell = home; fight._updateWalls(ff) }
+      caw.life = caw.maxLife = 5000; caw.wallHits = [ff.marks.find(m => m.wall)].map(m => m.author + ':' + m.spellId)
+      reform(); t('mur reformé dans le même cycle : la Cawotte ne reprend rien', caw.life === 5000)
+      caw.wallHits = []; reform(); t('mur reformé au cycle suivant : la Cawotte reprend des dégâts', caw.life < 5000) }
+    ff.fighters = ff.fighters.filter(x => x !== caw); ff.timeline = ff.timeline.filter(x => x !== caw); ff.log = []
+    const bot = put(2, 0, 3120); t('Roublabot posé dans le mur : dégâts', !!bot && bot.life < bot.maxLife && ff.log.some(l => /Roublabot déclenche Mur/.test(l.t)))
+    { bot.alive = true; if (!ff.fighters.includes(bot)) ff.fighters.push(bot); if (!ff.timeline.includes(bot)) ff.timeline.push(bot); bot.life = bot.maxLife = 5000; ff.turn = ff.timeline.indexOf(bot); bot.wallHits = []; fight._glyphsAtTurnStart(ff, bot); t('Roublabot : dégâts au début de son tour dans le mur', bot.life < 5000) } }
   { // un piège arrête aussi la poussée, puis disparaît
     const { ff, e, r } = scene(6, 3)
     r.cell = at(6, 4)
@@ -112,6 +158,19 @@ const mk = (id, team, cell, extra) => ({ id, team, cell, dir: 1, alive: true, li
     fight._pushTarget(ff, r, e, 3, false)
     t('poussée arrêtée sur un piège', rel(e.cell) === '6,2' && !ff.marks.some(m => m.id === 99))
   }
+  { // une seule fois du tour du Roublard à celui du monstre (Roublard puis Roublabot), à chaque passage pendant son propre tour
+    const { ff, e, r } = scene(2, 2)
+    const bot = mk(-13, 0, at(2, 3), { summoner: 1, monster: { id: 3120, grade: 5, name: 'Roublabot', spells: [] } }); ff.fighters.push(bot); ff.timeline.splice(1, 0, bot)
+    const push = by => { e.cell = at(2, 2); e.life = 500; by.cell = at(2, 3); fight._pushTarget(ff, by, e, 5, false); by.cell = at(-2, 0); return 500 - e.life }
+    t('mur : 1re poussée du Roublard, dégâts', push(r) === base)
+    ff.turn = 1; t('mur : repoussé dedans par le Roublabot, plus de dégâts', push(bot) === 0)
+    t('mur : il le traverse sans s’arrêter', rel(e.cell) === '2,-3')
+    ff.turn = 2; e.life = 500; e.cell = at(2, 0); fight._glyphsAtTurnStart(ff, e)
+    t('mur : début du tour du monstre, dégâts', 500 - e.life === base)
+    e.life = 500; e.mp = 6; fight._moveFighter(ff, e, [at(2, 1), at(2, 0)])
+    t('mur : il y rentre pendant son tour, dégâts', 500 - e.life === base)
+    ff.sandbox = true; ff.turn = 0; await fight._startTurn(ff, r)
+    t('mur : tour suivant du Roublard, dégâts de nouveau', push(r) === base) }
   { // fin de tour
     const { ff, e } = scene(2, 0)
     ff.turn = 1
@@ -129,6 +188,8 @@ const mk = (id, team, cell, extra) => ({ id, team, cell, dir: 1, alive: true, li
   t('combo : bombe hors de la chaîne ignorée', hitBy(40, 60, [bomb(-12, 7, 3, 3112, 500)]) === Math.floor(base * 2))
 
   { // explosion : toutes les bombes de la chaîne utilisent le combo cumulé
+    { const { ff, a } = scene(0, 2, 20, 40), msgs = []; ff.session.send = (n, d) => msgs.push([n, d]); fight._explodeBomb(ff, ff.fighters[0], a)
+      t('explosion : combo total dans le chat, une seule fois', msgs.filter(([n, d]) => n === 'TextInformationMessage' && d.msgType === 7 && d.text).map(([, d]) => d.parameters[0]).join() === '60') }
     const boom = (c1, c2) => { const { ff, e, a } = scene(0, 2, c1, c2); fight._explodeBomb(ff, ff.fighters[0], a); return 500 - e.life }
     const b0 = boom(0, 0)
     t(`explosion sans combo (${b0})`, b0 > 0)

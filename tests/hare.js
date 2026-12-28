@@ -119,6 +119,28 @@ const t = (n, ok) => { console.log(ok ? 'OK ' : 'ÉCHEC', n); if (!ok) process.e
     F._glyphsAtTurnStart(f, c); t('hors du glyphe : vivant', c.alive)
     o.cell = h.cell; F._glyphsAtTurnStart(f, o); t('case centrale : vivant', o.alive)
     F._tickMarks(f, h); t('le glyphe dure 1 tour', !f.marks.includes(g)) }
+  // le Comte mort, sa confusion reste jusqu'à la fin du combat (Comtoise, Pendultimatum, aide π)
+  { const a = pl(1, at(0, 0)), h = hb(at(5, 0)), o = mk(-2, 1, at(1, 0), { monster: { id: 3410, grade: 5, level: 200, name: 'Granduk', spells: [] } }); h.alive = false
+    const f = setup([a, h, o], 1); B.bossTurnStart(f, a); const c = a.buffs.find(b => b.kind === 'confusion'), e0 = c && c.eighths
+    B.bossOnHit(f, a, o); const e1 = c && c.eighths; B.bossTurnStart(f, a); f.phase = 'fighting'; f.turn = f.timeline.indexOf(a)
+    const pi = F.piMap({ fight: f })
+    t('Comte mort : confusion, Pendultimatum et aide π gardés', !!c && e1 === e0 + 2 && a.buffs.filter(b => b.kind === 'confusion').length === 1 && pi.comte && pi.active)
+    const g = setup([pl(1, at(0, 0)), mk(-2, 1, at(1, 0), { monster: { id: 3410, grade: 5, level: 200, name: 'Granduk', spells: [] } })], 1); B.bossTurnStart(g, g.fighters[0])
+    t('Sans Comte dans le combat : pas de confusion', !(g.fighters[0].buffs || []).some(b => b.kind === 'confusion')) }
+  // sous confusion, les contraintes du sort valent d'abord sur la case visée (Roublabot : case libre)
+  { const go = async (aim, busy) => { const a = pl(1, at(0, 0), { ap: 10, spells: { 430: 1 }, carac: { crit: 0, range: 0 } }), h = hb(at(9, 5)), o = mk(-2, 1, busy, { monster: { id: 3410, grade: 5, level: 200, name: 'Granduk', spells: [] } })
+      const f = setup([a, h, o], 9); a.buffs.push({ uid: 9, sourceId: -1, kind: 'confusion', eighths: 2, turns: 1 }); await F.cast({ fight: f }, 430, aim)
+      return { bot: f.fighters.find(x => x.monster && x.monster.id === 3120), ap: a.ap, log: f.log.map(l => l.t).join() } }
+    const to = B.rotateCell(at(0, 0), at(1, 0), 2), no = await go(at(1, 0), at(1, 0)), yes = await go(at(1, 0), at(-1, 0))
+    t('confusion : case visée occupée, Roublabot refusé sans perdre de PA', !no.bot && no.ap === 10 && !/confus/.test(no.log))
+    t('confusion : case visée libre, Roublabot posé sur la case tournée', !!yes.bot && yes.bot.cell === to && yes.ap === 6) }
+  // la cible exigée (Aimantation) est celle de la case tournée, pas de la case visée (vidéo du Comte, tour 6)
+  { const go = async on => { const a = pl(1, at(0, 0), { ap: 10, spells: { 2801: 6 }, carac: { crit: 0, range: 0 } }), h = hb(at(9, 5)), o = mk(-2, 1, on, { monster: { id: 3410, grade: 5, level: 200, name: 'Granduk', spells: [] } })
+      const f = setup([a, h, o], 9); a.buffs.push({ uid: 9, sourceId: -1, kind: 'confusion', eighths: 2, turns: 1 }); await F.cast({ fight: f }, 2801, at(3, 0))
+      return { ap: a.ap, log: f.log.map(l => l.t).join() } }
+    const yes = await go(B.rotateCell(at(0, 0), at(3, 0), 2)), no = await go(at(-3, 0))
+    t('confusion : Aimantation visée sur une case vide, monstre sur la case tournée : lancée', yes.ap < 10 && /lance Aimantation sur Granduk/.test(yes.log))
+    t('confusion : Aimantation sans cible sur la case tournée : refusée', no.ap === 10 && !/lance/.test(no.log)) }
   // Comtoise : confusion selon le % de vie
   { const c = pct => { const a = pl(1, at(0, 0)), h = hb(at(5, 0)); const f = setup([a, h], 1); a.maxLife = 1000; a.life = pct * 10; B.bossTurnStart(f, a); return a.buffs.find(b => b.kind === 'confusion').eighths }
     t('confusion selon la vie', c(100) === 2 && c(80) === -2 && c(70) === 4 && c(50) === -4 && c(40) === 6 && c(10) === -6) }

@@ -180,6 +180,8 @@ async function patchedScript() {
     [/fightAlwaysShowGrid:\{init:!1\}/g, 'fightAlwaysShowGrid:{init:!0}'],
     [/orderFighters:\{init:!1\}/g, 'orderFighters:{init:!0}'],
     [/showApMpUsed:\{init:!1\}/g, 'showApMpUsed:{init:!0}'],
+    // bombes, Cawotte, balises… gardées dans la frise (créatures sans tour, éteint par défaut dans le jeu, allumé dans la vidéo du Comte)
+    [/showSummonWithoutTurn:\{init:!1\}/g, 'showSummonWithoutTurn:{init:!0}'],
     // le Roublabot n'est jamais taclé : `_noTackle` (fight.js) gardé sur le combattant du client et lu par son test
     // « peut être taclé », sinon l'aperçu de marche compte le tacle et affiche ses PM en rouge (inutilisables)
     [/this\.canTackle=(\w)\._canTackle,/g, 'this.canTackle=$1._canTackle,this.laboNoTackle=!!$1._noTackle,'],

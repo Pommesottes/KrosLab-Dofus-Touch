@@ -244,7 +244,7 @@ async function characterFighter(c, cell) {
 const byId = (fight, id) => fight.fighters.find(f => f.id === id)
 // le client remplit sa frise des combattants avec le champ fighters (ajouté par le proxy d'Ankama), pas avec ids
 const turnList = fight => ({ ids: fight.timeline.map(f => f.id), deadsIds: fight.timeline.filter(f => !f.alive).map(f => f.id),
-  fighters: fight.timeline.map(f => ({ id: f.id, alive: f.alive, staticCharacter: false })) })
+  fighters: fight.timeline.map(f => ({ id: f.id, alive: f.alive, staticCharacter: isStatic(f) })) })
 // animation d'un sort : « animId:7,missileGfxId:20102,… » dans les données, _scriptParams pour le client (ajouté par le proxy d'Ankama)
 function scriptParams(spell, crit) {
   const raw = (crit && spell.scriptParamsCritical) || spell.scriptParams
@@ -391,13 +391,29 @@ exports.monsterStats = monsterStats
 
 // ------------------------------------------------------------------ tours
 function nextTurn(fight) {
-  if (fight.phase !== 'fighting') return
-  const alive = fight.timeline.filter(f => f.alive)
-  if (!alive.length) return
-  let idx = fight.turn
-  do { idx = (idx + 1) % fight.timeline.length; if (idx === 0) newRound(fight) } while (!fight.timeline[idx].alive)
-  fight.turn = idx
+  let idx
+  for (;;) {
+    if (fight.phase !== 'fighting') return
+    if (!fight.timeline.some(f => f.alive && !isStatic(f))) return
+    idx = fight.turn
+    do { idx = (idx + 1) % fight.timeline.length; if (idx === 0) newRound(fight) } while (!fight.timeline[idx].alive)
+    fight.turn = idx
+    if (!isStatic(fight.timeline[idx])) break
+    staticTurn(fight, fight.timeline[idx])
+  }
   startTurn(fight, fight.timeline[idx]).catch(e => G.log(`tour : ${e.stack}`))
+}
+
+// Créature statique (bombe, Cawotte, balise…) : pas de tour de jeu (retour de l'utilisateur du 28 décembre 2026 ; vidéo du Comte : la
+// frise passe du Roublard au Comte sans s'arrêter sur les bombes). Ni mur, ni glyphe, ni poison de début ou de fin de tour, rien
+// n'est annoncé au client. À sa place dans l'ordre, seuls ses déclencheurs partent (Allumage : +1 Combo, vu dans la vidéo)
+function staticTurn(fight, f) {
+  tickBuffs(fight, f)
+  sequence(fight.session, f.id, 1, 0, () => tickMarks(fight, f))
+  delayedEffects(fight, f)
+  if (f.alive) fireTriggers(fight, f, /TB/)
+  if (f.alive) fireTriggers(fight, f, /TE/)
+  checkEnd(fight)
 }
 
 function newRound(fight) {
@@ -409,6 +425,8 @@ async function startTurn(fight, f) {
   const s = fight.session
   f.ap = Math.max(0, f.maxAp)
   f.turnStartCell = f.cell
+  f.wallHits = [] // murs de bombes : voir wallSpent
+  for (const x of fight.fighters) if (x.wallHits) x.wallHits = x.wallHits.filter(k => !k.startsWith(f.id + ':'))
   f.casts = {}
   f.castsOn = {}
   f.perTargetBonus = {}
@@ -1234,6 +1252,8 @@ function explodeBomb(fight, by, bomb) {
   const first = fight._chainCombo === undefined
   if (first) fight._chainCombo = bombChain(fight, bomb).reduce((n, b) => n + (b.carac.spellPct || 0), 0)
   const combo = fight._chainCombo, own = bomb.carac
+  // « Combo : +N% dommages d'explosion » dans le chat du jeu, une fois par réaction en chaîne
+  if (first && combo) fight.session.send('TextInformationMessage', { msgType: 7, msgId: 1, parameters: [String(combo)], text: "Combo : +%1% dommages d'explosion" })
   try {
     journal(fight, `  ${nameOf(bomb)} explose${combo ? ` (combo +${combo} %)` : ''}`)
     bomb.carac = { ...own, ...bombCarac(fight, bomb) }; bomb._combo = combo
@@ -1421,8 +1441,8 @@ function advance(fight, f, cell, n) {
     // un piège ou un mur de bombes l'arrête sur sa case et se déclenche, même s'il partait déjà du mur (vrai combat du
     // Comte, tour 2 : le Nocturlabe s'arrête dans le mur de feu en chargeant le joueur, puis n'avance que d'une case
     // en chargeant la bombe, repris par le mur)
-    const m = trapOn(fight, cur, f)
-    if (m && !(m.wall && isWallBomb(fight, m, f))) { mark = m; break }
+    mark = marksAt(fight, cur, f)[0]
+    if (mark) break
   }
   if (cur === f.cell) return
   fight.session.send('GameActionFightSlideMessage', { actionId: 1042, sourceId: f.id, targetId: f.id, startCellId: f.cell, endCellId: cur })
@@ -1581,6 +1601,9 @@ const unhandled = new Set()
 const note = (id, why = 'pas encore géré') => { if (!unhandled.has(id)) { unhandled.add(id); G.log(`effet ${id} ${why}`) } }
 function applyEffect(fight, caster, cell, e, crit, spellId) {
   if (e.isPreview || COSMETIC_EFFECTS.has(e.effectId)) return // aperçu d'infobulle ou pur affichage : pas un vrai effet
+  // Kaboom 2815 : les données réservent l'état 92 aux alliés qui ne sont pas des bombes (elles n'ont que le Combo), mais il protège
+  // aussi les bombes du mur d'un autre type (retour de l'utilisateur du 28 décembre 2026)
+  if (spellId === 2815 && e.effectId === 950 && e.targetMask !== 'a') { e = { ...e, targetMask: 'a' }; delete e._targets }
   // cibles calculées au début du sort (les conditions d'état se lisent avant que le sort ne les change)
   const targets = e._targets ? e._targets.filter(t => t.alive) : targetsFor(fight, caster, zoneCells(fight, caster, cell, e.rawZone), e.targetMask)
   if (e._targets) { e = { ...e }; delete e._targets } // pas de références vers les combattants dans les buffs (sauvegardes JSON)
@@ -1646,6 +1669,8 @@ function applyEffect(fight, caster, cell, e, crit, spellId) {
     // bombes du Roublard : Allumage 8403 (rattaché à rien dans les données) = un palier de combo au début de chacun de leurs tours.
     // Vidéo du Comte : les deux Explobombes passent de Combo II à Combo III à leur tour, d'où un mur de Feu à ~1 400 sur le Nocturlabe
     if (born && born.monster && ROGUE_BOMBS.has(born.monster.id)) castSub(fight, born, born.cell, 8403, 1)
+    // créature posée dans un mur (bombe d'un autre type, Cawotte…) : elle y entre, donc le subit une fois (retours de l'utilisateur du 28 décembre 2026)
+    if (born && born.alive && born.monster) { const m = marksAt(fight, born.cell, born).find(m => m.wall); if (m) triggerTrap(fight, born, m) }
     return
   }
   if (id === 401 || id === 1091 || id === 400 || id === 402) return addMark(fight, caster, cell, e, spellId)
@@ -1818,7 +1843,7 @@ function applyEffect(fight, caster, cell, e, crit, spellId) {
 
 // ------------------------------------------------------------------ lancer de sort
 // Coup d'arme : le « sort 0 » utilise l'arme portée (portée, PA, critique et dégâts de l'arme)
-async function castWeapon(fight, caster, cell) {
+async function castWeapon(fight, caster, cell, check) {
   const s = fight.session
   const w = caster.weapon
   // zone : 100 % sur la case visée, 75 % sur les autres cases touchées ; une arme ne touche jamais son porteur (masque g)
@@ -1830,6 +1855,7 @@ async function castWeapon(fight, caster, cell) {
   if (fight.timeline[fight.turn] !== caster) return refuse("Ce n'est pas ton tour.")
   const why = canCast(fight, caster, level, caster.cell, cell, 0)
   if (why) return refuse(why)
+  if (check) return true
   caster.casts = caster.casts || {}
   caster.casts[0] = (caster.casts[0] || 0) + 1
   const crit = Math.random() * 100 < (level.criticalHitProbability ? level.criticalHitProbability + caster.carac.crit : 0)
@@ -1852,9 +1878,10 @@ async function castWeapon(fight, caster, cell) {
   return true
 }
 
-async function castSpell(fight, caster, spellId, cell) {
+// check : dit seulement si le lancer est permis (refus signalé au joueur), sans lancer
+async function castSpell(fight, caster, spellId, cell, check) {
   const s = fight.session
-  if (spellId === 0 && caster.weapon && caster.weapon.dmg && caster.weapon.dmg.length) return castWeapon(fight, caster, cell)
+  if (spellId === 0 && caster.weapon && caster.weapon.dmg && caster.weapon.dmg.length) return castWeapon(fight, caster, cell, check)
   const spells = await G.getClass('Spells'), levels = await G.getClass('SpellLevels')
   const spell = spells[spellId]
   // sans arme, le sort 0 est le coup de poing (3 PA, 5 à 6 Neutre au contact, monstres seulement d'après son masque)
@@ -1863,8 +1890,9 @@ async function castSpell(fight, caster, spellId, cell) {
   const refuse = why => { if (caster.isPlayer || caster.controllable) { s.send('GameActionFightNoSpellCastMessage', { spellLevelId: level ? level.id : 0 }); G.info(s, why); G.log(`  sort ${spellId} refusé (${nameOf(caster)}, niv. ${caster.level}, ${Object.keys(caster.spells || {}).length} sorts) : ${why}`) } return false }
   if (!spell || !level || !grade) return refuse('Sort inconnu.')
   if (fight.timeline[fight.turn] !== caster) return refuse("Ce n'est pas ton tour.")
-  const why = canCast(fight, caster, level, caster.cell, cell, spellId)
+  const why = canCast(fight, caster, level, caster.cell, cell, spellId, check)
   if (why) return refuse(why)
+  if (check) return true
   caster.casts = caster.casts || {}
   caster.casts[spellId] = (caster.casts[spellId] || 0) + 1
   caster.lastCast = caster.lastCast || {}
@@ -1905,7 +1933,8 @@ async function castSpell(fight, caster, spellId, cell) {
 exports.castSpell = castSpell
 
 // Peut-on lancer ce niveau de sort depuis `from` sur `cell` ? (null = oui, sinon la raison)
-function canCast(fight, caster, level, from, cell, spellId) {
+// aimed : case visée sous confusion ; la cible exigée est celle de la case tournée (vidéo du Comte, tour 6 : Stratagème visé sur une case vide)
+function canCast(fight, caster, level, from, cell, spellId, aimed) {
   level = effLevel(caster, level, spellId)
   if (caster.cd && caster.cd[spellId] > fight.round) return 'Sort en cours de relance.'
   if (caster.ap < level.apCost) return 'Pas assez de PA.'
@@ -1918,7 +1947,7 @@ function canCast(fight, caster, level, from, cell, spellId) {
   if (level.castInDiagonal && !level.castInLine && Math.abs(a.x - b.x) !== Math.abs(a.y - b.y)) return 'Le sort se lance en diagonale.'
   if (level.castTestLos && d > 1 && !lineOfSight(fight, from, cell, caster)) return 'Pas de ligne de vue.'
   if (level.needFreeCell && occupied(fight, cell)) return 'La case doit être libre.'
-  if (level.needTakenCell && !occupied(fight, cell)) return 'Il faut une cible.'
+  if (level.needTakenCell && !aimed && !occupied(fight, cell)) return 'Il faut une cible.'
   // variantes d'un même sort chez un monstre (Jaquemart 3655 et 8305 du Comte) : limites communes, comme un seul sort
   // (vidéo réelle : jamais deux Jaquemart dans le même tour)
   const twins = homonyms(caster, spellId)
@@ -1972,6 +2001,8 @@ exports.cast = async function (s, spellId, cell) {
   if (spellId === 0 && !p.character) return fight.session.send('GameActionFightNoSpellCastMessage', { spellLevelId: 0 }) // invocation contrôlable : pas d'arme
   const conf = (p.buffs || []).find(b => b.kind === 'confusion')
   if (conf && cell !== p.cell && fight.timeline[fight.turn] === p) {
+    // les contraintes du sort (case libre, portée, ligne de vue…) valent d'abord sur la case visée, avant la rotation ; pas la cible exigée
+    if (!await castSpell(fight, p, spellId, cell, true)) return
     const to = rotateCell(p.cell, cell, conf.eighths)
     if (to < 0 || !fightWalkable(fight.map, to)) return confusedFail(fight, p, spellId)
     journal(fight, `${nameOf(p)} est confus : case ${cell} → ${to}`)
@@ -2195,9 +2226,9 @@ function walkPath(fight, f, path) {
 
 function moveFighter(fight, f, path) {
   const s = fight.session
-  // un piège arrête le déplacement sur sa case ; un mur seulement quand on y entre (pas d'une case du mur à une autre)
-  const entering = (c, i) => { const m = trapOn(fight, c, f); return m && !(m.wall && m.cells.includes(path[i])) }
-  const trapAt = path.slice(1).findIndex(entering)
+  // un piège ou un mur arrête le déplacement sur sa case. Chaque PM utilisé dans un mur le déclenche, même d'une case du mur
+  // à une autre (retour de l'utilisateur du 28 décembre 2026)
+  const trapAt = path.slice(1).findIndex(c => marksAt(fight, c, f).length)
   if (trapAt >= 0) path = path.slice(0, trapAt + 2)
   const cost = path.length - 1
   if (cost <= 0) return
@@ -2215,7 +2246,7 @@ function moveFighter(fight, f, path) {
     if (held && held.alive) held.cell = f.cell
     s.send('GameActionFightPointsVariationMessage', { actionId: ACTION_MP_USE, sourceId: f.id, targetId: f.id, delta: -cost })
   })
-  if (trapAt >= 0) { triggerTrap(fight, f, trapOn(fight, f.cell, f)); checkEnd(fight) }
+  if (trapAt >= 0) { triggerTrap(fight, f, marksAt(fight, f.cell, f)[0]); checkEnd(fight) }
 }
 
 // =================================================================== IA DES MONSTRES
@@ -3000,7 +3031,9 @@ function addBuff(fight, caster, target, e, spellId) {
   // le message est gardé sur le buff : il resservira pour remettre le client à jour lors d'un rechargement d'état
   const boost = (actionId, effectId, delta) => s.send('GameActionFightDispellableEffectMessage', base.msg = { actionId, sourceId: caster.id,
     effect: G.T('FightTemporaryBoostEffect', { uid: base.uid, targetId: target.id, turnDuration: turns >= 999 ? -1 : turns, dispelable: 1, spellId,
-      effectId, parentBoostUid: 0, delta }) })
+      // combo d'une bombe (1027) : vrai identifiant de l'effet, que les données marquent invisible dans le chat (seul le total s'affiche,
+      // à l'explosion : message 7, 1)
+      effectId: id === 1027 && e._uid > 0 ? e._uid : effectId, parentBoostUid: 0, delta }) })
   const triggered = (p1, p2, p3) => s.send('GameActionFightDispellableEffectMessage', base.msg = { actionId: id, sourceId: caster.id,
     effect: G.T('FightTriggeredEffect', { uid: base.uid, targetId: target.id, turnDuration: turns >= 999 ? -1 : turns, dispelable: 1, spellId,
       effectId: id, parentBoostUid: 0, param1: p1, param2: p2, param3: p3, delay: 0 }) })
@@ -3423,8 +3456,10 @@ function nearestFree(fight, cell) {
   return best
 }
 
+// créature sans tour de jeu (canPlay faux dans les données : bombes, Cawotte, Balise Tactique, Arbre, Bellœuf…)
 // prend une place d'invocation (useSummonSlot des données) : pas la Cawotte, les tourelles du Steamer ni les bombes ; l'Arbre et la
 // Balise Tactique, eux, en prennent une
+const isStatic = f => { const m = !f.isPlayer && !f.controllable && f.monster && DATA && DATA.monsters && DATA.monsters[f.monster.id]; return !!m && m.canPlay === false }
 const usesSlot = f => { const m = f.monster && DATA && DATA.monsters && DATA.monsters[f.monster.id]; return !!f.summoner && !(f.monster && DATA && DATA.bombs && DATA.bombs[f.monster.id]) && !(m && m.useSummonSlot === false) }
 function summon(fight, caster, cell, e) {
   if (!DATA || occupied(fight, cell) || !fightWalkable(fight.map, cell)) return
@@ -3508,18 +3543,29 @@ function removeMark(fight, m) {
 
 // le masque de l'effet de pose dit qui le glyphe/piège concerne (A : ennemis, a : alliés)
 const concerns = (m, f) => { const k = m.mask.split(','); return f.team === m.team ? k.includes('a') : k.includes('A') }
-const trapOn = (fight, cell, f) => (fight.marks || []).find(m => (m.trap || m.wall) && m.cells.includes(cell) && concerns(m, f))
-// la marque qui arrête une poussée sur cette case : un mur ignore qui s'y trouve déjà et les bombes qui le forment
+const wallKey = m => m.author + ':' + m.spellId
+// déjà touché par ce mur hors de son propre tour (voir wallSpent)
+const wallDone = (fight, m, f) => (fight.timeline[fight.turn] !== f || isStatic(f)) && (f.wallHits || []).includes(wallKey(m))
+// pièges et murs qui se déclenchent si ce combattant arrive sur cette case : pas le mur que ses propres bombes forment, ni un
+// mur qui l'a déjà touché ce cycle (il le traverse sans s'arrêter : retour de l'utilisateur du 28 décembre 2026)
+const marksAt = (fight, cell, f) => (fight.marks || []).filter(m => (m.trap || m.wall) && m.cells.includes(cell) && concerns(m, f) &&
+  !(m.wall && (isWallBomb(fight, m, f) || wallDone(fight, m, f))))
 function isWallBomb(fight, m, f) {
   const bomb = byId(fight, Number(m.key.split(':')[0]))
   return !!(bomb && f.monster && f.monster.id === bomb.monster.id && f.summoner === bomb.summoner)
 }
-function markStopsPush(fight, f, cell) {
-  const m = trapOn(fight, cell, f)
-  if (!m || !m.wall) return m || null
-  return m.cells.includes(f.cell) || isWallBomb(fight, m, f) ? null : m
-}
+// la marque qui arrête une poussée sur cette case : un mur ignore qui s'y trouve déjà
+const markStopsPush = (fight, f, cell) => marksAt(fight, cell, f).find(m => m.trap || !m.cells.includes(f.cell)) || null
 
+// Murs de bombes : hors de son propre tour, un combattant ne subit un mur (même Roublard, même élément) qu'une fois, jusqu'à
+// son tour ou au prochain tour du Roublard (retour de l'utilisateur du 28 décembre 2026 : poussé dedans par le Roublard puis par
+// son Roublabot). Pendant son tour, chaque passage compte (vidéo du Comte : Nocturlabe repris trois fois dans le même tour)
+function wallSpent(fight, m, f) {
+  if (fight.timeline[fight.turn] === f && !isStatic(f)) return false
+  if (wallDone(fight, m, f)) return true
+  f.wallHits = [...(f.wallHits || []), wallKey(m)]
+  return false
+}
 function fireMark(fight, m, f, unmark) {
   if (m.wall && f.illusion) return // un mur de bombes ne touche pas une illusion : elle reste, sans rien signaler (même vidéo)
   const author = byId(fight, m.author)
@@ -3529,6 +3575,7 @@ function fireMark(fight, m, f, unmark) {
   if (!lvl) { if (unmark) fight.session.send('GameActionFightUnmarkCellsMessage', { actionId: 310, sourceId: m.author, markId: m.id }); return }
   const s = fight.session
   const combo = m.wall ? wallCombo(fight, m) : 0
+  if (m.wall && wallSpent(fight, m, f)) { journal(fight, `  ${nameOf(f)} : déjà touché par ${sp.nameId}, pas de nouveaux dégâts avant son tour`); return }
   if (m.wall) journal(fight, `  ${nameOf(f)} déclenche ${sp.nameId}${combo ? ` (combo +${combo} %)` : ''}`)
   sequence(s, author.id, 1, 0, () => {
     s.send('GameActionFightTriggerGlyphTrapMessage', { actionId: m.trap ? 306 : 307, sourceId: author.id, markId: (m.cellMarks && m.cellMarks[f.cell]) || m.id,
@@ -3547,6 +3594,18 @@ function fireMark(fight, m, f, unmark) {
 
 function triggerTrap(fight, f, m) {
   if (!m) return
+  const cell = f.cell
+  fireTrap(fight, f, m)
+  // autres marques de la même case (murs de deux éléments qui se croisent, piège dans un mur)
+  const seen = new Set(m.wall ? [wallKey(m)] : [])
+  for (const o of marksAt(fight, cell, f)) {
+    if (!f.alive || f.cell !== cell) break
+    if (o === m || !fight.marks.includes(o) || (o.wall && seen.has(wallKey(o)))) continue
+    if (o.wall) seen.add(wallKey(o))
+    fireTrap(fight, f, o)
+  }
+}
+function fireTrap(fight, f, m) {
   if (m.wall) return fireMark(fight, m, f) // un mur reste en place
   fight.marks = (fight.marks || []).filter(x => x !== m)
   if (byId(fight, m.author)) fireMark(fight, m, f, true)
@@ -3751,9 +3810,12 @@ function hareMove(fight, count, mover, center, kind) {
   journal(fight, `  ${kind} : ${nameOf(mover)} tourne de π et échange sa place avec ${nameOf(other)} (téléfrag)`)
   return other
 }
+// le Comte du combat, même mort : Carillon pose ses déclencheurs pour tout le combat (durée −1), la confusion reste après sa mort
+// (retour de l'utilisateur du 28 décembre 2026 ; vidéo : Comtoise lancée à chaque tour après sa mort au tour 9)
+const comteOf = fight => { const l = fight.fighters.filter(x => !x.illusion && bossKind(x) === 'harebourg'); return l.find(x => x.alive) || l[0] }
 // Pendultimatum (dans Carillon) : frapper un monstre du Comte au corps à corps ajoute π/2 à la confusion, 10 fois par tour et par monstre
 function pendultimatum(fight, source, target) {
-  const count = fight.fighters.find(x => x.alive && bossKind(x) === 'harebourg')
+  const count = comteOf(fight)
   if (!count || target.team !== count.team || source.team === count.team || G.dist(source.cell, target.cell) > 1) return
   const conf = (source.buffs || []).find(b => b.kind === 'confusion')
   if (!conf || (target._pendultimatum || 0) >= 10) return
@@ -3795,7 +3857,7 @@ function bossOnHit(fight, source, target) {
 // Pas d'Indéplaçable ni de Rapprochement (attirance des alignés) : ils viennent du sort Confusion 4338, rattaché à aucun monstre,
 // absent de Papycha et démenti en jeu par l'utilisateur (5 décembre 2026). Le passif du Comte classique est Carillon 3642.
 function hareTurnStart(fight, f, pctBefore) {
-  const count = fight.fighters.find(x => x.alive && bossKind(x) === 'harebourg')
+  const count = comteOf(fight)
   if (!count) return
   if (f === count) journal(fight, `  ${nameOf(count)} : ${fight.round % 2 === 0 ? 'tour pair — frappé, c\'est lui qui tourne autour de l\'attaquant (Gousset)' : 'tour impair — frappé, c\'est l\'attaquant qui tourne autour de lui (Fuseau)'}`)
   if (f.team === count.team) return
@@ -3812,6 +3874,9 @@ function hareTurnStart(fight, f, pctBefore) {
     : pct >= 30 ? { e: 771, n: 3, eighths: 6, txt: '3π/2' } : { e: 774, n: 3, eighths: -6, txt: '3π/2 contre horaire' }
   const b = { uid: nextBuffUid++, sourceId: count.id, targetId: f.id, turns: 1, spellId: 4337, effectId: pick.e, kind: 'confusion', eighths: pick.eighths, e: { effectId: pick.e, diceNum: pick.n, duration: 1 } }
   f.buffs.push(b)
+  // Comte mort : le client ne décompte plus ses effets (il n'a plus de tour), on retire l'ancienne confusion de l'affichage
+  if (!count.alive && f.confUid) fight.session.send('GameActionFightDispelBoostMessage', { actionId: 951, sourceId: f.id, targetId: f.id, boostUID: f.confUid })
+  f.confUid = b.uid
   fight.session.send('GameActionFightDispellableEffectMessage', b.msg = { actionId: pick.e, sourceId: count.id,
     effect: G.T('FightTemporaryBoostEffect', { uid: b.uid, targetId: f.id, turnDuration: 1, dispelable: 1, spellId: 4337, effectId: pick.e, parentBoostUid: 0, delta: pick.n }) })
   journal(fight, `  ${nameOf(f)} : confusion horaire ${pick.txt} (ses sorts visent la case tournée de ${pick.txt} autour de lui)`)
@@ -3882,10 +3947,11 @@ function updateWalls(fight) {
       for (let i = 1; i <= 7; i++) {
         const c = cellAt(pa.x + sx * i, pa.y + sy * i)
         if (c < 0) break
-        const o = fight.fighters.find(f => f.alive && f.cell === c && f.monster && BOMB_WALLS[f.monster.id] && f.summoner === a.summoner)
+        // une bombe d'un autre type ne coupe pas le mur : elle est dedans et le subit comme un allié (retour de l'utilisateur du 28 décembre 2026)
+        const o = bombs.find(f => f.cell === c && f.monster.id === a.monster.id && f.summoner === a.summoner)
         if (o) {
-          if (o.monster.id === a.monster.id && between.length) want.set(`${a.id}:${o.id}`, { a, cells: between, spellId: BOMB_WALLS[a.monster.id] })
-          break // une autre bombe à soi coupe la ligne
+          if (between.length) want.set(`${a.id}:${o.id}`, { a, cells: between, spellId: BOMB_WALLS[a.monster.id] })
+          break
         }
         between.push(c)
       }
@@ -4062,7 +4128,7 @@ exports.piMap = s => {
   // sinon seules les pastilles du vrai trahissent le lanceur
   const mirror = {}
   for (const x of fight.fighters) if (x.alive && x.illusion) mirror[x.id] = x.summoner
-  if (!fight.fighters.some(f => f.alive && bossKind(f) === 'harebourg')) return { comte: false, mirror }
+  if (!comteOf(fight)) return { comte: false, mirror }
   const p = controlled(fight), conf = p && (p.buffs || []).find(b => b.kind === 'confusion')
   if (!p || !conf || fight.timeline[fight.turn] !== p) return { comte: true, active: false, mirror }
   const map = []
@@ -4532,7 +4598,7 @@ exports.restore = async function (s, snap) {
   s.send('CharacterStatsListMessage', { stats: { ...stats, lifePoints: p.life, maxLifePoints: p.maxLife, effectiveMaxLifePoints: p.maxLife,
     actionPointsCurrent: p.ap, movementPointsCurrent: p.mp } })
   const cur = fight.timeline[fight.turn]
-  if (!cur || !cur.alive) return nextTurn(fight)
+  if (!cur || !cur.alive || isStatic(cur)) return nextTurn(fight) // état d'avant le 28 décembre 2026 : début du tour d'une bombe
   // le client doit d'abord finir de monter la scène de combat, sinon il ignore la reprise du tour
   await new Promise(r => setTimeout(r, 1500))
   if (s.fight !== fight || fight.phase !== 'fighting') return
@@ -4561,6 +4627,7 @@ exports._monsterStats = monsterStats
 exports._castSub = castSub
 exports._zoneEfficiency = zoneEfficiency
 exports._fireTriggers = fireTriggers
+exports._nextTurn = nextTurn
 exports._startTurn = startTurn
 exports._startOfTurn = (fight, f) => triggerTurnStart(fight, f)
 exports._canCast = canCast
