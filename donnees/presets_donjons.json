@@ -1,0 +1,1617 @@
+{
+ "source": "papycha.fr, lu le 7 novembre 2026 ; sinon boss et compagnons estimés d'après les monstres du donjon",
+ "presets": [
+  {
+   "id": "140",
+   "dungeon": 140,
+   "name": "Château de Belladone",
+   "level": 12,
+   "mapId": 146540544,
+   "boss": 4227,
+   "monsters": [
+    4227,
+    4219,
+    4221,
+    4223
+   ],
+   "source": "données"
+  },
+  {
+   "id": "74",
+   "dungeon": 74,
+   "name": "Tanière du Piou Sombre",
+   "level": 20,
+   "mapId": 117180416,
+   "boss": 3539,
+   "monsters": [
+    3539
+   ],
+   "source": "vérifié en jeu"
+  },
+  {
+   "id": "79",
+   "dungeon": 79,
+   "name": "Tanière du Piou Céleste",
+   "level": 25,
+   "mapId": 117180674,
+   "boss": 3540,
+   "monsters": [
+    3540
+   ],
+   "source": "vérifié en jeu"
+  },
+  {
+   "id": "8",
+   "dungeon": 8,
+   "name": "Donjon des Champs",
+   "level": 30,
+   "mapId": 105385984,
+   "boss": 799,
+   "monsters": [
+    799,
+    48,
+    79,
+    78
+   ],
+   "source": "données"
+  },
+  {
+   "id": "93",
+   "dungeon": 93,
+   "name": "Tanière du Ploup Azuré",
+   "level": 30,
+   "mapId": 117442562,
+   "boss": 3531,
+   "monsters": [
+    3531
+   ],
+   "source": "vérifié en jeu"
+  },
+  {
+   "id": "94",
+   "dungeon": 94,
+   "name": "Tanière du Ploup Sanguin",
+   "level": 35,
+   "mapId": 117442564,
+   "boss": 3532,
+   "monsters": [
+    3532
+   ],
+   "source": "vérifié en jeu"
+  },
+  {
+   "id": "45",
+   "dungeon": 45,
+   "name": "Donjon des Scarafeuilles",
+   "level": 40,
+   "mapId": 94115840,
+   "boss": 797,
+   "monsters": [
+    797,
+    795,
+    198,
+    241
+   ],
+   "source": "vérifié en jeu"
+  },
+  {
+   "id": "47",
+   "dungeon": 47,
+   "name": "Donjon des Squelettes",
+   "level": 40,
+   "mapId": 87033346,
+   "boss": 3238,
+   "monsters": [
+    3238,
+    3239,
+    3239,
+    3240
+   ],
+   "source": "vérifié en jeu"
+  },
+  {
+   "id": "48",
+   "dungeon": 48,
+   "name": "Donjon des Tofus",
+   "level": 40,
+   "mapId": 96209922,
+   "boss": 800,
+   "monsters": [
+    800,
+    808,
+    806,
+    804
+   ],
+   "source": "vérifié en jeu"
+  },
+  {
+   "id": "19",
+   "dungeon": 19,
+   "name": "Donjon Ensablé",
+   "level": 40,
+   "mapId": 137103360,
+   "boss": 928,
+   "monsters": [
+    923,
+    922,
+    920,
+    928
+   ],
+   "source": "https://papycha.fr/donjon-ensable/"
+  },
+  {
+   "id": "34",
+   "dungeon": 34,
+   "name": "Maison Fantôme",
+   "level": 40,
+   "mapId": 61345792,
+   "boss": 2975,
+   "monsters": [
+    2975,
+    292,
+    154,
+    124
+   ],
+   "source": "https://papycha.fr/maison-fantome/"
+  },
+  {
+   "id": "75",
+   "dungeon": 75,
+   "name": "Tanière du Tofu Sombre",
+   "level": 40,
+   "mapId": 117179392,
+   "boss": 3537,
+   "monsters": [
+    3537
+   ],
+   "source": "vérifié en jeu"
+  },
+  {
+   "id": "80",
+   "dungeon": 80,
+   "name": "Tanière du Tofu Céleste",
+   "level": 45,
+   "mapId": 117179650,
+   "boss": 3538,
+   "monsters": [
+    3538
+   ],
+   "source": "vérifié en jeu"
+  },
+  {
+   "id": "36",
+   "dungeon": 36,
+   "name": "Donjon de Nowel",
+   "level": 50,
+   "mapId": 66589184,
+   "boss": 1179,
+   "monsters": [
+    1179,
+    840,
+    901,
+    896
+   ],
+   "source": "vérifié en jeu"
+  },
+  {
+   "id": "13",
+   "dungeon": 13,
+   "name": "Donjon des Bworks",
+   "level": 50,
+   "mapId": 104596995,
+   "boss": 792,
+   "monsters": [
+    792,
+    53,
+    74,
+    876
+   ],
+   "source": "données"
+  },
+  {
+   "id": "21",
+   "dungeon": 21,
+   "name": "Donjon des Forgerons",
+   "level": 50,
+   "mapId": 87296515,
+   "boss": 252,
+   "monsters": [
+    252,
+    118,
+    153,
+    119
+   ],
+   "source": "vérifié en jeu"
+  },
+  {
+   "id": "33",
+   "dungeon": 33,
+   "name": "Donjon des Larves",
+   "level": 50,
+   "mapId": 96998917,
+   "boss": 457,
+   "monsters": [
+    457,
+    414,
+    413,
+    412
+   ],
+   "source": "vérifié en jeu"
+  },
+  {
+   "id": "25",
+   "dungeon": 25,
+   "name": "Grotte Hesque",
+   "level": 50,
+   "mapId": 5242886,
+   "boss": 1027,
+   "monsters": [
+    1022,
+    1027,
+    1065,
+    1066
+   ],
+   "source": "https://papycha.fr/la-grotte-hesque/"
+  },
+  {
+   "id": "32",
+   "dungeon": 32,
+   "name": "Nid du Kwakwa",
+   "level": 50,
+   "mapId": 64753664,
+   "boss": 2995,
+   "monsters": [
+    2995,
+    84,
+    235,
+    81
+   ],
+   "source": "vérifié en jeu"
+  },
+  {
+   "id": "73",
+   "dungeon": 73,
+   "name": "Tanière du Bouftou Sombre",
+   "level": 50,
+   "mapId": 117178368,
+   "boss": 3523,
+   "monsters": [
+    3523
+   ],
+   "source": "vérifié en jeu"
+  },
+  {
+   "id": "1",
+   "dungeon": 1,
+   "name": "Donjon des Bouftous",
+   "level": 55,
+   "mapId": 136841728,
+   "boss": 147,
+   "monsters": [
+    147,
+    148,
+    101,
+    134
+   ],
+   "source": "données"
+  },
+  {
+   "id": "78",
+   "dungeon": 78,
+   "name": "Tanière du Bouftou Céleste",
+   "level": 55,
+   "mapId": 117178626,
+   "boss": 3524,
+   "monsters": [
+    3524
+   ],
+   "source": "vérifié en jeu"
+  },
+  {
+   "id": "52",
+   "dungeon": 52,
+   "name": "Château du Wa Wabbit",
+   "level": 60,
+   "mapId": 116392450,
+   "boss": 180,
+   "monsters": [
+    99,
+    180,
+    97,
+    99
+   ],
+   "source": "vérifié en jeu"
+  },
+  {
+   "id": "97",
+   "dungeon": 97,
+   "name": "Crique du Roc Ostique",
+   "level": 60,
+   "mapId": 119407617,
+   "boss": 3553,
+   "monsters": [
+    3553,
+    3556,
+    3554
+   ],
+   "source": "vérifié en jeu"
+  },
+  {
+   "id": "11-coco",
+   "dungeon": 11,
+   "name": "Donjon des Blops (Blop Coco Royal)",
+   "level": 60,
+   "mapId": 18877442,
+   "boss": 1184,
+   "monsters": [
+    1184,
+    1182,
+    1183,
+    273
+   ],
+   "source": "vérifié en jeu"
+  },
+  {
+   "id": "11-griotte",
+   "dungeon": 11,
+   "name": "Donjon des Blops (Blop Griotte Royal)",
+   "level": 60,
+   "mapId": 18877442,
+   "boss": 1185,
+   "monsters": [
+    1185,
+    1182,
+    1183,
+    275
+   ],
+   "source": "vérifié en jeu"
+  },
+  {
+   "id": "11-indigo",
+   "dungeon": 11,
+   "name": "Donjon des Blops (Blop Indigo Royal)",
+   "level": 60,
+   "mapId": 18877442,
+   "boss": 1186,
+   "monsters": [
+    1186,
+    1182,
+    1183,
+    274
+   ],
+   "source": "vérifié en jeu"
+  },
+  {
+   "id": "11-reinette",
+   "dungeon": 11,
+   "name": "Donjon des Blops (Blop Reinette Royal)",
+   "level": 60,
+   "mapId": 18877442,
+   "boss": 1187,
+   "monsters": [
+    1187,
+    1182,
+    1183,
+    276
+   ],
+   "source": "vérifié en jeu"
+  },
+  {
+   "id": "27",
+   "dungeon": 27,
+   "name": "Donjon Kanniboul",
+   "level": 60,
+   "mapId": 60297216,
+   "boss": 2960,
+   "monsters": [
+    2960,
+    213,
+    214,
+    2961
+   ],
+   "source": "https://papycha.fr/donjon-kanniboul/"
+  },
+  {
+   "id": "24",
+   "dungeon": 24,
+   "name": "Gelaxième Dimension",
+   "level": 60,
+   "mapId": 98567687,
+   "boss": 85,
+   "monsters": [
+    85,
+    58,
+    430,
+    86
+   ],
+   "source": "https://papycha.fr/gelaxieme-dimension/"
+  },
+  {
+   "id": "76",
+   "dungeon": 76,
+   "name": "Tanière du Sanglier Sombre",
+   "level": 60,
+   "mapId": 117181440,
+   "boss": 3535,
+   "monsters": [
+    3535
+   ],
+   "source": "vérifié en jeu"
+  },
+  {
+   "id": "81",
+   "dungeon": 81,
+   "name": "Tanière du Sanglier Céleste",
+   "level": 65,
+   "mapId": 117181698,
+   "boss": 3536,
+   "monsters": [
+    3536
+   ],
+   "source": "vérifié en jeu"
+  },
+  {
+   "id": "245",
+   "dungeon": 245,
+   "name": "Cache de Kankreblath",
+   "level": 70,
+   "mapId": 163056640,
+   "boss": 5385,
+   "monsters": [
+    5385,
+    5391,
+    5395,
+    5387
+   ],
+   "source": "données"
+  },
+  {
+   "id": "39",
+   "dungeon": 39,
+   "name": "Cale de l'Arche d'Otomaï",
+   "level": 70,
+   "mapId": 22284290,
+   "boss": 1051,
+   "monsters": [
+    1051,
+    1049,
+    1048,
+    1048
+   ],
+   "source": "vérifié en jeu"
+  },
+  {
+   "id": "18",
+   "dungeon": 18,
+   "name": "Donjon des Craqueleurs",
+   "level": 70,
+   "mapId": 106960896,
+   "boss": 669,
+   "monsters": [
+    669,
+    293,
+    106,
+    483
+   ],
+   "source": "données"
+  },
+  {
+   "id": "35",
+   "dungeon": 35,
+   "name": "Laboratoire de Brumen Tinctorias",
+   "level": 70,
+   "mapId": 65276928,
+   "boss": 3100,
+   "monsters": [
+    3100,
+    3098,
+    3097,
+    3099
+   ],
+   "source": "https://papycha.fr/laboratoire-de-brumen-tinctorias/"
+  },
+  {
+   "id": "taniere-arakne-celeste",
+   "name": "Tanière de l'Arakne Céleste",
+   "level": 70,
+   "mapId": 117183746,
+   "boss": 3534,
+   "monsters": [
+    3534
+   ],
+   "kind": "taniere",
+   "source": "données"
+  },
+  {
+   "id": "taniere-arakne-sombre",
+   "name": "Tanière de l'Arakne Sombre",
+   "level": 70,
+   "mapId": 117183488,
+   "boss": 3533,
+   "monsters": [
+    3533
+   ],
+   "kind": "taniere",
+   "source": "https://papycha.fr/taniere-arakne-2/"
+  },
+  {
+   "id": "146",
+   "dungeon": 146,
+   "name": "Temple de Bakara",
+   "level": 70,
+   "mapId": 164102144,
+   "boss": 5377,
+   "monsters": [
+    5377,
+    5367,
+    5369,
+    5371
+   ],
+   "source": "https://papycha.fr/donjons/temple-de-bakara/"
+  },
+  {
+   "id": "98",
+   "dungeon": 98,
+   "name": "Tanière du Troollogram",
+   "level": 80,
+   "mapId": 117441542,
+   "boss": 3558,
+   "monsters": [
+    3558
+   ],
+   "source": "vérifié en jeu"
+  },
+  {
+   "id": "17",
+   "dungeon": 17,
+   "name": "Terrier du Wa Wabbit",
+   "level": 80,
+   "mapId": 116654595,
+   "boss": 3460,
+   "monsters": [
+    3460,
+    3474,
+    3462,
+    3461
+   ],
+   "source": "https://papycha.fr/terrier-du-wa-wabbit/"
+  },
+  {
+   "id": "99",
+   "dungeon": 99,
+   "name": "Tanière du Troollolens",
+   "level": 85,
+   "mapId": 117441544,
+   "boss": 3559,
+   "monsters": [
+    3559
+   ],
+   "source": "vérifié en jeu"
+  },
+  {
+   "id": "103",
+   "dungeon": 103,
+   "name": "Barrage Dure-Tête",
+   "level": 90,
+   "mapId": 122161664,
+   "boss": 3585,
+   "monsters": [
+    3585,
+    3580,
+    3581,
+    3582
+   ],
+   "source": "données"
+  },
+  {
+   "id": "9",
+   "dungeon": 9,
+   "name": "Donjon des Abraknydes",
+   "level": 90,
+   "mapId": 42469121,
+   "boss": 173,
+   "monsters": [
+    173,
+    253,
+    917,
+    651
+   ],
+   "source": "vérifié en jeu"
+  },
+  {
+   "id": "100",
+   "dungeon": 100,
+   "name": "Tanière du Troolligophrène",
+   "level": 90,
+   "mapId": 117440518,
+   "boss": 3560,
+   "monsters": [
+    3560
+   ],
+   "source": "vérifié en jeu"
+  },
+  {
+   "id": "chouque",
+   "name": "Le Chouque (bateau pirate)",
+   "level": 94,
+   "mapId": 47188992,
+   "boss": 230,
+   "monsters": [
+    230,
+    231,
+    228,
+    231
+   ],
+   "source": "https://papycha.fr/le-chouque/"
+  },
+  {
+   "id": "101",
+   "dungeon": 101,
+   "name": "Tanière du Troollibrius",
+   "level": 95,
+   "mapId": 117440520,
+   "boss": 3561,
+   "monsters": [
+    3561
+   ],
+   "source": "vérifié en jeu"
+  },
+  {
+   "id": "6",
+   "dungeon": 6,
+   "name": "Antre du Dragon Cochon",
+   "level": 100,
+   "mapId": 72361984,
+   "boss": 113,
+   "monsters": [
+    113,
+    601,
+    600,
+    603
+   ],
+   "source": "https://papycha.fr/antre-du-dragon-cochon/"
+  },
+  {
+   "id": "30",
+   "dungeon": 30,
+   "name": "Caverne du Koulosse",
+   "level": 100,
+   "mapId": 107227136,
+   "boss": 670,
+   "monsters": [
+    670,
+    671,
+    671,
+    671
+   ],
+   "source": "vérifié en jeu"
+  },
+  {
+   "id": "15",
+   "dungeon": 15,
+   "name": "Donjon des Canidés",
+   "level": 100,
+   "mapId": 11543552,
+   "boss": 232,
+   "monsters": [
+    232,
+    102,
+    3824,
+    3822
+   ],
+   "source": "données"
+  },
+  {
+   "id": "66",
+   "dungeon": 66,
+   "name": "Potager d'Halouine",
+   "level": 100,
+   "mapId": 122947584,
+   "boss": 3306,
+   "monsters": [
+    3306,
+    3308,
+    3309,
+    3310
+   ],
+   "source": "https://papycha.fr/potager-dhalouine/"
+  },
+  {
+   "id": "3",
+   "dungeon": 3,
+   "name": "Bibliothèque du Maître Corbac",
+   "level": 110,
+   "mapId": 136579074,
+   "boss": 289,
+   "monsters": [
+    289,
+    825,
+    823,
+    818
+   ],
+   "source": "https://papycha.fr/bibliotheque-du-maitre-corbac/"
+  },
+  {
+   "id": "37",
+   "dungeon": 37,
+   "name": "Caverne de Nowel",
+   "level": 110,
+   "mapId": 66850816,
+   "boss": 872,
+   "monsters": [
+    907,
+    872,
+    869,
+    839
+   ],
+   "source": "https://papycha.fr/la-caverne-de-nowel/"
+  },
+  {
+   "id": "42",
+   "dungeon": 42,
+   "name": "Donjon des Rats de Bonta",
+   "level": 110,
+   "mapId": 27000836,
+   "boss": 940,
+   "monsters": [
+    940,
+    941,
+    942,
+    938
+   ],
+   "source": "données"
+  },
+  {
+   "id": "43",
+   "dungeon": 43,
+   "name": "Donjon des Rats de Brâkmar",
+   "level": 110,
+   "mapId": 40110085,
+   "boss": 939,
+   "monsters": [
+    939,
+    936,
+    935,
+    937
+   ],
+   "source": "données"
+  },
+  {
+   "id": "41",
+   "dungeon": 41,
+   "name": "Goulet du Rasboul",
+   "level": 110,
+   "mapId": 22809602,
+   "boss": 1071,
+   "monsters": [
+    1070,
+    1069,
+    1019,
+    1071
+   ],
+   "source": "https://papycha.fr/le-goulet-du-rasboul/"
+  },
+  {
+   "id": "49",
+   "dungeon": 49,
+   "name": "Antre du Blop Multicolore Royal",
+   "level": 120,
+   "mapId": 18876420,
+   "boss": 1188,
+   "monsters": [
+    1188,
+    1184,
+    1185,
+    1186,
+    1187
+   ],
+   "source": "vérifié en jeu"
+  },
+  {
+   "id": "7",
+   "dungeon": 7,
+   "name": "Donjon des Dragoeufs",
+   "level": 120,
+   "mapId": 27789316,
+   "boss": 854,
+   "monsters": [
+    854,
+    862,
+    855,
+    853
+   ],
+   "source": "https://papycha.fr/sanctuaire-des-dragoeufs/"
+  },
+  {
+   "id": "4",
+   "dungeon": 4,
+   "name": "Labyrinthe du Minotoror",
+   "level": 120,
+   "mapId": 34473474,
+   "boss": 121,
+   "monsters": [
+    121,
+    831,
+    832,
+    668
+   ],
+   "source": "https://papycha.fr/donjon-du-minotoror/"
+  },
+  {
+   "id": "46",
+   "dungeon": 46,
+   "name": "Repaire de Skeunk",
+   "level": 120,
+   "mapId": 107485184,
+   "boss": 780,
+   "monsters": [
+    681,
+    780,
+    673,
+    676
+   ],
+   "source": "vérifié en jeu"
+  },
+  {
+   "id": "54",
+   "dungeon": 54,
+   "name": "Serre du Royalmouth",
+   "level": 120,
+   "mapId": 55053312,
+   "boss": 2854,
+   "monsters": [
+    2850,
+    2854,
+    2851,
+    2852
+   ],
+   "source": "https://papycha.fr/la-serre-du-royalmouth/"
+  },
+  {
+   "id": "50",
+   "dungeon": 50,
+   "name": "Tofulailler Royal",
+   "level": 120,
+   "mapId": 96209926,
+   "boss": 382,
+   "monsters": [
+    382,
+    3301,
+    3300,
+    3302
+   ],
+   "source": "https://papycha.fr/tofulailler-royal/"
+  },
+  {
+   "id": "112",
+   "dungeon": 112,
+   "name": "Sanctuaire Minéroc",
+   "level": 130,
+   "mapId": 132122624,
+   "boss": 3794,
+   "monsters": [
+    3788,
+    3820,
+    3792,
+    3794
+   ],
+   "source": "https://papycha.fr/le-sanctuaire-mineroc/"
+  },
+  {
+   "id": "10",
+   "dungeon": 10,
+   "name": "Donjon du Chêne Mou",
+   "level": 140,
+   "mapId": 42469890,
+   "boss": 257,
+   "monsters": [
+    257,
+    258,
+    260,
+    992
+   ],
+   "source": "données"
+  },
+  {
+   "id": "55",
+   "dungeon": 55,
+   "name": "Excavation du Mansot Royal",
+   "level": 140,
+   "mapId": 56102912,
+   "boss": 2848,
+   "monsters": [
+    2857,
+    2855,
+    2858,
+    2848
+   ],
+   "source": "https://papycha.fr/excavation-du-mansot-royal/"
+  },
+  {
+   "id": "51",
+   "dungeon": 51,
+   "name": "Laboratoire du Tynril",
+   "level": 140,
+   "mapId": 89392130,
+   "boss": 1086,
+   "monsters": [
+    1086,
+    1086,
+    1086,
+    1086
+   ],
+   "source": "https://papycha.fr/laboratoire-du-tynril/"
+  },
+  {
+   "id": "110",
+   "dungeon": 110,
+   "name": "Le Repaire de Kanigroula",
+   "level": 140,
+   "mapId": 131860480,
+   "boss": 3774,
+   "monsters": [
+    3774,
+    3782,
+    3786,
+    3780
+   ],
+   "source": "https://papycha.fr/repaire-de-kanigroula/"
+  },
+  {
+   "id": "144",
+   "dungeon": 144,
+   "name": "Tertre du Long Sommeil",
+   "level": 140,
+   "mapId": 154929664,
+   "boss": 4318,
+   "monsters": [
+    4316,
+    4318,
+    4322,
+    4320
+   ],
+   "source": "https://papycha.fr/donjon-tertre-du-long-sommeil/"
+  },
+  {
+   "id": "44",
+   "dungeon": 44,
+   "name": "Donjon des Rats du Château d'Amakna",
+   "level": 150,
+   "mapId": 102760963,
+   "boss": 943,
+   "monsters": [
+    943,
+    940,
+    939,
+    3345
+   ],
+   "source": "vérifié en jeu"
+  },
+  {
+   "id": "56",
+   "dungeon": 56,
+   "name": "Epave du Grolandais violent",
+   "level": 150,
+   "mapId": 56365056,
+   "boss": 2877,
+   "monsters": [
+    2877,
+    2878,
+    2876,
+    2881
+   ],
+   "source": "https://papycha.fr/lepave-du-grolandais-violent/"
+  },
+  {
+   "id": "ascension-mucane",
+   "name": "Palier de Mucane (île de l'Ascension)",
+   "level": 150,
+   "mapId": 126091272,
+   "boss": 3652,
+   "monsters": [
+    3652,
+    3618,
+    3614,
+    3616
+   ],
+   "kind": "ascension",
+   "source": "https://papycha.fr/boss-mucane/"
+  },
+  {
+   "id": "28",
+   "dungeon": 28,
+   "name": "Canopée du Kimbo",
+   "level": 160,
+   "mapId": 21497858,
+   "boss": 1045,
+   "monsters": [
+    1045,
+    1020,
+    1047,
+    1044
+   ],
+   "source": "vérifié en jeu"
+  },
+  {
+   "id": "57",
+   "dungeon": 57,
+   "name": "Hypogée de l'Obsidiantre",
+   "level": 160,
+   "mapId": 57155841,
+   "boss": 2924,
+   "monsters": [
+    2924,
+    2868,
+    2869,
+    2867
+   ],
+   "source": "https://papycha.fr/lhypogee-de-lobsidiantre/"
+  },
+  {
+   "id": "108",
+   "dungeon": 108,
+   "name": "La Chapelle inondée",
+   "level": 160,
+   "mapId": 131598336,
+   "boss": 3772,
+   "monsters": [
+    3772,
+    3768,
+    3764,
+    3766
+   ],
+   "source": "https://papycha.fr/la-chapelle-inondee/"
+  },
+  {
+   "id": "104",
+   "dungeon": 104,
+   "name": "Pyramide du Roi Skaille",
+   "level": 160,
+   "mapId": 126617600,
+   "boss": 3671,
+   "monsters": [
+    3668,
+    3670,
+    3669,
+    3671
+   ],
+   "source": "https://papycha.fr/pyramide-du-roi-skaille/"
+  },
+  {
+   "id": "53",
+   "dungeon": 53,
+   "name": "Salle du Minotot",
+   "level": 160,
+   "mapId": 34472450,
+   "boss": 827,
+   "monsters": [
+    832,
+    121,
+    827,
+    831
+   ],
+   "source": "https://papycha.fr/donjon-du-minotot/"
+  },
+  {
+   "id": "58",
+   "dungeon": 58,
+   "name": "Tanière Givrefoux",
+   "level": 170,
+   "mapId": 59516162,
+   "boss": 2967,
+   "monsters": [
+    2967,
+    2888,
+    2891,
+    2982
+   ],
+   "source": "https://papycha.fr/taniere-givrefoux/"
+  },
+  {
+   "id": "109",
+   "dungeon": 109,
+   "name": "Vallée de la Dame des eaux",
+   "level": 170,
+   "mapId": 139592704,
+   "boss": 3944,
+   "monsters": [
+    3938,
+    3940,
+    3944,
+    3942
+   ],
+   "source": "https://papycha.fr/valee-de-la-dame-des-eaux/"
+  },
+  {
+   "id": "59",
+   "dungeon": 59,
+   "name": "Antre du Korriandre",
+   "level": 180,
+   "mapId": 62919680,
+   "boss": 2968,
+   "monsters": [
+    2895,
+    2897,
+    2968,
+    2900
+   ],
+   "source": "https://papycha.fr/antre-du-korriandre/"
+  },
+  {
+   "id": "31",
+   "dungeon": 31,
+   "name": "Antre du Kralamoure Géant",
+   "level": 180,
+   "mapId": 26740736,
+   "boss": 423,
+   "monsters": [
+    423
+   ],
+   "source": "vérifié en jeu"
+  },
+  {
+   "id": "111",
+   "dungeon": 111,
+   "name": "Atelier du Tanukouï San",
+   "level": 180,
+   "mapId": 139854848,
+   "boss": 3990,
+   "monsters": [
+    3990,
+    3982,
+    3988,
+    4000
+   ],
+   "source": "vérifié en jeu"
+  },
+  {
+   "id": "14",
+   "dungeon": 14,
+   "name": "Donjon du Bworker",
+   "level": 180,
+   "mapId": 104333827,
+   "boss": 478,
+   "monsters": [
+    478,
+    488,
+    486,
+    479
+   ],
+   "source": "vérifié en jeu"
+  },
+  {
+   "id": "22",
+   "dungeon": 22,
+   "name": "Donjon Fungus",
+   "level": 180,
+   "mapId": 19144963,
+   "boss": 1159,
+   "monsters": [
+    1157,
+    1156,
+    1153,
+    1159
+   ],
+   "source": "https://papycha.fr/donjon-fungus/"
+  },
+  {
+   "id": "38",
+   "dungeon": 38,
+   "name": "Maison du Papa Nowel",
+   "level": 180,
+   "mapId": 66326528,
+   "boss": 1194,
+   "monsters": [
+    3108,
+    3107,
+    3109,
+    1194
+   ],
+   "source": "https://papycha.fr/la-maison-du-papa-nowel/"
+  },
+  {
+   "id": "61",
+   "dungeon": 61,
+   "name": "Antichambre des Gloursons",
+   "level": 190,
+   "mapId": 62135816,
+   "boss": 2864,
+   "monsters": [
+    2864,
+    2989,
+    2987,
+    2988
+   ],
+   "source": "vérifié en jeu"
+  },
+  {
+   "id": "60",
+   "dungeon": 60,
+   "name": "Cavernes du Kolosso",
+   "level": 190,
+   "mapId": 61868036,
+   "boss": 2986,
+   "monsters": [
+    2986,
+    2992,
+    2886,
+    2884
+   ],
+   "source": "vérifié en jeu"
+  },
+  {
+   "id": "62",
+   "dungeon": 62,
+   "name": "Donjon de la mine de Sakaï",
+   "level": 190,
+   "mapId": 57938689,
+   "boss": 2942,
+   "monsters": [
+    2941,
+    2942,
+    2935,
+    2936
+   ],
+   "source": "https://papycha.fr/mine-de-sakai/"
+  },
+  {
+   "id": "113",
+   "dungeon": 113,
+   "name": "Fabrique de foux d'artifice",
+   "level": 190,
+   "mapId": 138938368,
+   "boss": 3954,
+   "monsters": [
+    3954,
+    3960,
+    3952,
+    3948
+   ],
+   "source": "https://papycha.fr/fabrique-de-foux-dartifice/"
+  },
+  {
+   "id": "126",
+   "dungeon": 126,
+   "name": "Bambusaie de Damadrya",
+   "level": 200,
+   "mapId": 140116992,
+   "boss": 3972,
+   "monsters": [
+    3972,
+    4032,
+    3974,
+    4030
+   ],
+   "source": "vérifié en jeu"
+  },
+  {
+   "id": "132",
+   "dungeon": 138,
+   "name": "Cœur élémentaire de Pandala (âme aérienne)",
+   "level": 200,
+   "mapId": 143132678,
+   "boss": 4062,
+   "monsters": [
+    4062,
+    4056,
+    4060
+   ],
+   "source": "https://papycha.fr/coeur-elementaire-de-pandala/"
+  },
+  {
+   "id": "132-aquatique",
+   "dungeon": 136,
+   "name": "Cœur élémentaire de Pandala (âme aquatique)",
+   "level": 200,
+   "mapId": 143132676,
+   "boss": 4090,
+   "monsters": [
+    4090,
+    4088,
+    4086
+   ],
+   "source": "https://papycha.fr/coeur-elementaire-de-pandala/"
+  },
+  {
+   "id": "132-incandescente",
+   "dungeon": 134,
+   "name": "Cœur élémentaire de Pandala (âme incandescente)",
+   "level": 200,
+   "mapId": 143132674,
+   "boss": 4106,
+   "monsters": [
+    4106,
+    4104,
+    4102
+   ],
+   "source": "https://papycha.fr/coeur-elementaire-de-pandala/"
+  },
+  {
+   "id": "132-terrestre",
+   "dungeon": 132,
+   "name": "Cœur élémentaire de Pandala (âme terrestre)",
+   "level": 200,
+   "mapId": 143132672,
+   "boss": 4116,
+   "monsters": [
+    4116,
+    4118,
+    4120
+   ],
+   "source": "https://papycha.fr/coeur-elementaire-de-pandala/"
+  },
+  {
+   "id": "cratere-minus-somnambule",
+   "name": "Cratère Minus (Grozilla et Grasmera Somnambules)",
+   "level": 200,
+   "mapId": 74977793,
+   "boss": 3295,
+   "monsters": [
+    3295,
+    3298
+   ],
+   "source": "https://papycha.fr/cratere-minus/"
+  },
+  {
+   "id": "115",
+   "dungeon": 115,
+   "name": "Dojo du Vent",
+   "level": 200,
+   "mapId": 139330560,
+   "boss": 3924,
+   "monsters": [
+    3924,
+    3932,
+    3922,
+    3934
+   ],
+   "source": "https://papycha.fr/dojo-du-vent/"
+  },
+  {
+   "id": "177",
+   "dungeon": 177,
+   "name": "Domaine de Belladone",
+   "level": 200,
+   "mapId": 154665473,
+   "boss": 4247,
+   "monsters": [
+    4247,
+    4255,
+    4257,
+    4249
+   ],
+   "source": "données"
+  },
+  {
+   "id": "145",
+   "dungeon": 145,
+   "name": "Domaine du Dark Vlad",
+   "level": 200,
+   "mapId": 154796545,
+   "boss": 4631,
+   "monsters": [
+    4631,
+    4635,
+    4637,
+    4639
+   ],
+   "source": "données"
+  },
+  {
+   "id": "71",
+   "dungeon": 71,
+   "name": "Donjon du Comte Harebourg",
+   "level": 200,
+   "mapId": 112203523,
+   "boss": 3416,
+   "monsters": [
+    3416,
+    3415,
+    3410,
+    3412
+   ],
+   "source": "https://papycha.fr/donjon-du-comte-harebourg/"
+  },
+  {
+   "id": "71-avec-klime",
+   "dungeon": 71,
+   "name": "Donjon du Comte Harebourg (avec Klime)",
+   "level": 200,
+   "mapId": 112203265,
+   "boss": 3416,
+   "monsters": [
+    3416,
+    3410,
+    3384,
+    3412
+   ],
+   "source": "https://papycha.fr/donjon-du-comte-harebourg/"
+  },
+  {
+   "id": "71-avec-missiz-frizz",
+   "dungeon": 71,
+   "name": "Donjon du Comte Harebourg (avec Missiz Frizz)",
+   "level": 200,
+   "mapId": 112203269,
+   "boss": 3416,
+   "monsters": [
+    3416,
+    3391,
+    3410,
+    3412
+   ],
+   "source": "https://papycha.fr/donjon-du-comte-harebourg/"
+  },
+  {
+   "id": "71-avec-nileza",
+   "dungeon": 71,
+   "name": "Donjon du Comte Harebourg (avec Nileza)",
+   "level": 200,
+   "mapId": 112203271,
+   "boss": 3416,
+   "monsters": [
+    3416,
+    3397,
+    3410,
+    3412
+   ],
+   "source": "https://papycha.fr/donjon-du-comte-harebourg/"
+  },
+  {
+   "id": "71-avec-sylargh",
+   "dungeon": 71,
+   "name": "Donjon du Comte Harebourg (avec Sylargh)",
+   "level": 200,
+   "mapId": 112203521,
+   "boss": 3416,
+   "monsters": [
+    3416,
+    3409,
+    3410,
+    3412
+   ],
+   "source": "https://papycha.fr/donjon-du-comte-harebourg/"
+  },
+  {
+   "id": "69",
+   "dungeon": 69,
+   "name": "Forgefroide de Missiz Frizz",
+   "level": 200,
+   "mapId": 109840899,
+   "boss": 3391,
+   "monsters": [
+    3391,
+    3387,
+    3386,
+    3389
+   ],
+   "source": "https://papycha.fr/forgefroide-de-missiz-frizz/"
+  },
+  {
+   "id": "96",
+   "dungeon": 96,
+   "name": "Goulden Palace",
+   "level": 200,
+   "mapId": 119408641,
+   "boss": 3557,
+   "monsters": [
+    3550,
+    3550,
+    3557,
+    3552
+   ],
+   "source": "https://papycha.fr/goulden-palace/"
+  },
+  {
+   "id": "70",
+   "dungeon": 70,
+   "name": "Laboratoire de Nileza",
+   "level": 200,
+   "mapId": 109576707,
+   "boss": 3397,
+   "monsters": [
+    3397,
+    3392,
+    3394,
+    3396
+   ],
+   "source": "https://papycha.fr/laboratoire-de-nileza/"
+  },
+  {
+   "id": "ascension-ulkhan",
+   "name": "Palier d'Ul'Khan (île de l'Ascension)",
+   "level": 200,
+   "mapId": 126092296,
+   "boss": 3647,
+   "monsters": [
+    3647,
+    3655,
+    3653,
+    3654
+   ],
+   "kind": "ascension",
+   "source": "https://papycha.fr/boss-ulkhan/"
+  },
+  {
+   "id": "68",
+   "dungeon": 68,
+   "name": "Salons privés de Klime",
+   "level": 200,
+   "mapId": 110363650,
+   "boss": 3384,
+   "monsters": [
+    3383,
+    3380,
+    3384,
+    3382
+   ],
+   "source": "https://papycha.fr/salons-prives-de-klime/"
+  },
+  {
+   "id": "147",
+   "dungeon": 147,
+   "name": "Sanctuaire des Âmes Égarées",
+   "level": 200,
+   "mapId": 153879552,
+   "boss": 4411,
+   "monsters": [
+    4411,
+    4405,
+    4401,
+    4407
+   ],
+   "source": "https://papycha.fr/donjon-sanctuaire-des-ames-egarees/"
+  },
+  {
+   "id": "67",
+   "dungeon": 67,
+   "name": "Transporteur de Sylargh",
+   "level": 200,
+   "mapId": 110101506,
+   "boss": 3409,
+   "monsters": [
+    3405,
+    3406,
+    3409,
+    3407
+   ],
+   "source": "https://papycha.fr/transporteur-de-sylargh/"
+  },
+  {
+   "id": "cratere-minus-epuise",
+   "name": "Cratère Minus (Grozilla et Grasmera Épuisés)",
+   "level": 400,
+   "mapId": 74977793,
+   "boss": 3294,
+   "monsters": [
+    3294,
+    3297
+   ],
+   "source": "https://papycha.fr/cratere-minus/"
+  },
+  {
+   "id": "cratere-minus-fatigue",
+   "name": "Cratère Minus (Grozilla et Grasmera Fatigués)",
+   "level": 600,
+   "mapId": 74977793,
+   "boss": 3293,
+   "monsters": [
+    3293,
+    3296
+   ],
+   "source": "https://papycha.fr/cratere-minus/"
+  },
+  {
+   "id": "cratere-minus-normal",
+   "name": "Cratère Minus (Grozilla et Grasmera)",
+   "level": 800,
+   "mapId": 74977793,
+   "boss": 3142,
+   "monsters": [
+    3142,
+    3143
+   ],
+   "source": "https://papycha.fr/cratere-minus/"
+  }
+ ]
+}

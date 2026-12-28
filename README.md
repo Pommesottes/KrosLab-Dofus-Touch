@@ -37,7 +37,7 @@ Pour mettre à jour, lance le nouvel installateur : tes scénarios et tes person
 
 ## Développer
 
-Il faut Windows et Node.js, ainsi que le dossier `donnees/`, qui n'est pas dans ce dépôt.
+Il faut Windows et Node.js. Le dossier `donnees/` est dans le dépôt ; `cache/` n'y est pas, le serveur le remplit chez Ankama au fil des besoins.
 
 | Commande | Effet |
 |---|---|
@@ -62,6 +62,6 @@ L'architecture et les choix techniques sont détaillés dans [CLAUDE.md](CLAUDE.
 ## À savoir
 
 - Le moteur reproduit les règles du jeu à partir de ses données, du client et de vidéos. Certaines valeurs sont estimées, comme les caractéristiques de monstres marquées « ≈ stats », et l'IA reste une imitation.
-- Les données, les images et le client d'Ankama ne sont pas dans ce dépôt.
+- Le dépôt contient des données de jeu d'Ankama (`donnees/`) : il doit rester privé. Les images et le client du jeu n'y sont pas.
 
 KrosLab est un outil de fans non officiel, sans lien avec Ankama. Dofus Touch est une marque d'Ankama.

@@ -1,0 +1,1428 @@
+{
+ "source": "https://papycha.fr/familiers-et-montilliers/",
+ "lu": "2026-11-27",
+ "items": {
+  "1711": [
+   {
+    "key": "vitality",
+    "value": 60
+   }
+  ],
+  "1728": [
+   {
+    "key": "agility",
+    "value": 110
+   }
+  ],
+  "1748": [
+   {
+    "key": "wisdom",
+    "value": 110
+   }
+  ],
+  "2074": [
+   {
+    "key": "intelligence",
+    "value": 110
+   }
+  ],
+  "2075": [
+   {
+    "key": "chance",
+    "value": 110
+   }
+  ],
+  "2076": [
+   {
+    "key": "agility",
+    "value": 110
+   }
+  ],
+  "2077": [
+   {
+    "key": "strength",
+    "value": 110
+   }
+  ],
+  "6604": [
+   {
+    "key": "prospecting",
+    "value": 20
+   },
+   {
+    "key": "initiative",
+    "value": 200
+   }
+  ],
+  "6716": [
+   {
+    "key": "prospecting",
+    "value": 90
+   }
+  ],
+  "6718": [
+   {
+    "key": "vitality",
+    "value": 15
+   }
+  ],
+  "6978": [
+   {
+    "key": "vitality",
+    "value": 550
+   }
+  ],
+  "7414": [
+   {
+    "key": "initiative",
+    "value": 2100
+   }
+  ],
+  "7415": [
+   {
+    "key": "damagesBonusPercent",
+    "value": 75
+   }
+  ],
+  "7518": [
+   {
+    "key": "vitality",
+    "value": 550
+   }
+  ],
+  "7519": [
+   {
+    "key": "wisdom",
+    "value": 220
+   }
+  ],
+  "7520": [
+   {
+    "key": "airElementResistPercent",
+    "value": 26
+   }
+  ],
+  "7522": [
+   {
+    "key": "damagesBonusPercent",
+    "value": 75
+   }
+  ],
+  "7524": [
+   {
+    "key": "damagesBonusPercent",
+    "value": 75
+   }
+  ],
+  "7703": [
+   {
+    "key": "prospecting",
+    "value": 90
+   }
+  ],
+  "7704": [
+   {
+    "key": "damagesBonusPercent",
+    "value": 75
+   }
+  ],
+  "7705": [
+   {
+    "key": "damagesBonusPercent",
+    "value": 75
+   }
+  ],
+  "7706": [
+   {
+    "key": "prospecting",
+    "value": 90
+   }
+  ],
+  "7707": [
+   {
+    "key": "damagesBonusPercent",
+    "value": 70
+   },
+   {
+    "key": "airElementResistPercent",
+    "value": 5
+   }
+  ],
+  "7708": [
+   {
+    "key": "chance",
+    "value": 110
+   }
+  ],
+  "7709": [
+   {
+    "key": "agility",
+    "value": 110
+   }
+  ],
+  "7710": [
+   {
+    "key": "healBonus",
+    "value": 55
+   }
+  ],
+  "7711": [
+   {
+    "key": "intelligence",
+    "value": 110
+   }
+  ],
+  "7712": [
+   {
+    "key": "strength",
+    "value": 110
+   }
+  ],
+  "7713": [
+   {
+    "key": "allDamagesBonus",
+    "value": 17
+   }
+  ],
+  "7714": [
+   {
+    "key": "healBonus",
+    "value": 17
+   }
+  ],
+  "7891": [
+   {
+    "key": "intelligence",
+    "value": 110
+   }
+  ],
+  "7892": [
+   {
+    "key": "damagesBonusPercent",
+    "value": 75
+   }
+  ],
+  "7911": [
+   {
+    "key": "wisdom",
+    "value": 220
+   }
+  ],
+  "8151": [
+   {
+    "key": "vitality",
+    "value": 550
+   }
+  ],
+  "8153": [
+   {
+    "key": "damagesBonusPercent",
+    "value": 75
+   }
+  ],
+  "8154": [
+   {
+    "key": "fireElementResistPercent",
+    "value": 26
+   }
+  ],
+  "8155": [
+   {
+    "key": "wisdom",
+    "value": 220
+   }
+  ],
+  "8211": [
+   {
+    "key": "damagesBonusPercent",
+    "value": 75
+   }
+  ],
+  "8561": [
+   {
+    "key": "damagesBonusPercent",
+    "value": 75
+   }
+  ],
+  "8677": [
+   {
+    "key": "healBonus",
+    "value": 55
+   }
+  ],
+  "8693": [
+   {
+    "key": "damagesBonusPercent",
+    "value": 75
+   }
+  ],
+  "9594": [
+   {
+    "key": "vitality",
+    "value": 550
+   }
+  ],
+  "9617": [
+   {
+    "key": "damagesBonusPercent",
+    "value": 75
+   }
+  ],
+  "9619": [
+   {
+    "key": "damagesBonusPercent",
+    "value": 75
+   }
+  ],
+  "9620": [
+   {
+    "key": "damagesBonusPercent",
+    "value": 75
+   }
+  ],
+  "9623": [
+   {
+    "key": "damagesBonusPercent",
+    "value": 75
+   }
+  ],
+  "9624": [
+   {
+    "key": "wisdom",
+    "value": 220
+   }
+  ],
+  "9785": [
+   {
+    "key": "vitality",
+    "value": 550
+   }
+  ],
+  "10106": [
+   {
+    "key": "vitality",
+    "value": 550
+   }
+  ],
+  "10544": [
+   {
+    "key": "vitality",
+    "value": 550
+   }
+  ],
+  "10657": [
+   {
+    "key": "damagesBonusPercent",
+    "value": 75
+   }
+  ],
+  "10802": [
+   {
+    "key": "wisdom",
+    "value": 220
+   }
+  ],
+  "10863": [
+   {
+    "key": "pushDamageBonus",
+    "value": 66
+   }
+  ],
+  "10864": [
+   {
+    "key": "healBonus",
+    "value": 55
+   }
+  ],
+  "10865": [
+   {
+    "key": "allDamagesBonus",
+    "value": 17
+   }
+  ],
+  "10866": [
+   {
+    "key": "prospecting",
+    "value": 90
+   }
+  ],
+  "10985": [
+   {
+    "key": "prospecting",
+    "value": 90
+   }
+  ],
+  "11011": [
+   {
+    "key": "prospecting",
+    "value": 90
+   }
+  ],
+  "11012": [
+   {
+    "key": "allDamagesBonus",
+    "value": 17
+   }
+  ],
+  "11013": [
+   {
+    "key": "healBonus",
+    "value": 55
+   }
+  ],
+  "11014": [
+   {
+    "key": "dodgePALostProbability",
+    "value": 54
+   }
+  ],
+  "11015": [
+   {
+    "key": "vitality",
+    "value": 550
+   }
+  ],
+  "11765": [
+   {
+    "key": "vitality",
+    "value": 550
+   }
+  ],
+  "11771": [
+   {
+    "key": "healBonus",
+    "value": 55
+   }
+  ],
+  "11777": [
+   {
+    "key": "allDamagesBonus",
+    "value": 17
+   }
+  ],
+  "11783": [
+   {
+    "key": "wisdom",
+    "value": 220
+   }
+  ],
+  "11858": [
+   {
+    "key": "wisdom",
+    "value": 220
+   }
+  ],
+  "11950": [
+   {
+    "key": "waterDamageBonus",
+    "value": 22
+   }
+  ],
+  "11955": [
+   {
+    "key": "earthDamageBonus",
+    "value": 22
+   }
+  ],
+  "11966": [
+   {
+    "key": "airDamageBonus",
+    "value": 22
+   }
+  ],
+  "11971": [
+   {
+    "key": "fireDamageBonus",
+    "value": 22
+   }
+  ],
+  "12009": [
+   {
+    "key": "allDamagesBonus",
+    "value": 17
+   }
+  ],
+  "12125": [
+   {
+    "key": "prospecting",
+    "value": 45
+   },
+   {
+    "key": "wisdom",
+    "value": 45
+   }
+  ],
+  "12133": [
+   {
+    "key": "allDamagesBonus",
+    "value": 17
+   }
+  ],
+  "12177": [
+   {
+    "key": "criticalDamageBonus",
+    "value": 44
+   }
+  ],
+  "12541": [
+   {
+    "key": "damagesBonusPercent",
+    "value": 75
+   }
+  ],
+  "12963": [
+   {
+    "key": "prospecting",
+    "value": 90
+   }
+  ],
+  "12975": [
+   {
+    "key": "dodgePMLostProbability",
+    "value": 54
+   }
+  ],
+  "12982": [
+   {
+    "key": "initiative",
+    "value": 300
+   },
+   {
+    "key": "vitality",
+    "value": 300
+   }
+  ],
+  "12988": [
+   {
+    "key": "allDamagesBonus",
+    "value": 15
+   },
+   {
+    "key": "pushDamageReduction",
+    "value": 30
+   }
+  ],
+  "12994": [
+   {
+    "key": "damagesBonusPercent",
+    "value": 50
+   },
+   {
+    "key": "wisdom",
+    "value": 90
+   }
+  ],
+  "13000": [
+   {
+    "key": "prospecting",
+    "value": 53
+   },
+   {
+    "key": "wisdom",
+    "value": 98
+   }
+  ],
+  "13071": [
+   {
+    "key": "allDamagesBonus",
+    "value": 17
+   }
+  ],
+  "13099": [
+   {
+    "key": "healBonus",
+    "value": 55
+   }
+  ],
+  "13182": [
+   {
+    "key": "damagesBonusPercent",
+    "value": 70
+   },
+   {
+    "key": "neutralElementResistPercent",
+    "value": 5
+   }
+  ],
+  "13230": [
+   {
+    "key": "damagesBonusPercent",
+    "value": 75
+   }
+  ],
+  "13603": [
+   {
+    "key": "criticalDamageBonus",
+    "value": 44
+   }
+  ],
+  "13661": [
+   {
+    "key": "pushDamageBonus",
+    "value": 66
+   }
+  ],
+  "13673": [
+   {
+    "key": "criticalDamageBonus",
+    "value": 44
+   }
+  ],
+  "13679": [
+   {
+    "key": "airElementReduction",
+    "value": 44
+   }
+  ],
+  "14433": [
+   {
+    "key": "wisdom",
+    "value": 220
+   }
+  ],
+  "14764": [
+   {
+    "key": "agility",
+    "value": 110
+   }
+  ],
+  "14833": [
+   {
+    "key": "intelligence",
+    "value": 110
+   }
+  ],
+  "14838": [
+   {
+    "key": "strength",
+    "value": 110
+   }
+  ],
+  "14843": [
+   {
+    "key": "chance",
+    "value": 110
+   }
+  ],
+  "14848": [
+   {
+    "key": "damagesBonusPercent",
+    "value": 75
+   }
+  ],
+  "14853": [
+   {
+    "key": "initiative",
+    "value": 2100
+   }
+  ],
+  "14858": [
+   {
+    "key": "airElementResistPercent",
+    "value": 27
+   }
+  ],
+  "14863": [
+   {
+    "key": "earthElementResistPercent",
+    "value": 27
+   }
+  ],
+  "14868": [
+   {
+    "key": "waterElementResistPercent",
+    "value": 27
+   }
+  ],
+  "14878": [
+   {
+    "key": "healBonus",
+    "value": 55
+   }
+  ],
+  "14883": [
+   {
+    "key": "fireElementResistPercent",
+    "value": 27
+   }
+  ],
+  "14888": [
+   {
+    "key": "airDamageBonus",
+    "value": 22
+   }
+  ],
+  "14907": [
+   {
+    "key": "earthDamageBonus",
+    "value": 22
+   }
+  ],
+  "14912": [
+   {
+    "key": "waterDamageBonus",
+    "value": 22
+   }
+  ],
+  "14917": [
+   {
+    "key": "tackleBlock",
+    "value": 55
+   }
+  ],
+  "14922": [
+   {
+    "key": "tackleEvade",
+    "value": 55
+   }
+  ],
+  "14927": [
+   {
+    "key": "fireDamageBonus",
+    "value": 22
+   }
+  ],
+  "14932": [
+   {
+    "key": "damagesBonusPercent",
+    "value": 70
+   }
+  ],
+  "14937": [
+   {
+    "key": "vitality",
+    "value": 550
+   }
+  ],
+  "14959": [
+   {
+    "key": "vitality",
+    "value": 550
+   }
+  ],
+  "14964": [
+   {
+    "key": "vitality",
+    "value": 550
+   }
+  ],
+  "14974": [
+   {
+    "key": "vitality",
+    "value": 550
+   }
+  ],
+  "14979": [
+   {
+    "key": "vitality",
+    "value": 550
+   }
+  ],
+  "15028": [
+   {
+    "key": "wisdom",
+    "value": 220
+   }
+  ],
+  "15033": [
+   {
+    "key": "prospecting",
+    "value": 90
+   }
+  ],
+  "15038": [
+   {
+    "key": "vitality",
+    "value": 550
+   }
+  ],
+  "15064": [
+   {
+    "key": "initiative",
+    "value": 2100
+   }
+  ],
+  "15093": [
+   {
+    "key": "dodgePALostProbability",
+    "value": 55
+   }
+  ],
+  "15116": [
+   {
+    "key": "criticalDamageBonus",
+    "value": 44
+   }
+  ],
+  "15121": [
+   {
+    "key": "criticalDamageReduction",
+    "value": 65
+   }
+  ],
+  "15126": [
+   {
+    "key": "waterElementReduction",
+    "value": 44
+   }
+  ],
+  "15131": [
+   {
+    "key": "airElementReduction",
+    "value": 44
+   }
+  ],
+  "15136": [
+   {
+    "key": "earthElementReduction",
+    "value": 44
+   }
+  ],
+  "15141": [
+   {
+    "key": "fireElementReduction",
+    "value": 44
+   }
+  ],
+  "15146": [
+   {
+    "key": "initiative",
+    "value": 2100
+   }
+  ],
+  "15151": [
+   {
+    "key": "criticalDamageBonus",
+    "value": 44
+   }
+  ],
+  "15156": [
+   {
+    "key": "agility",
+    "value": 110
+   }
+  ],
+  "15164": [
+   {
+    "key": "prospecting",
+    "value": 40
+   }
+  ],
+  "15223": [
+   {
+    "key": "actionPoints",
+    "value": 1
+   },
+   {
+    "key": "vitality",
+    "value": -100
+   }
+  ],
+  "15231": [
+   {
+    "key": "pushDamageBonus",
+    "value": 66
+   }
+  ],
+  "15321": [
+   {
+    "key": "wisdom",
+    "value": 220
+   }
+  ],
+  "15326": [
+   {
+    "key": "actionPoints",
+    "value": 1
+   },
+   {
+    "key": "vitality",
+    "value": -100
+   }
+  ],
+  "15370": [
+   {
+    "key": "prospecting",
+    "value": 90
+   }
+  ],
+  "15416": [
+   {
+    "key": "prospecting",
+    "value": 90
+   }
+  ],
+  "15421": [
+   {
+    "key": "prospecting",
+    "value": 90
+   }
+  ],
+  "15524": [
+   {
+    "key": "tackleBlock",
+    "value": 55
+   }
+  ],
+  "15529": [
+   {
+    "key": "tackleEvade",
+    "value": 55
+   }
+  ],
+  "15541": [
+   {
+    "key": "initiative",
+    "value": 2100
+   }
+  ],
+  "15546": [
+   {
+    "key": "criticalDamageReduction",
+    "value": 66
+   }
+  ],
+  "15637": [
+   {
+    "key": "agility",
+    "value": 110
+   }
+  ],
+  "15697": [
+   {
+    "key": "strength",
+    "value": 110
+   }
+  ],
+  "15702": [
+   {
+    "key": "chance",
+    "value": 110
+   }
+  ],
+  "15714": [
+   {
+    "key": "intelligence",
+    "value": 110
+   }
+  ],
+  "15734": [
+   {
+    "key": "criticalDamageReduction",
+    "value": 66
+   }
+  ],
+  "15799": [
+   {
+    "key": "strength",
+    "value": 110
+   }
+  ],
+  "15835": [
+   {
+    "key": "pushDamageReduction",
+    "value": 65
+   }
+  ],
+  "15840": [
+   {
+    "key": "pushDamageReduction",
+    "value": 65
+   }
+  ],
+  "15845": [
+   {
+    "key": "agility",
+    "value": 160
+   },
+   {
+    "key": "vitality",
+    "value": -100
+   }
+  ],
+  "15915": [
+   {
+    "key": "chance",
+    "value": 160
+   },
+   {
+    "key": "vitality",
+    "value": -100
+   }
+  ],
+  "15920": [
+   {
+    "key": "intelligence",
+    "value": 160
+   },
+   {
+    "key": "vitality",
+    "value": -100
+   }
+  ],
+  "15935": [
+   {
+    "key": "vitality",
+    "value": 550
+   }
+  ],
+  "15965": [
+   {
+    "key": "strength",
+    "value": 160
+   },
+   {
+    "key": "vitality",
+    "value": -100
+   }
+  ],
+  "16039": [
+   {
+    "key": "criticalDamageBonus",
+    "value": 44
+   }
+  ],
+  "16067": [
+   {
+    "key": "dodgePMLostProbability",
+    "value": 55
+   }
+  ],
+  "16688": [
+   {
+    "key": "vitality",
+    "value": 150
+   },
+   {
+    "key": "neutralElementResistPercent",
+    "value": 5
+   }
+  ],
+  "17214": [
+   {
+    "key": "prospecting",
+    "value": 25
+   },
+   {
+    "key": "initiative",
+    "value": 50
+   }
+  ],
+  "17528": [
+   {
+    "key": "movementPoints",
+    "value": 1
+   },
+   {
+    "key": "vitality",
+    "value": 125
+   }
+  ],
+  "19010": [
+   {
+    "key": "damagesBonusPercent",
+    "value": 40
+   }
+  ],
+  "19845": [
+   {
+    "key": "strength",
+    "value": 30
+   },
+   {
+    "key": "tackleEvade",
+    "value": 10
+   }
+  ],
+  "19847": [
+   {
+    "key": "chance",
+    "value": 30
+   },
+   {
+    "key": "tackleEvade",
+    "value": 10
+   }
+  ],
+  "19849": [
+   {
+    "key": "intelligence",
+    "value": 30
+   },
+   {
+    "key": "tackleEvade",
+    "value": 10
+   }
+  ],
+  "19851": [
+   {
+    "key": "agility",
+    "value": 30
+   },
+   {
+    "key": "tackleEvade",
+    "value": 10
+   }
+  ],
+  "19913": [
+   {
+    "key": "prospecting",
+    "value": 25
+   }
+  ]
+ },
+ "variantes": {
+  "1728": [
+   [
+    {
+     "key": "agility",
+     "value": 110
+    }
+   ],
+   [
+    {
+     "key": "strength",
+     "value": 110
+    }
+   ],
+   [
+    {
+     "key": "intelligence",
+     "value": 110
+    }
+   ],
+   [
+    {
+     "key": "chance",
+     "value": 110
+    }
+   ],
+   [
+    {
+     "key": "vitality",
+     "value": 110
+    }
+   ],
+   [
+    {
+     "key": "neutralElementResistPercent",
+     "value": 27
+    }
+   ]
+  ],
+  "1748": [
+   [
+    {
+     "key": "wisdom",
+     "value": 110
+    }
+   ],
+   [
+    {
+     "key": "chance",
+     "value": 110
+    }
+   ],
+   [
+    {
+     "key": "intelligence",
+     "value": 110
+    }
+   ],
+   [
+    {
+     "key": "strength",
+     "value": 110
+    }
+   ],
+   [
+    {
+     "key": "agility",
+     "value": 110
+    }
+   ]
+  ],
+  "2074": [
+   [
+    {
+     "key": "intelligence",
+     "value": 110
+    }
+   ],
+   [
+    {
+     "key": "earthElementResistPercent",
+     "value": 27
+    }
+   ],
+   [
+    {
+     "key": "vitality",
+     "value": 110
+    }
+   ]
+  ],
+  "2075": [
+   [
+    {
+     "key": "chance",
+     "value": 110
+    }
+   ],
+   [
+    {
+     "key": "waterElementResistPercent",
+     "value": 27
+    }
+   ],
+   [
+    {
+     "key": "vitality",
+     "value": 110
+    }
+   ]
+  ],
+  "2076": [
+   [
+    {
+     "key": "agility",
+     "value": 110
+    }
+   ],
+   [
+    {
+     "key": "airElementResistPercent",
+     "value": 27
+    }
+   ],
+   [
+    {
+     "key": "vitality",
+     "value": 110
+    }
+   ]
+  ],
+  "2077": [
+   [
+    {
+     "key": "strength",
+     "value": 110
+    }
+   ],
+   [
+    {
+     "key": "earthElementResistPercent",
+     "value": 27
+    }
+   ],
+   [
+    {
+     "key": "vitality",
+     "value": 110
+    }
+   ]
+  ],
+  "7714": [
+   [
+    {
+     "key": "healBonus",
+     "value": 17
+    }
+   ],
+   [
+    {
+     "key": "allDamagesBonus",
+     "value": 17
+    }
+   ]
+  ],
+  "7891": [
+   [
+    {
+     "key": "intelligence",
+     "value": 110
+    }
+   ],
+   [
+    {
+     "key": "agility",
+     "value": 110
+    }
+   ],
+   [
+    {
+     "key": "chance",
+     "value": 110
+    }
+   ],
+   [
+    {
+     "key": "strength",
+     "value": 110
+    }
+   ]
+  ],
+  "8154": [
+   [
+    {
+     "key": "fireElementResistPercent",
+     "value": 26
+    }
+   ],
+   [
+    {
+     "key": "waterElementResistPercent",
+     "value": 26
+    }
+   ],
+   [
+    {
+     "key": "earthElementResistPercent",
+     "value": 26
+    }
+   ],
+   [
+    {
+     "key": "airElementResistPercent",
+     "value": 26
+    }
+   ],
+   [
+    {
+     "key": "neutralElementResistPercent",
+     "value": 26
+    }
+   ]
+  ],
+  "11014": [
+   [
+    {
+     "key": "dodgePALostProbability",
+     "value": 54
+    }
+   ],
+   [
+    {
+     "key": "dodgePALostProbability",
+     "value": 1
+    }
+   ]
+  ],
+  "12975": [
+   [
+    {
+     "key": "dodgePMLostProbability",
+     "value": 54
+    }
+   ],
+   [
+    {
+     "key": "dodgePMLostProbability",
+     "value": 1
+    }
+   ]
+  ],
+  "13679": [
+   [
+    {
+     "key": "airElementReduction",
+     "value": 44
+    }
+   ],
+   [
+    {
+     "key": "earthElementReduction",
+     "value": 44
+    }
+   ],
+   [
+    {
+     "key": "waterElementReduction",
+     "value": 44
+    }
+   ],
+   [
+    {
+     "key": "fireElementReduction",
+     "value": 44
+    }
+   ],
+   [
+    {
+     "key": "neutralElementReduction",
+     "value": 44
+    }
+   ]
+  ],
+  "14838": [
+   [
+    {
+     "key": "strength",
+     "value": 110
+    }
+   ],
+   [
+    {
+     "key": "intelligence",
+     "value": 110
+    }
+   ]
+  ],
+  "15121": [
+   [
+    {
+     "key": "criticalDamageReduction",
+     "value": 65
+    }
+   ],
+   [
+    {
+     "key": "criticalDamageReduction",
+     "value": 1
+    }
+   ]
+  ]
+ },
+ "inconnus": [
+  {
+   "name": "Boune Brakmarien",
+   "bonus": "1100 Pods",
+   "raison": "bonus illisible"
+  },
+  {
+   "name": "Bulbouture",
+   "bonus": "1100 pods",
+   "raison": "bonus illisible"
+  },
+  {
+   "name": "Chauffe-souris",
+   "bonus": "1100 pods",
+   "raison": "bonus illisible"
+  },
+  {
+   "name": "Fosfo",
+   "bonus": "1100 pods",
+   "raison": "bonus illisible"
+  },
+  {
+   "name": "Bworky",
+   "bonus": "1100 pods",
+   "raison": "bonus illisible"
+  },
+  {
+   "name": "Tirubim",
+   "bonus": "1100 pods (paliers de 10)",
+   "raison": "bonus illisible"
+  },
+  {
+   "name": "Aguilar",
+   "bonus": "1 PM 30 puissance",
+   "raison": "nom introuvable"
+  },
+  {
+   "name": "Sakochère",
+   "bonus": "1100 pods",
+   "raison": "bonus illisible"
+  }
+ ]
+}

@@ -1,9 +1,8 @@
 # Dépendances (npm install, ou recopiées par lancer_labo.bat)
 node_modules/
 
-# Client, assets et données Ankama : mis en cache ou recopiés depuis ..\DT Local, jamais versionnés
+# Client et assets Ankama : mis en cache ou recopiés depuis ..\DT Local, jamais versionnés (donnees/ est versionné)
 cache/
-donnees/
 
 # Fichiers générés à l'exécution
 labo.log
