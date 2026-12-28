@@ -22,7 +22,6 @@ Le combat tourne entièrement sur ta machine : un serveur local émule le jeu, s
 
 - **États sauvegardés** au début de chaque tour et après chaque action, à recharger quand tu veux.
 - **Mécaniques de boss** : Comte Harebourg, Missiz Frizz, Klime, Nileza, Sylargh, Ul'Khan, Dark Vlad et d'autres.
-- **IA des monstres** calée sur des vidéos de vrais combats pour plusieurs boss.
 - **Journal complet**, et modification des combattants en plein combat.
 - **Aides de jeu** : case réellement touchée sous la confusion du Comte (π), raccourcis clavier, mode test.
 - **Partage** d'un scénario par simple fichier.
@@ -62,6 +61,5 @@ L'architecture et les choix techniques sont détaillés dans [CLAUDE.md](CLAUDE.
 ## À savoir
 
 - Le moteur reproduit les règles du jeu à partir de ses données, du client et de vidéos. Certaines valeurs sont estimées, comme les caractéristiques de monstres marquées « ≈ stats », et l'IA reste une imitation.
-- Le dépôt contient des données de jeu d'Ankama (`donnees/`) : il doit rester privé. Les images et le reste du cache n'y sont pas.
 
 KrosLab est un outil de fans non officiel, sans lien avec Ankama. Dofus Touch est une marque d'Ankama.
