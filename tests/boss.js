@@ -271,7 +271,7 @@ function setup(fighters) { const s = { send() {} }; const f = { id: 1, map, sess
     t('Nocturlabe : contourne le mur vers le contact', rel(n.cell) === '2,1' || rel(n.cell) === '-2,1')
     if (!['2,1', '-2,1'].includes(rel(n.cell))) console.log('  Nocturlabe fini en', rel(n.cell))
     const b2 = pl(2, at(0, 0)), g = mon(-2, 3410, at(5, 0), 'Granduk'); g.monster.spells = [3622, 3623, 3624]
-    const f2 = setup([g, b2]); f2.timeline = [g, b2]; f2.turn = 0; g.ap = 12; g.maxAp = 12; g.mp = 8; g.maxMp = 8 // assez de PM pour atteindre la cachette
+    const f2 = setup([g, b2]); f2.timeline = [g, b2]; f2.turn = 0; g.ap = 12; g.maxAp = 12; g.mp = 12; g.maxMp = 12 // assez de PM pour atteindre la cachette
     wall(f2, [at(6, -1), at(6, 0), at(6, 1)]) // un mur derrière lequel se cacher
     await F._monsterTurn(f2, g)
     const seen = (() => { const was = g.cell; return F._los ? F._los(f2, b2.cell, g.cell, b2) : null })()

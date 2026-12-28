@@ -136,6 +136,15 @@ const mk = (id, team, cell, extra) => ({ id, team, cell, dir: 1, alive: true, li
     const { ff, a } = scene(0, 2, 40, 60)
     fight._explodeBomb(ff, ff.fighters[0], a)
     t('explosion : pas de combo résiduel', ff._chainCombo === undefined)
+    // caractéristiques du Roublard au moment de l'explosion, pas à la pose de la bombe
+    const live = (own, posed, posedBomb) => { const { ff, e, a, r } = scene(0, 2); Object.assign(r.carac, own); if (posed) { a.posed = posed; Object.assign(a.carac, posedBomb || posed) }
+      fight._explodeBomb(ff, r, a); return { hit: 500 - e.life, a } }
+    const p0 = live({}).hit, p1 = live({ damages: 100 }), p2 = live({ power: 200 }, { power: 0 }), p3 = live({ power: 0 }, { power: 500 }), p4 = live({ spellPct: 50 }), p5 = live({ power: 0 }, { power: 0 }, { power: 200 })
+    t(`explosion : +100 Dommages reçus après la pose (${p0} → ${p1.hit})`, p1.hit > p0 + 50)
+    t(`explosion : +200 Puissance reçue après la pose (${p0} → ${p2.hit})`, p2.hit > p0 * 2.5)
+    t(`explosion : une Puissance perdue depuis la pose ne compte plus (${p3.hit})`, p3.hit === p0)
+    t(`explosion : % dommages aux sorts du Roublard (${p4.hit})`, p4.hit === Math.floor(p0 * 1.5))
+    t(`explosion : bonus reçu par la bombe elle-même (${p5.hit})`, p5.hit === p2.hit)
   }
 
   { // sens des poussées de sort (client : _pullPushEffects)

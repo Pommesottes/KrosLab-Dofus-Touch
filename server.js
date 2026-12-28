@@ -142,6 +142,8 @@ async function patchedScript() {
   if (scriptCache) return scriptCache
   let js = (await cached(path.join(CACHE, 'client', 'script.js'), `${ANKAMA}/build/script.js`)).toString('utf8')
   const patches = [
+    // mort d'une invocation sans place (Cawotte, tourelles) : le compteur d'invocations du client ne baisse pas
+    [/(\w)\.isBomb\?(\w)\.characters\.removeSummonedBomb\((\w)\):\2\.characters\.removeSummonedCreature\(\3\)/g, '$1.isBomb?$2.characters.removeSummonedBomb($3):$1.isCreature&&$2.characters.removeSummonedCreature($3)'],
     // API haapi d'Ankama -> notre émulation
     [/(\w)\+"\:\/\/haapi\."\+this\._hostname\+"\/json"/g, 'window.LOCAL_SERVER+"/haapi/json"'],
     [/"https?:\/\/haapi\."\+this\._hostname\+"\/json"/g, 'window.LOCAL_SERVER+"/haapi/json"'],

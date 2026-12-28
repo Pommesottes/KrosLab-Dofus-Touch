@@ -420,12 +420,27 @@ const t = (name, ok) => { console.log(ok ? 'OK ' : 'ÉCHEC', name); if (!ok) pro
   { const { f, r } = scene(); r.maxLife = r.life = 3845 // niveau 200 : 1045 PV de base + 2800 Vitalité
     fight._applyEffect(f, r, r.cell, fx(1033, 40, { duration: 2, targetMask: 'C' }), false, 2810)
     t('Dernier Souffle : −40 % de la Vitalité (−1120), pas des PV max', r.maxLife === 3845 - 1120) }
+  // ---- limite d'invocations : seules celles qui prennent une place comptent (useSummonSlot)
+  { const { f, r } = scene(); r.isPlayer = true; r.carac.summons = 0; f.fighters = f.fighters.filter(x => !x.summoner)
+    const free = () => { for (let c = 100; c < 460; c++) if (!f.fighters.some(x => x.alive && x.cell === c) && (f.map.cells[c].l & 1)) return c }
+    const inv = id => { const n = f.fighters.length; fight._applyEffect(f, r, free(), fx(181, id, { diceSide: 1, rawZone: 'P', targetMask: 'a,A' }), false, 1); return f.fighters.length > n }
+    t('Invocations : une créature, puis une Cawotte et une tourelle malgré la limite', inv(246) && inv(556) && inv(3287))
+    t('Invocations : une seconde créature reste refusée', !inv(262))
+    f.fighters.filter(x => x.monster && x.monster.id === 246).forEach(x => { x.alive = false })
+    r.carac.summons = 1; t('Invocations : +1 invocation de l’équipement', f.fighters.filter(x => x.monster && x.monster.id === 262 && x.alive).length === 0 && inv(262) && inv(246) && !inv(262))
+    f.fighters.filter(x => x.monster && [246, 262].includes(x.monster.id)).forEach(x => { x.alive = false }); r.carac.summons = 0
+    t('Invocations : la Cawotte ne prend pas la place d’une créature', inv(262)) }
   // ---- PV des bombes : PV max de début de combat, malgré l'érosion et Dernier Souffle
   { const { f, r } = scene(); r.maxLife = r.life = 3845; r.eroded = 0
     fight._applyEffect(f, r, r.cell, fx(1033, 40, { duration: 2, targetMask: 'C' }), false, 2810)
     r.maxLife -= 500; r.eroded = 500 // érosion
     t('Bombes : PV max de début de combat retrouvés sur un ancien état', fight._startLifeOf(r) === 3845)
-    r.startMaxLife = 3609; t('Bombes : PV max de début de combat gardés', fight._startLifeOf(r) === 3609) }
+    r.startMaxLife = 3609; t('Bombes : PV max de début de combat gardés', fight._startLifeOf(r) === 3609)
+    r.isPlayer = true; f.phase = 'fighting'; f.session.fight = f
+    await fight.labEdit(f.session, { id: r.id, maxLife: 9000 })
+    t('Bombes : PV max retouchés en plein combat, celles à venir gardent ceux du début', r.maxLife === 9000 && fight._startLifeOf(r) === 3609)
+    delete r.startMaxLife; r.maxLife = 3845; r.eroded = 0; r.buffs = []; await fight.labEdit(f.session, { id: r.id, maxLife: 9000 })
+    t('Bombes : même chose sur un ancien état', fight._startLifeOf(r) === 3845) }
   // ---- Roublabot (données : ni poussé, ni porté, ni échangé) ; une bombe, elle, est attirée
   { const { f, r, e } = scene(); e.monster = { id: 3120, name: 'Roublabot' }; e.cell = at(3, 0)
     fight._pushTarget(f, r, e, 2, true); const tire = rel(e.cell); fight._pushTarget(f, r, e, 2, false); const pousse = rel(e.cell)
