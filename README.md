@@ -62,6 +62,6 @@ L'architecture et les choix techniques sont détaillés dans [CLAUDE.md](CLAUDE.
 ## À savoir
 
 - Le moteur reproduit les règles du jeu à partir de ses données, du client et de vidéos. Certaines valeurs sont estimées, comme les caractéristiques de monstres marquées « ≈ stats », et l'IA reste une imitation.
-- Le dépôt contient des données de jeu d'Ankama (`donnees/`) : il doit rester privé. Les images et le client du jeu n'y sont pas.
+- Le dépôt contient des données de jeu d'Ankama (`donnees/`) : il doit rester privé. Les images et le reste du cache n'y sont pas.
 
 KrosLab est un outil de fans non officiel, sans lien avec Ankama. Dofus Touch est une marque d'Ankama.
