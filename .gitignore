@@ -24,3 +24,7 @@ Desktop.ini
 
 # Installateur (npm run installeur)
 dist/
+
+# Sauvegardes personnelles et vidéos de référence
+save/
+Combat DJ 200/

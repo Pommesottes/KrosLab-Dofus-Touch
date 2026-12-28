@@ -26,7 +26,7 @@ Un outil local pour **préparer et rejouer des combats Dofus Touch**. Tout se fa
 - Le jeu en ligne et les serveurs Ankama. Tout tourne en local : le serveur émule le protocole et sert le client officiel, mis en cache.
 
 ## Architecture
-Les fichiers sont à la racine de `dossier du projet`. Node.js, dépendances `primus` et `ws`.
+Les fichiers sont à la racine du projet. Node.js, dépendances `primus` et `ws`.
 
 | Fichier / dossier | Rôle |
 |---|---|
@@ -38,7 +38,7 @@ Les fichiers sont à la racine de `dossier du projet`. Node.js, dépendances `pr
 | `client/` | Page du client Dofus Touch (`index.html`) et correctifs (`fixes.js`, `fixes.css`). `labo-auto.js` est le pilote automatique, chargé avec `?labo=1` : connexion, choix du serveur et du personnage, `postMessage` vers la page. |
 | `donnees/raw/fr/*.json` | Données du jeu en français : Spells, SpellLevels, Monsters, Items, SpellBombs, SpellStates… |
 | `cache/` | Assets, cartes, `client/script.js` (client officiel patché à la volée) et `data/map/*.json` (classes de données téléchargées, dont SpellEffects). |
-| `save/` | Personnages, scénarios et états du labo. |
+| `save/` | Personnages, scénarios et états du labo (hors Git depuis le 28 décembre 2026). |
 | `outils/papycha/` | Scripts qui ont produit `donnees/presets_donjons.json` : 1 liste les fiches de papycha.fr, 2 lit leurs salles, 3 construit les préconfigurations. |
 | `tests/` | Tests hors jeu du moteur, sans serveur (voir « Lancer et tester »). |
 | `outils/maj_jeu.js` | Mise à jour du jeu (`node outils/maj_jeu.js`, serveur arrêté de préférence) : config du client, client officiel (ancien gardé en `.old`), toutes les classes de données (`donnees/raw/fr` et `cache/data/map`), assets déclarés changés par Ankama (le reste du cache est repris par liens physiques), images de la feuille de style. Sauvegarde de la 1.74 : `..\Labo DT sauvegarde 1.74\`. |
