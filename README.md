@@ -6,6 +6,8 @@
 
 KrosLab est un laboratoire de combat : tu choisis une carte, tu places les monstres et ton équipe, puis tu joues le combat dans le vrai client Dofus Touch. Un tour raté ? Recharge un état et essaie autre chose.
 
+Tu peux aussi t'en servir pour **créer des combats inédits** et relever des défis hors du commun : les boss que tu veux réunis sur une même carte, un terrain modifié, des monstres renforcés, des règles choisies par toi.
+
 Le combat tourne entièrement sur ta machine : un serveur local émule le jeu, sans compte Ankama ni connexion à ses serveurs de jeu. Seuls les cartes et graphismes qui manquent au cache sont téléchargés chez Ankama.
 
 ## Préparer
