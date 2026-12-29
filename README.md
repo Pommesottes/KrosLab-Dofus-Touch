@@ -34,6 +34,28 @@ Le combat tourne entièrement sur ta machine : un serveur local émule le jeu, s
 
 Pour mettre à jour, lance le nouvel installateur : tes scénarios et tes personnages, rangés dans `%APPDATA%\KrosLab`, sont conservés.
 
+## Installer sans l'exécutable
+
+Tu préfères ne pas lancer un `.exe` non signé ? Tu peux faire tourner KrosLab directement depuis son code, que tu peux lire ici avant :
+
+1. Installe [Node.js](https://nodejs.org/fr/download) (version LTS), depuis son site officiel.
+2. En haut de cette page, clique sur **Code**, puis **Download ZIP**, et décompresse le fichier.
+3. Dans le dossier décompressé, ouvre un terminal (dans la barre d'adresse de l'Explorateur, tape `powershell` puis Entrée) et lance ces deux commandes, l'une après l'autre :
+
+   ```
+   npm.cmd install --omit=dev
+   ```
+
+   ```
+   node server.js
+   ```
+
+4. Le labo s'ouvre dans ton navigateur, à l'adresse http://localhost:8090/labo. Laisse le terminal ouvert pendant que tu joues ; pour arrêter, ferme-le.
+
+Les fois suivantes, seule la commande `node server.js` est nécessaire. Le premier chargement est plus long, car les cartes et les images sont téléchargées chez Ankama au fur et à mesure.
+
+Tes scénarios et personnages sont dans le dossier `save`. Pour mettre à jour, télécharge le nouveau ZIP et copie ton dossier `save` dedans.
+
 ## Développer
 
 Il faut Windows et Node.js. Le dossier `donnees/` est dans le dépôt ; `cache/` n'y est pas, le serveur le remplit chez Ankama au fil des besoins.
