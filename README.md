@@ -4,7 +4,7 @@
 
 **Prépare, joue et rejoue tes combats Dofus Touch, en local sur ton PC.**
 
-**[Rejoindre le Discord](https://discord.gg/y8Z4JcatWh)** : aide à l'installation, bugs, idées et nouveautés.
+**[Rejoindre le Discord](https://discord.gg/pRsdRgUbmV)** : aide à l'installation, bugs, idées et nouveautés.
 
 KrosLab est un laboratoire de combat : tu choisis une carte, tu places les monstres et ton équipe, puis tu joues le combat dans le vrai client Dofus Touch. Un tour raté ? Recharge un état et essaie autre chose.
 
