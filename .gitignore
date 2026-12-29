@@ -27,3 +27,6 @@ dist/
 # Sauvegardes personnelles et vidéos de référence
 save/
 Combat DJ 200/
+
+# Ancien historique Git (informations personnelles), ne jamais envoyer
+*.bundle
