@@ -8,6 +8,8 @@ KrosLab est un laboratoire de combat : tu choisis une carte, tu places les monst
 
 Tu peux aussi t'en servir pour **créer des combats inédits** et relever des défis hors du commun : les boss que tu veux réunis sur une même carte, un terrain modifié, des monstres renforcés, des règles choisies par toi.
 
+![Un combat inédit en préparation : cinq boss de Frigost contre quatre personnages](images/preparation.jpg)
+
 Le combat tourne entièrement sur ta machine : un serveur local émule le jeu, sans compte Ankama ni connexion à ses serveurs de jeu. Seuls les cartes et graphismes qui manquent au cache sont téléchargés chez Ankama.
 
 ## Préparer
@@ -20,6 +22,8 @@ Le combat tourne entièrement sur ta machine : un serveur local émule le jeu, s
 - **Règles** : jusqu'à 6 défis, chrono des tours, ordre de jeu.
 - **Ascension** : étages, familles, défis et score.
 
+![Le bestiaire, pour choisir les monstres](images/bestiaire.jpg)
+
 ## Combattre
 
 - **États sauvegardés** au début de chaque tour et après chaque action, à recharger quand tu veux.
@@ -27,6 +31,8 @@ Le combat tourne entièrement sur ta machine : un serveur local émule le jeu, s
 - **Journal complet**, et modification des combattants en plein combat.
 - **Aides de jeu** : case réellement touchée sous la confusion du Comte (π), raccourcis clavier, mode test.
 - **Partage** d'un scénario par simple fichier.
+
+![Un combat contre le Comte Harebourg](images/combat.jpg)
 
 ## Installer (Windows)
 
