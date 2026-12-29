@@ -86,8 +86,6 @@ Il faut Windows et Node.js. Le dossier `donnees/` est dans le dépôt ; `cache/`
 | `client/` | page du client de jeu et correctifs |
 | `electron/` | application Windows |
 
-L'architecture et les choix techniques sont détaillés dans [CLAUDE.md](CLAUDE.md).
-
 ## À savoir
 
 - Le moteur reproduit les règles du jeu à partir de ses données, du client et de vidéos. Certaines valeurs sont estimées, comme les caractéristiques de monstres marquées « ≈ stats », et l'IA reste une imitation.

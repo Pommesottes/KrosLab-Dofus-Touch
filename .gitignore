@@ -30,3 +30,6 @@ Combat DJ 200/
 
 # Ancien historique Git (informations personnelles), ne jamais envoyer
 *.bundle
+
+# Notes de travail locales
+/CLAUDE.md
